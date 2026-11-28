@@ -1,5 +1,12 @@
 # Codex development log
 
+## 2026-11-28 · Stage 2A source identity and Volume restart checks
+
+- Recognize the official GitHub HTTPS origin with or without a .git suffix, and retain the approved SSH spelling. Compare configured and effective origin URLs, verify the actual checkout commit and require a clean working tree for source revision metadata. The native diagnostics assertion still requires the exact CI checkout SHA.
+- The original hosted Volume restart mismatch remains unexplained. In the traced local baseline, the backend acknowledged the hidden state before close and restored it after restart. The test now waits for the specific backend state before closing, records that state and verifies the renderer and backend after restarting.
+- Open Grid from its workspace in the diagnostics test and load the Indian Stocks Watchlist from the source selector. The separate Grid test still covers opening Grid from the Watchlist menu.
+- The native test holds one hide write before loopback delivery, checks the hidden histogram and the previously persisted visible state, then releases the write and verifies persisted and restored hidden state. Separate restarts verify show and remove. The delayed case checks preserved RSI/MACD and drawing data, independent sibling state and zero extra history requests. The strict restore limit and previously documented 2,137 ms observation remain in force.
+
 ## 2026-11-28 · Stage 2A CI stability correction
 
 - The exact-head run for Draft PR #14 timed out at the AAPL Symbol Search assertion. Its snapshot showed the Stocks query loading over disabled index results. A disposable fixture reproduced this sequence with a populated Yahoo request queue. With synthetic pacing disabled, the same controlled requests completed inside the original five-second assertion. Hosted logs did not record queue timing, so the runner's exact cause remains unconfirmed.

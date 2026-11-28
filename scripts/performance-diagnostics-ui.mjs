@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
-import { openWatchlistOptions } from './watchlist-controls.mjs';
 
 const output = resolve(process.env.GMT_PERFORMANCE_OUTPUT || 'test-results/stage2a');
 await mkdir(output, { recursive: true });
@@ -205,10 +204,9 @@ try {
     report.sampling = { hidden, closed };
     await cdp.detach();
 
-    await openWatchlistOptions(page);
-    await button('Watchlist Chart Grid actions').click();
-    await button('Open watchlist in Grid').click();
+    await button('Chart Grid workspace').click();
     const grid = page.getByTestId('chart-grid-workspace');
+    await grid.getByRole('combobox', { name: 'Chart Grid source' }).selectOption({ label: 'Indian Stocks' });
     await expect(grid.getByTestId('grid-chart')).toHaveCount(8);
     await expect(grid.locator('.grid-card-canvas[data-rendered-bars]:not([data-rendered-bars="0"])')).toHaveCount(8);
     await screenshot('eight-card-grid');
