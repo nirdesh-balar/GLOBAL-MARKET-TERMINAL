@@ -44,12 +44,15 @@ try{app=await launch();await load();await create('Research');let w=await request
      const requestsBeforeMax=(await request('/api/history/status')).history_requests;
      const view=await canvas.evaluate(e=>({from:Number(e.dataset.viewFrom),to:Number(e.dataset.viewTo),bars:e.dataset.renderedBars,mode:e.dataset.priceMode}));
      assert.ok(Number.isFinite(view.from)&&Number.isFinite(view.to));
-     await pane.getByTestId(`pane-maximize-${i}`).click();
+     const toolbarToggle=pane.getByTestId(`pane-maximize-${i}`);
+     await expect(toolbarToggle).toHaveCount(count===1?0:1);
+     const maximize=count===1?pane.getByTestId(`chart-maximize-${i}`):toolbarToggle;
+     await maximize.click();
      await expect(page.locator('.chart-pane:visible')).toHaveCount(1);
      await expect(page.locator('.chart-pane')).toHaveCount(count);
      await expect.poll(async()=>{const box=await canvas.boundingBox();return box.width;}).toBeGreaterThan(600);
      await expect.poll(async()=>Math.abs(Number(await canvas.getAttribute('data-view-from'))-view.from)).toBeLessThan(.1);
-     await pane.getByTestId(`pane-maximize-${i}`).click();
+     await maximize.click();
      await expect(page.locator('.chart-pane:visible')).toHaveCount(count);
      await expect.poll(async()=>Math.abs(Number(await canvas.getAttribute('data-view-to'))-view.to)).toBeLessThan(.1);
      assert.equal(await canvas.getAttribute('data-rendered-bars'),view.bars);
