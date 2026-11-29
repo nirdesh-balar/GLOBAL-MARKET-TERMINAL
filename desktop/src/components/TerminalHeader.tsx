@@ -1,7 +1,7 @@
 import {ChartTypeMenu} from '../charts/ChartTypeMenu';
 import { Activity, Search, Settings2, LayoutGrid, ChevronDown, Check, Sun, Moon, Undo2, Redo2,
-  Play, Maximize2, Expand, Shrink, Camera, SlidersHorizontal,
-  Minimize2, Scan, Ellipsis, Database } from 'lucide-react';
+  Play, Expand, Shrink, Camera, SlidersHorizontal,
+  Scan, ScanLine, Ellipsis, Database } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { OS_NAME, PRIMARY_KEY, FULLSCREEN_HINT, UNDO_HINT, REDO_HINT } from '../platform';
 import type { Pane, Workspace } from '../types';
@@ -32,7 +32,6 @@ interface HeaderProps {
   onChartSettings: () => void;
   onSync: (key: 'sync_time' | 'sync_crosshair') => void;
   focused: boolean;
-  expanded: boolean;
   nativeState: { fullscreen: boolean; transitioning: boolean };
   onNativeFullscreen: () => void;
   onFocus: () => void;
@@ -41,7 +40,7 @@ interface HeaderProps {
 export function TerminalHeader({
   workspace, pane, layoutMenu, onSearch, onDiagnostics, onChange, onIndicators, onLayoutMenu,
   onLayout, onTheme, onSettings, onChartSettings, onSync, focused,
-  expanded, nativeState, onNativeFullscreen, onFocus, onSave, saveStatus, onData,
+  nativeState, onNativeFullscreen, onFocus, onSave, saveStatus, onData,
 }: HeaderProps) {
   const { flags, assignFlag, removeFlag } = useFlags();
   const [headerPicker, setHeaderPicker] = useState<{ x: number; y: number } | null>(null);
@@ -124,11 +123,6 @@ export function TerminalHeader({
         </div>}
       </div>
       <button aria-label="Chart settings" title="Chart appearance" onClick={onChartSettings}><Settings2 size={16} /></button>
-      <button data-testid="maximize-active-chart" aria-label={expanded ? 'Restore Active Chart' : 'Maximize Active Chart'}
-        title={expanded ? 'Restore chart panes · F' : 'Maximize selected pane · F'} aria-pressed={expanded} onClick={() => command(pane.id, 'fullscreen')}>
-        {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-      </button>
-      <button aria-label={focused ? 'Exit focus mode' : 'Enter focus mode'} aria-pressed={focused} title="Focus mode · Escape exits" onClick={onFocus}><Scan size={15} /></button>
       <button aria-label="Toggle theme" title="Dark / light appearance" onClick={onTheme}>{workspace.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
       <button aria-label="Export active chart" title="Export chart PNG" onClick={() => command(pane.id, 'screenshot')}><Camera size={17} /></button>
       <details className="tool-more" ref={more} onKeyDown={event => {
@@ -148,6 +142,14 @@ export function TerminalHeader({
             if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
             onSettings();
           }}><Settings2 size={14} /> Application settings</button>
+          <button aria-pressed={focused} onClick={() => {
+            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            onFocus();
+          }}><Scan size={14} /> {focused ? 'Exit focus mode' : 'Enter focus mode'}</button>
+          <button onClick={() => {
+            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            command(pane.id, 'fit');
+          }}><ScanLine size={14} /> Fit chart to data</button>
           <button onClick={() => { if (more.current) more.current.open = false; onData(); }}><Database size={14} /> Chart data and source</button>
           <button data-testid="provider-status" onClick={() => { if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); } onDiagnostics(); }}><Database size={14} /> Market data diagnostics</button>
         </div>

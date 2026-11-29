@@ -50,12 +50,17 @@ try {
   await expect(indicatorsButton.locator('svg')).toBeVisible();
   await expect(indicatorsButton).toHaveText('');
   const inline = pane.locator('.pane-toolbar');
-  await expect(inline.getByRole('button')).toHaveCount(1);
-  await expect(inline.getByRole('button', { name: 'Auto Refresh pane 0', exact: true })).toBeVisible();
-  await expect(inline.locator('.pane-symbol, select')).toHaveCount(0);
-  await expect(inline.getByTestId('pane-maximize-0')).toHaveCount(0);
-  await expect(inline.getByLabel('Refresh pane 0', { exact: true })).toHaveCount(0);
-  await expect(inline.getByLabel('Volume pane 0', { exact: true })).toHaveCount(0);
+  await expect(inline).toHaveCount(0);
+  await expect(toolbar.getByTestId('maximize-active-chart')).toHaveCount(0);
+  await expect(toolbar.getByLabel('Enter focus mode', { exact: true })).toHaveCount(0);
+  const footer = pane.locator('.bottom-chart-toolbar');
+  await expect(footer.locator('.price-controls button')).toHaveCount(4);
+  for (const label of ['FIT pane 0', 'Maximize chart pane 0', 'SCREENSHOT pane 0', 'Data controls pane 0']) {
+    await expect(footer.getByLabel(label, { exact: true })).toHaveCount(0);
+  }
+  for (const label of ['LOG pane 0', 'AUTO pane 0', 'Percent pane 0', 'RESET pane 0', 'Time zone pane 0', 'Range ALL pane 0']) {
+    await expect(footer.getByLabel(label, { exact: true })).toBeVisible();
+  }
   await expect(pane.locator('#tv-attr-logo')).toHaveCount(0);
   assert.equal(await canvas.evaluate(element => element.__chart.options().layout.attributionLogo), false);
 
@@ -178,9 +183,8 @@ try {
     await expect(visiblePanes).toHaveCount(layout);
     for (let id = 0; id < layout; id++) {
       const header = page.getByTestId(`pane-${id}`).locator('.pane-toolbar');
-      const auto = header.getByLabel(`Auto Refresh pane ${id}`, { exact: true });
-      await expect(auto).toBeVisible();
-      await expect(header.locator('button[aria-label^="Auto Refresh pane"] + button')).toHaveAttribute('data-testid', `pane-maximize-${id}`);
+      await expect(header.getByLabel(`Auto Refresh pane ${id}`, { exact: true })).toHaveCount(0);
+      await expect(header.getByRole('button', { name: /^(Maximize|Restore) chart / })).toHaveCount(1);
       await expect(header.locator('button').last()).toHaveAttribute('data-testid', `pane-maximize-${id}`);
       await expect(header.getByLabel(`Refresh pane ${id}`, { exact: true })).toHaveCount(0);
     }

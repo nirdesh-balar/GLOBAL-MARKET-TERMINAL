@@ -7,11 +7,24 @@ export async function selectChartStyle(page,style,trigger='Active chart type'){
   await chartStylesMenu(page).locator(`[data-style="${style}"]`).click();
 }
 
-export async function openChartData(page,pane='0'){
-  const chartData=button(page,`Data controls pane ${pane}`);
-  if(await chartData.getAttribute('aria-pressed')!=='true')await chartData.click();
-  return page.getByTestId(`pane-${pane}`).locator('.history-controls');
+export async function chartMenuAction(page,name){
+  await page.getByLabel('More chart options',{exact:true}).click();
+  await button(page,name).click();
 }
+
+export async function openChartData(page,pane='0'){
+  const target=page.getByTestId(`pane-${pane}`);
+  const panel=target.locator('.history-controls');
+  if(!await panel.isVisible()){
+    if(!await target.evaluate(node=>node.classList.contains('active'))){
+      await target.locator('.chart-canvas').click({position:{x:48,y:96}});
+    }
+    await chartMenuAction(page,'Chart data and source');
+  }
+  return panel;
+}
+
+export const closeChartData=(page,pane='0')=>button(page,`Close chart data pane ${pane}`).click();
 
 export async function openDataProvenance(page,pane='0'){
   const details=(await openChartData(page,pane)).locator('details');

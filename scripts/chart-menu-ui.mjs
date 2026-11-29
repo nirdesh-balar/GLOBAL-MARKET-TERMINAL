@@ -3,7 +3,7 @@ import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron as electron,expect,sourceElectron} from './isolated-electron.mjs';
-import {chartStylesMenu,openChartData,openDataProvenance,openMarketDiagnostics,selectChartStyle} from './chart-menu-controls.mjs';
+import {chartStylesMenu,closeChartData,openChartData,openDataProvenance,openMarketDiagnostics,selectChartStyle} from './chart-menu-controls.mjs';
 
 const output='test-results/chart-menu';
 const profile=await mkdtemp(join(tmpdir(),'gmt-chart-menu-'));
@@ -77,7 +77,7 @@ try{
   await expect(await openDataProvenance(page)).toContainText(/fixture.*Retrieved/i);
   await expect(button('Index constituents')).toHaveCount(0);
   await shot('data');
-  await button('Data controls pane 0').click();
+  await closeChartData(page);
   await shot('chart');
 
   const active=button('Active chart type');
@@ -208,7 +208,7 @@ try{
   await expect(await openDataProvenance(page)).toContainText(/Stale/);
   await shot('stale');
   await app.evaluate(()=>{globalThis.fetch=globalThis.__gmtMenuFetch;delete globalThis.__gmtMenuFetch;});
-  await button('Data controls pane 0').click();
+  await closeChartData(page);
 
   await openMarketDiagnostics(page);
   const diagnostics=page.getByRole('dialog',{name:'Market data providers'});

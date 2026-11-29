@@ -532,46 +532,11 @@
   .terminal-shell[data-charts="true"] .titlebar .desktop-workspace-nav { display: none !important; }
 }
 
-/* Reserve the removed action space so Auto Refresh stays at its previous x position. */
-.terminal-shell .pane-toolbar {
-  --pane-action-width: 21px;
-  --pane-action-gap: 4px;
-}
-.terminal-shell .pane-toolbar::after {
-  content: "";
-  order: 6;
-  flex: 0 0 var(--pane-action-width);
-  pointer-events: none;
-}
-.terminal-shell .pane-toolbar-single::after {
-  flex-basis: calc(2 * var(--pane-action-width) + var(--pane-action-gap));
-}
-@container (max-width: 340px) {
-  .terminal-shell .pane-toolbar {
-    --pane-action-width: 17px;
-    --pane-action-gap: 1px;
-  }
-}
-.terminal-shell .chart-grid[data-count="1"] .pane-toolbar { justify-content: flex-end; }
 .terminal-shell .pane-toolbar .pane-symbol span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-@container (min-width: 840px) {
-  .terminal-shell .chart-grid[data-count="1"] .pane-toolbar {
-    position: absolute;
-    top: 4px;
-    right: 80px;
-    z-index: 6;
-    border: 0;
-    border-radius: 6px;
-    padding: 0 4px;
-    background: color-mix(in srgb, var(--canvas) 94%, transparent);
-  }
-  .terminal-shell .chart-grid[data-count="1"] .chart-surface > .chart-legend { max-width: calc(100% - 190px); }
-}
-
 .terminal-shell .chart-type-anchor {
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
   min-width: 32px; height: 30px; padding: 0 5px; gap: 2px; border-radius: 5px;

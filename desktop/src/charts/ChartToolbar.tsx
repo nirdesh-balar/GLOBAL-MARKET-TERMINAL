@@ -19,29 +19,25 @@ export function ChartToolbar({
   pane, singleChart, expanded,
   onSearch, onChange, onIndicators, onExpand, onAlert,
 }: ChartToolbarProps) {
+  if (singleChart) return null;
   return (
-    <header className={singleChart ? "pane-toolbar pane-toolbar-single" : "pane-toolbar"}>
-      {!singleChart && <>
-        <button className="pane-symbol" title="Change this chart’s instrument" onClick={onSearch}>
-          <span>{pane.kind === 'index' ? pane.name : symbolLabel(pane.symbol)}</span><ChevronDown size={13} />
-        </button>
-        <div className="divider" />
-        <TimeframeSelector paneId={pane.id} value={pane.timeframe} onChange={timeframe => onChange({ timeframe })} />
-        <ChartTypeMenu label={`Chart type pane ${pane.id}`} scope={pane.id} value={pane.chart_type}
-          onChange={chart_type=>onChange({chart_type})}/>
-        <div className="grow" />
-        <button aria-label={`Create alert pane ${pane.id}`} onClick={onAlert}>Alert</button>
-        <button aria-label={`Indicators pane ${pane.id}`} onClick={onIndicators}>
-          <SlidersHorizontal size={15} /><span className="indicator-word">Indicators</span>
-        </button>
-      </>}
-      <button aria-label={`Auto Refresh pane ${pane.id}`} title="Automatically check visible historical candles"
-        aria-pressed={pane.auto_refresh} className={pane.auto_refresh ? 'selected' : ''}
-        onClick={() => onChange({ auto_refresh: !pane.auto_refresh })}>A</button>
-      {!singleChart && <button data-testid={`pane-maximize-${pane.id}`} aria-label={`${expanded ? 'Restore' : 'Maximize'} chart ${pane.id}`}
+    <header className="pane-toolbar">
+      <button className="pane-symbol" title="Change this chart’s instrument" onClick={onSearch}>
+        <span>{pane.kind === 'index' ? pane.name : symbolLabel(pane.symbol)}</span><ChevronDown size={13} />
+      </button>
+      <div className="divider" />
+      <TimeframeSelector paneId={pane.id} value={pane.timeframe} onChange={timeframe => onChange({ timeframe })} />
+      <ChartTypeMenu label={`Chart type pane ${pane.id}`} scope={pane.id} value={pane.chart_type}
+        onChange={chart_type=>onChange({chart_type})}/>
+      <div className="grow" />
+      <button aria-label={`Create alert pane ${pane.id}`} onClick={onAlert}>Alert</button>
+      <button aria-label={`Indicators pane ${pane.id}`} onClick={onIndicators}>
+        <SlidersHorizontal size={15} /><span className="indicator-word">Indicators</span>
+      </button>
+      <button data-testid={`pane-maximize-${pane.id}`} aria-label={`${expanded ? 'Restore' : 'Maximize'} chart ${pane.id}`}
         title={expanded ? 'Restore all chart panes' : 'Maximize chart pane'} aria-pressed={expanded} onClick={onExpand}>
         {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-      </button>}
+      </button>
     </header>
   );
 }

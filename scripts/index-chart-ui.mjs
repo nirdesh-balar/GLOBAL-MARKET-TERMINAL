@@ -3,7 +3,7 @@ import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
-import { openDataProvenance } from './chart-menu-controls.mjs';
+import { closeChartData, openDataProvenance } from './chart-menu-controls.mjs';
 
 const output = 'test-results/index-chart';
 const profile = await mkdtemp(join(tmpdir(), 'gmt-index-chart-'));
@@ -77,7 +77,7 @@ try {
   await assert.rejects(request('/api/indices/membership/import', 'POST', {}), /API operation not allowed/);
   await expect(page.getByTestId('pane-0').locator('.ohlc b')).toHaveCount(4);
   await page.screenshot({ path: join(output, 'nifty-data-controls.png') });
-  await button('Data controls pane 0').click();
+  await closeChartData(page);
 
   await button('Active timeframe 1w').click();
   await chart(nifty, '1w');

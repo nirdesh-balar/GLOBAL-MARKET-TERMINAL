@@ -1,4 +1,4 @@
-import {openDataProvenance} from './chart-menu-controls.mjs';
+import {closeChartData,openDataProvenance} from './chart-menu-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -114,7 +114,7 @@ try {
   await expect(page.getByTestId('pane-0').locator('.chart-overlay')).toHaveCount(0, { timeout: wait });
   if (live) {
     await expect(await openDataProvenance(page)).toContainText(/Yahoo Finance/i);
-    await page.getByRole('button',{name:'Data controls pane 0',exact:true}).click();
+    await closeChartData(page);
     assert.ok((await request('/api/history/status')).provider_requests > 0);
     report.yahooHistory = true;
   }

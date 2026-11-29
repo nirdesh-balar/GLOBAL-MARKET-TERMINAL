@@ -135,19 +135,26 @@ try {
   await expect.poll(async () => (await workspace()).panes[1].symbol).toBe('AAPL');
 
   await page.keyboard.press('Meta+k');
-  for (const [filter, query, symbol, kind, color, background] of [
-    ['IN Indices', 'NIFTY 50', '^NSEI', 'index', 'rgb(195, 182, 255)', 'rgb(55, 49, 87)'],
-    ['Stocks', 'AAPL', 'AAPL', 'equity', 'rgb(182, 211, 246)', 'rgb(37, 58, 82)'],
-    ['Forex & CFD', 'EURUSD', 'EURUSD=X', 'forex', 'rgb(131, 224, 182)', 'rgb(28, 65, 55)'],
-    ['Commodities', 'Gold', 'GC=F', 'future', 'rgb(240, 173, 118)', 'rgb(72, 48, 31)'],
+  for (const [filter, query, symbol, category, background] of [
+    ['All', 'NIFTY 50', '^NSEI', 'indian-index', 'rgb(255, 110, 25)'],
+    ['IN Indices', 'NIFTY BANK', '^NSEBANK', 'indian-index', 'rgb(255, 110, 25)'],
+    ['Indices & ETFs', 'SENSEX', '^BSESN', 'indian-index', 'rgb(255, 110, 25)'],
+    ['Indices & ETFs', 'SPY', 'SPY', 'indices-funds', 'rgb(42, 112, 244)'],
+    ['Stocks', 'AAPL', 'AAPL', 'stocks', 'rgb(114, 76, 185)'],
+    ['Stocks', 'RELIANCE', 'RELIANCE.NS', 'indian-stock', 'rgb(255, 110, 25)'],
+    ['Forex & CFD', 'EURUSD', 'EURUSD=X', 'forex', 'rgb(30, 159, 137)'],
+    ['Commodities', 'Gold', 'GC=F', 'future', 'rgb(192, 142, 40)'],
   ]) {
     await dialog.getByRole('button', { name: filter, exact: true }).click();
     await input.fill(query);
     const row = dialog.getByTestId(`search-result-${symbol}`);
     await expect(row).toBeEnabled();
-    const badge = row.locator(`.symbol-avatar[data-kind="${kind}"]`);
-    await expect(badge).toHaveCSS('color', color);
+    const badge = row.locator(`.symbol-avatar[data-badge-category="${category}"]`);
+    await expect(badge).toHaveCSS('color', 'rgb(255, 255, 255)');
     await expect(badge).toHaveCSS('background-color', background);
+    await expect(badge).toHaveCSS('opacity', '1');
+    await expect(badge).toHaveCSS('border-radius', '50%');
+    await expect(badge).toHaveText(/^[A-Z0-9&]{2}$/);
   }
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);

@@ -1,3 +1,4 @@
+import { chartMenuAction, closeChartData, openChartData } from './chart-menu-controls.mjs';
 import {_electron as electron,expect} from './isolated-electron.mjs';import assert from 'node:assert/strict';import {mkdtemp,writeFile,mkdir} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,resolve} from 'node:path';import {build} from 'esbuild';
 const bundle=await build({entryPoints:['desktop/src/drawings/registry.ts'],bundle:true,platform:'node',format:'esm',write:false});const {implementedTools}=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const milestone=process.argv.find(v=>v.startsWith('--milestone='))?.split('=')[1];const groups={A:['Pitchforks','Fibonacci'],B:['Gann','Chart Patterns'],C:['Elliott Waves','Cycles'],D:['Brushes','Shapes','Text and Notes','Local Content']};const tools=implementedTools.filter(t=>t.stage===3&&(!milestone||groups[milestone].includes(t.group))),profile=await mkdtemp(join(tmpdir(),'imt-stage3-'));let app,page;const errors=[],checks=[];
@@ -6,9 +7,10 @@ const workspace=()=>page.evaluate(()=>window.terminal.request('/workspace'));con
 const choose=async t=>{await page.getByTestId('drawing-category-'+t.category).click();await expect(page.getByTestId('drawing-tool-'+t.id)).toBeEnabled();await page.getByTestId('drawing-tool-'+t.id).click();};
 try{await mkdir('test-results',{recursive:true});app=await launch();page=await app.firstWindow();page.on('pageerror',e=>errors.push(e.message));await expect(page.getByRole('button', {name:'Chart layout',exact:true})).toBeVisible({timeout:45000});await expect(page.locator('.chart-overlay')).toHaveCount(0,{timeout:30000});await page.getByLabel('Chart layout',{exact:true}).click();await page.getByLabel('Layout 1',{exact:true}).click();
  // Only drawing gestures should contribute requests during this long test.
- const autoRefresh=page.getByLabel('Auto Refresh pane 0',{exact:true});
- await expect(autoRefresh).toHaveAttribute('aria-pressed','true');
- await autoRefresh.click();
+ const autoRefresh=(await openChartData(page)).getByRole('checkbox',{name:'Automatic refresh pane 0',exact:true});
+ await expect(autoRefresh).toBeChecked();
+ await autoRefresh.uncheck();
+ await closeChartData(page);
  await expect.poll(async()=>(await workspace()).panes[0].auto_refresh).toBe(false);
  const canvas=page.getByTestId('pane-0').locator('.chart-canvas'),box=await canvas.boundingBox(),points=Array.from({length:9},(_,i)=>({x:box.x+320+i*45,y:box.y+(i%2?250:350)-(i===2?90:0)}));const imagePath=join(profile,'annotation.png');const imageBytes=await app.evaluate(({nativeImage})=>nativeImage.createFromBitmap(Buffer.from([0,120,240,255,240,120,0,255,120,240,0,255,240,0,120,255]),{width:2,height:2}).toPNG().toString('base64'));await writeFile(imagePath,Buffer.from(imageBytes,'base64'));await app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});},imagePath);const beforeRequests=await page.evaluate(()=>window.terminal.request('/api/history/status'));
 // Keep a fixed price viewport for pointer assertions; AUTO can move a restored
@@ -20,7 +22,7 @@ for(const [n,t] of tools.entries()){
  console.log('Stage 3 pointer checks:',t.id);
  // Each tool uses real historical coordinates. Earlier anchor drags and scale
  // transitions may shift the time viewport; do not click an empty future area.
- await page.getByLabel('FIT pane 0',{exact:true}).click();
+ await chartMenuAction(page,'Fit chart to data');
  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  await choose(t);
  if(t.gesture==='freehand'){await page.mouse.move(points[0].x,points[0].y);await page.mouse.down();for(const p of points.slice(1,5))await page.mouse.move(p.x,p.y,{steps:5});await page.mouse.up();}

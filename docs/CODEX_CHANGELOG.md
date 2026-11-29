@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-11-29 · Marked chart controls and exact Symbol Search colors
+
+- Remove the marked header, pane and footer buttons. Preserve Focus Mode and Fit chart to data under More chart options. Keep manual refresh and the pane's automatic-refresh preference in Chart data and source. Multi-chart panes retain their workspace maximize and restore toggle.
+- Render opaque 28 px Symbol Search badges with white initials and the supplied reference colors. Instrument type and market metadata keep Indian indices and equities orange across filters. Retain native fullscreen, the active-chart PNG export, and the existing chart data paths.
+
 ## 2026-11-29 · Chart pane actions and Symbol Search badges
 
 - Keep Auto Refresh in place. Show a single adjacent pane maximize and restore control in multi-chart layouts. Move manual candle refresh to the existing pane Data controls.
