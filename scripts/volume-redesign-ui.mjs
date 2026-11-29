@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
-import { selectChartStyle } from './chart-menu-controls.mjs';
+import { openChartData, selectChartStyle } from './chart-menu-controls.mjs';
 
 const output = 'test-results/volume-redesign';
 const profile = await mkdtemp(join(tmpdir(), 'gmt-volume-redesign-'));
@@ -209,7 +209,8 @@ try {
       return globalThis.__gmtVolumeFetch(input,options);
     };
   });
-  await button('Refresh pane 0').click();
+  await (await openChartData(page)).getByRole('button',{name:'Refresh pane 0',exact:true}).click();
+  await button('Data controls pane 0').click();
   await expect(overlay().getByText('Stale',{exact:true})).toBeVisible();
   assert.deepEqual((await volume())[0].data,beforeRefresh);
   await page.getByTestId('watchlist-symbol-SBIN-EQ').click();

@@ -1,5 +1,5 @@
 import {ChartTypeMenu} from './ChartTypeMenu';
-import { ChevronDown, SlidersHorizontal, RefreshCw, Maximize2, Minimize2 } from 'lucide-react';
+import { ChevronDown, SlidersHorizontal, Maximize2, Minimize2 } from 'lucide-react';
 import type { Pane } from '../types';
 import { TimeframeSelector } from './TimeframeSelector';
 import { symbolLabel } from '../services/api';
@@ -7,23 +7,20 @@ import { symbolLabel } from '../services/api';
 interface ChartToolbarProps {
   pane: Pane;
   singleChart: boolean;
-  replay?: boolean;
-  loading: boolean;
   expanded: boolean;
   onSearch: () => void;
   onChange: (value: Partial<Pane>) => void;
   onIndicators: () => void;
-  onRefresh: () => void;
   onExpand: () => void;
   onAlert: () => void;
 }
 
 export function ChartToolbar({
-  pane, singleChart, replay = false, loading, expanded,
-  onSearch, onChange, onIndicators, onRefresh, onExpand, onAlert,
+  pane, singleChart, expanded,
+  onSearch, onChange, onIndicators, onExpand, onAlert,
 }: ChartToolbarProps) {
   return (
-    <header className="pane-toolbar">
+    <header className={singleChart ? "pane-toolbar pane-toolbar-single" : "pane-toolbar"}>
       {!singleChart && <>
         <button className="pane-symbol" title="Change this chart’s instrument" onClick={onSearch}>
           <span>{pane.kind === 'index' ? pane.name : symbolLabel(pane.symbol)}</span><ChevronDown size={13} />
@@ -41,13 +38,10 @@ export function ChartToolbar({
       <button aria-label={`Auto Refresh pane ${pane.id}`} title="Automatically check visible historical candles"
         aria-pressed={pane.auto_refresh} className={pane.auto_refresh ? 'selected' : ''}
         onClick={() => onChange({ auto_refresh: !pane.auto_refresh })}>A</button>
-      <button aria-label={`Refresh pane ${pane.id}`} title="Refresh historical candles now" disabled={loading || replay} onClick={onRefresh}>
-        <RefreshCw size={15} className={loading ? 'spin' : ''} />
-      </button>
-      <button data-testid={`pane-maximize-${pane.id}`} aria-label={`${expanded ? 'Restore' : 'Maximize'} chart ${pane.id}`}
+      {!singleChart && <button data-testid={`pane-maximize-${pane.id}`} aria-label={`${expanded ? 'Restore' : 'Maximize'} chart ${pane.id}`}
         title={expanded ? 'Restore all chart panes' : 'Maximize chart pane'} aria-pressed={expanded} onClick={onExpand}>
         {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-      </button>
+      </button>}
     </header>
   );
 }

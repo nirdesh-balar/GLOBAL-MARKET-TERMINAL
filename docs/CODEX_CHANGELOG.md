@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-11-29 · Chart pane actions and Symbol Search badges
+
+- Keep Auto Refresh in place. Show a single adjacent pane maximize and restore control in multi-chart layouts. Move manual candle refresh to the existing pane Data controls.
+- Color Symbol Search badges using the existing instrument kind. Native fixture coverage checks the 1-, 2-, and 4-chart headers, exact layout restoration, category colors, and the existing refresh and search paths.
+
 ## 2026-11-28 · Stage 2A source identity and Volume restart checks
 
 - Recognize the official GitHub HTTPS origin with or without a .git suffix, and retain the approved SSH spelling. Compare configured and effective origin URLs, verify the actual checkout commit and require a clean working tree for source revision metadata. The native diagnostics assertion still requires the exact CI checkout SHA.

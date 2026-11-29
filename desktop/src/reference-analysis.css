@@ -32,7 +32,26 @@
 .terminal-shell .search-result .symbol-avatar {
   display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 29px; border-radius: 50%; font-size: 10px;
 }
-.search-result .symbol-avatar[data-kind="future"] { color: var(--workspace-accent); }
+.terminal-shell .search-result .symbol-avatar[data-kind="crypto"] {
+  color: light-dark(#6e4c00, #f9cd69);
+  background: light-dark(#f8e5ad, #463719);
+}
+.terminal-shell .search-result .symbol-avatar[data-kind="index"] {
+  color: light-dark(#4c3880, #c3b6ff);
+  background: light-dark(#e8defb, #373157);
+}
+.terminal-shell .search-result .symbol-avatar:is([data-kind="equity"], [data-kind="etf"], [data-kind="fund"]) {
+  color: light-dark(#254c77, #b6d3f6);
+  background: light-dark(#e0eaf6, #253a52);
+}
+.terminal-shell .search-result .symbol-avatar[data-kind="forex"] {
+  color: light-dark(#1a5844, #83e0b6);
+  background: light-dark(#d9f0e5, #1c4137);
+}
+.terminal-shell .search-result .symbol-avatar[data-kind="future"] {
+  color: light-dark(#78401e, #f0ad76);
+  background: light-dark(#f4e0cc, #48301f);
+}
 .search-result .result-description { min-width: 0; }
 .search-result .result-description small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .terminal-shell .search-result > button:last-child:not(.result-main) { width: 35px; height: 34px; align-self: center; margin-right: 4px; }

@@ -3,7 +3,7 @@ import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron as electron,expect,sourceElectron} from './isolated-electron.mjs';
-import {chartStylesMenu,openDataProvenance,openMarketDiagnostics,selectChartStyle} from './chart-menu-controls.mjs';
+import {chartStylesMenu,openChartData,openDataProvenance,openMarketDiagnostics,selectChartStyle} from './chart-menu-controls.mjs';
 
 const output='test-results/chart-menu';
 const profile=await mkdtemp(join(tmpdir(),'gmt-chart-menu-'));
@@ -202,7 +202,7 @@ try{
           status:503,headers:{'Content-Type':'application/json'}}))
       : globalThis.__gmtMenuFetch(input,options);
   });
-  await button('Refresh pane 0').click();
+  await (await openChartData(page)).getByRole('button',{name:'Refresh pane 0',exact:true}).click();
   await expect(pane().locator('.chart-stale')).toHaveText('Stale');
   await expect(canvas()).toHaveAttribute('data-history-stale','true');
   await expect(await openDataProvenance(page)).toContainText(/Stale/);

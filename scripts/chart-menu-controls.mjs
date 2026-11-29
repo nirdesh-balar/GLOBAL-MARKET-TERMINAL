@@ -7,10 +7,14 @@ export async function selectChartStyle(page,style,trigger='Active chart type'){
   await chartStylesMenu(page).locator(`[data-style="${style}"]`).click();
 }
 
-export async function openDataProvenance(page,pane='0'){
+export async function openChartData(page,pane='0'){
   const chartData=button(page,`Data controls pane ${pane}`);
   if(await chartData.getAttribute('aria-pressed')!=='true')await chartData.click();
-  const details=page.getByTestId(`pane-${pane}`).locator('.history-controls details');
+  return page.getByTestId(`pane-${pane}`).locator('.history-controls');
+}
+
+export async function openDataProvenance(page,pane='0'){
+  const details=(await openChartData(page,pane)).locator('details');
   if(await details.getAttribute('open')===null)await details.locator('summary').click();
   return page.getByTestId(`chart-provenance-${pane}`);
 }

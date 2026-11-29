@@ -50,12 +50,12 @@ try {
   await expect(indicatorsButton.locator('svg')).toBeVisible();
   await expect(indicatorsButton).toHaveText('');
   const inline = pane.locator('.pane-toolbar');
-  await expect(inline.getByRole('button')).toHaveCount(3);
-  await expect(inline.getByLabel('Volume pane 0',{exact:true})).toHaveCount(0);
+  await expect(inline.getByRole('button')).toHaveCount(1);
+  await expect(inline.getByRole('button', { name: 'Auto Refresh pane 0', exact: true })).toBeVisible();
   await expect(inline.locator('.pane-symbol, select')).toHaveCount(0);
-  for (const name of ['Auto Refresh pane 0', 'Refresh pane 0', 'Maximize chart 0']) {
-    await expect(inline.getByRole('button', { name, exact: true })).toBeVisible();
-  }
+  await expect(inline.getByTestId('pane-maximize-0')).toHaveCount(0);
+  await expect(inline.getByLabel('Refresh pane 0', { exact: true })).toHaveCount(0);
+  await expect(inline.getByLabel('Volume pane 0', { exact: true })).toHaveCount(0);
   await expect(pane.locator('#tv-attr-logo')).toHaveCount(0);
   assert.equal(await canvas.evaluate(element => element.__chart.options().layout.attributionLogo), false);
 
@@ -164,6 +164,50 @@ try {
   await expect.poll(async () => (await workspace()).panes[1].chart_type).toBe('candles');
   await page.mouse.move(4,4);
   await capture('two-charts');
+
+  const visiblePanes = page.locator('.chart-pane:visible');
+  const paneBounds = () => visiblePanes.evaluateAll(panes => panes.map(pane => {
+    const {x,y,width,height} = pane.getBoundingClientRect();
+    return {x,y,width,height};
+  }));
+  for (const layout of [2, 4]) {
+    if (layout === 4) {
+      await page.getByLabel('Chart layout', { exact: true }).click();
+      await page.getByLabel('Layout 4', { exact: true }).click();
+    }
+    await expect(visiblePanes).toHaveCount(layout);
+    for (let id = 0; id < layout; id++) {
+      const header = page.getByTestId(`pane-${id}`).locator('.pane-toolbar');
+      const auto = header.getByLabel(`Auto Refresh pane ${id}`, { exact: true });
+      await expect(auto).toBeVisible();
+      await expect(header.locator('button[aria-label^="Auto Refresh pane"] + button')).toHaveAttribute('data-testid', `pane-maximize-${id}`);
+      await expect(header.locator('button').last()).toHaveAttribute('data-testid', `pane-maximize-${id}`);
+      await expect(header.getByLabel(`Refresh pane ${id}`, { exact: true })).toHaveCount(0);
+    }
+
+    const id = layout - 1;
+    const target = page.getByTestId(`pane-${id}`);
+    const toggle = target.getByTestId(`pane-maximize-${id}`);
+    const before = await paneBounds();
+    const grid = await page.locator('.chart-grid').boundingBox();
+    await toggle.click();
+    await expect(visiblePanes).toHaveCount(1);
+    await expect(target).toHaveClass(/\bactive\b/);
+    await expect(toggle).toHaveAccessibleName(`Restore chart ${id}`);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const [expanded] = await paneBounds();
+    assert.ok(expanded.width >= grid.width - 2 && expanded.height >= grid.height - 2);
+    assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isFullScreen()), false);
+    await expect.poll(async () => (await workspace()).layout).toBe(layout);
+
+    await toggle.click();
+    await expect(visiblePanes).toHaveCount(layout);
+    await expect(target).toHaveClass(/\bactive\b/);
+    await expect(toggle).toHaveAccessibleName(`Maximize chart ${id}`);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(paneBounds).toEqual(before);
+    await expect.poll(async () => (await workspace()).layout).toBe(layout);
+  }
   await page.getByLabel('Chart layout', { exact: true }).click();
   await page.getByLabel('Layout 1', { exact: true }).click();
   const separatesQuote = () => page.locator('.watch-select').first().evaluate(row => {

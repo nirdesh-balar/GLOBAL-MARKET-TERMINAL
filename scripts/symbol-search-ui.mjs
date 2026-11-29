@@ -134,6 +134,24 @@ try {
   await (await lookup('AAPL')).click();
   await expect.poll(async () => (await workspace()).panes[1].symbol).toBe('AAPL');
 
+  await page.keyboard.press('Meta+k');
+  for (const [filter, query, symbol, kind, color, background] of [
+    ['IN Indices', 'NIFTY 50', '^NSEI', 'index', 'rgb(195, 182, 255)', 'rgb(55, 49, 87)'],
+    ['Stocks', 'AAPL', 'AAPL', 'equity', 'rgb(182, 211, 246)', 'rgb(37, 58, 82)'],
+    ['Forex & CFD', 'EURUSD', 'EURUSD=X', 'forex', 'rgb(131, 224, 182)', 'rgb(28, 65, 55)'],
+    ['Commodities', 'Gold', 'GC=F', 'future', 'rgb(240, 173, 118)', 'rgb(72, 48, 31)'],
+  ]) {
+    await dialog.getByRole('button', { name: filter, exact: true }).click();
+    await input.fill(query);
+    const row = dialog.getByTestId(`search-result-${symbol}`);
+    await expect(row).toBeEnabled();
+    const badge = row.locator(`.symbol-avatar[data-kind="${kind}"]`);
+    await expect(badge).toHaveCSS('color', color);
+    await expect(badge).toHaveCSS('background-color', background);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
   const trace = await traceSymbolSearch(app, page);
   try {
     const canvas = pane(1).locator('.chart-canvas');
