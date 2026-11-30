@@ -1,4 +1,4 @@
-import { chartMenuAction } from './chart-menu-controls.mjs';
+import { chartMenuAction, openChartIndicators } from './chart-menu-controls.mjs';
 import { chooseWatchlist, filterWatchlist, openWatchlistOptions, watchlistManagement } from './watchlist-controls.mjs';
 import{pythonExecutable}from'./platform-paths.mjs';
 import {_electron as electron,expect} from './isolated-electron.mjs';
@@ -36,7 +36,7 @@ try{
  await chartMenuAction(page,'Fit chart to data');await page.getByLabel('RESET pane 0',{exact:true}).click();
  await expect(page.getByTestId('pane-0').locator('.chart-canvas')).toHaveAttribute('data-view-from','7850');
  const viewport=await page.getByTestId('pane-0').locator('.chart-canvas').getAttribute('data-view-from');
- await page.getByLabel('Indicators pane 0',{exact:true}).click();await expect(page.getByRole('dialog',{name:'Indicator manager'})).toBeVisible();
+ await openChartIndicators(page);await expect(page.getByRole('dialog',{name:'Indicator manager'})).toBeVisible();
  await page.getByLabel('Add EMA',{exact:true}).click();await page.getByLabel('Add RSI',{exact:true}).click();await page.getByLabel('Add MACD',{exact:true}).click();
  await expect.poll(async()=>(await workspace()).panes[0].indicators.length).toBe(4);
  let w=await workspace();const ema9=w.panes[0].indicators.filter(i=>i.kind==='EMA').at(-1),r=w.panes[0].indicators.find(i=>i.kind==='RSI');
@@ -51,7 +51,7 @@ try{
  for(const interval of ['1m','5m','15m','30m','1h','4h','1d','1w','1M']){await page.getByLabel('Timeframe pane 0',{exact:true}).selectOption(interval);await expect(page.locator('.chart-overlay')).toHaveCount(0,{timeout:30000});await expect(page.getByTestId('pane-0').locator('.history-meta')).not.toContainText('No candles');}
  await page.getByLabel('Timeframe pane 0',{exact:true}).selectOption('1d');await expect(page.locator('.chart-overlay')).toHaveCount(0);
  await chooseWatchlist(page, 'indices');await expect(page.locator('.watch-row')).toHaveCount(4);await (await filterWatchlist(page)).fill('BANK');await expect(page.locator('.watch-row')).toHaveCount(1);await (await filterWatchlist(page)).fill('');
- await openWatchlistOptions(page);await page.getByLabel('Open symbol in pane',{exact:true}).selectOption('1');await page.keyboard.press('Escape');await page.locator('.watch-select').filter({hasText:'NIFTY BANK'}).click();await expect(page.locator('.chart-overlay')).toHaveCount(0,{timeout:30000});await expect(page.getByTestId('pane-1').locator('.pane-symbol')).toContainText('NIFTY BANK');await page.getByLabel('Indicators pane 1',{exact:true}).click();await page.getByLabel('Add Volume',{exact:true}).click();await page.getByLabel('Close indicators',{exact:true}).click();await expect(page.getByTestId('volume-legend-1')).toHaveText('Volume unavailable');
+ await openWatchlistOptions(page);await page.getByLabel('Open symbol in pane',{exact:true}).selectOption('1');await page.keyboard.press('Escape');await page.locator('.watch-select').filter({hasText:'NIFTY BANK'}).click();await expect(page.locator('.chart-overlay')).toHaveCount(0,{timeout:30000});await expect(page.getByTestId('pane-1').locator('.pane-symbol')).toContainText('NIFTY BANK');await openChartIndicators(page,'1');await page.getByLabel('Add Volume',{exact:true}).click();await page.getByLabel('Close indicators',{exact:true}).click();await expect(page.getByTestId('volume-legend-1')).toHaveText('Volume unavailable');
  await (await watchlistManagement(page, 'Create watchlist')).click();await page.getByLabel('Watchlist name',{exact:true}).fill('Research');await page.getByRole('button',{name:'Save watchlist',exact:true}).click();
  await page.getByRole('button',{name:'Search stocks and indices',exact:true}).click();await page.getByPlaceholder('Search symbol, company, index or ISIN').fill('INFY');await page.getByLabel('Favourite INFY-EQ',{exact:true}).click();await page.getByLabel('Close search',{exact:true}).click();await expect(page.locator('.watch-row')).toHaveCount(1);
  await (await watchlistManagement(page, 'Rename…')).click();await page.getByLabel('Watchlist name',{exact:true}).fill('My research');await page.getByRole('button',{name:'Save watchlist',exact:true}).click();

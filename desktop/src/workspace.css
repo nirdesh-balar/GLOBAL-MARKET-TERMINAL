@@ -266,6 +266,21 @@
   .study-pane-collapse[aria-expanded="true"] { opacity: 1; }
 }
 .terminal-shell .bottom-chart-toolbar { height: 32px; min-height: 32px; background: var(--surface); }
+/* Reserve one row while the active pane mounts its existing controls here. */
+.terminal-shell .shared-chart-toolbar {
+  position: relative;
+  z-index: 7;
+  flex: 0 0 32px;
+  container: shared-chart-controls / inline-size;
+  --chart-control-font: 12px;
+}
+.terminal-shell .shared-chart-toolbar .go-date { display: block; }
+.terminal-shell .shared-chart-toolbar .range-toolbar button { display: inline-flex; }
+@container shared-chart-controls (max-width: 690px) {
+  .terminal-shell .shared-chart-toolbar .bottom-chart-toolbar { --chart-control-font: 10px; }
+  .terminal-shell .shared-chart-toolbar :is(.range-toolbar, .price-controls) button { padding-inline: 3px; }
+  .terminal-shell .shared-chart-toolbar .chart-zone-button time { display: none; }
+}
 .terminal-shell .bottom-chart-toolbar :is(.range-toolbar, .price-controls) { font-variant-numeric: tabular-nums; }
 .terminal-shell .range-toolbar .go-date { padding-inline-start: 3px; border-inline-start: 1px solid var(--border); }
 .terminal-shell .price-controls button[aria-pressed=true],
@@ -495,6 +510,7 @@
 .terminal-shell .history-controls.open,
 .terminal-shell .custom-range,
 .terminal-shell .range-notice { bottom: 32px; }
+.terminal-shell .chart-grid:not([data-count="1"]) :is(.history-controls.open, .custom-range, .range-notice) { bottom: 0; }
 .terminal-shell.theme-dark .positive { color: #37bca5; }
 .terminal-shell.theme-dark .negative { color: #f26c76; }
 .terminal-shell .professional-watchlist > header {

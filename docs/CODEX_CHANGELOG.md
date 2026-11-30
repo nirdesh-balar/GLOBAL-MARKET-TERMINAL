@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-11-30 · Multi-chart workspace controls
+
+- Render the selected pane's date ranges, Go to, clock and price-scale controls once below the multi-chart workspace. Selecting a different pane switches the shared controls to that pane. The existing visible-date sync and independent candle intervals still apply.
+- Keep the single-chart footer and pane expand and restore behavior. Remove the per-pane Alert and Indicators shortcuts. The main toolbar opens Indicators and More chart options opens the selected chart's price alert.
+
 ## 2026-11-29 · Marked chart controls and exact Symbol Search colors
 
 - Remove the marked header, pane and footer buttons. Preserve Focus Mode and Fit chart to data under More chart options. Keep manual refresh and the pane's automatic-refresh preference in Chart data and source. Multi-chart panes retain their workspace maximize and restore toggle.

@@ -1,3 +1,4 @@
+import { openChartIndicators } from './chart-menu-controls.mjs';
 import{_electron as electron,expect,sourceElectron}from'./isolated-electron.mjs';import{mkdtemp,mkdir,readFile,writeFile}from'node:fs/promises';import{tmpdir}from'node:os';import{join}from'node:path';import assert from'node:assert/strict';
 const {version:expectedVersion,devDependencies:{electron:expectedElectron}}=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
 const profile=await mkdtemp(join(tmpdir(),'gmt-release-ui-'));let app,page;const errors=[];
@@ -8,7 +9,7 @@ const openSettings=async()=>{
   await page.getByLabel('Settings',{exact:true}).click();
 };
 const rpc=(p,m='GET',b)=>page.evaluate(([p,m,b])=>window.terminal.request(p,m,b),[p,m,b]);
-try{await mkdir('test-results',{recursive:true});await writeFile(join(profile,'application-updates.json'),'null');app=await launch();assert.equal(await app.evaluate(()=>process.versions.electron),expectedElectron);await ready();await page.getByLabel('Indicators pane 0',{exact:true}).click();const catalog=page.locator('.indicator-catalog');await expect(catalog.locator('button[aria-label^="Add "]:not([aria-label="Add Volume"])')).toHaveCount(69);
+try{await mkdir('test-results',{recursive:true});await writeFile(join(profile,'application-updates.json'),'null');app=await launch();assert.equal(await app.evaluate(()=>process.versions.electron),expectedElectron);await ready();await openChartIndicators(page);const catalog=page.locator('.indicator-catalog');await expect(catalog.locator('button[aria-label^="Add "]:not([aria-label="Add Volume"])')).toHaveCount(69);
  await expect(catalog.getByRole('button',{name:'Add Volume',exact:true})).toHaveCount(1);
  for(const q of ['Open Interest Profile','Option Chain Indicators','Dhan proprietary']){await page.getByLabel('Search indicators',{exact:true}).fill(q);await expect(catalog.locator('button')).toHaveCount(0);}
  for(const q of ['AlphaTrend','HalfTrend']){await page.getByLabel('Search indicators',{exact:true}).fill(q);await expect(catalog.locator('button[aria-label^="Add "]')).toHaveCount(1);await catalog.locator('button[aria-label^="Add "]').click();}

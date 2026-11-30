@@ -1,7 +1,7 @@
 import {ChartTypeMenu} from '../charts/ChartTypeMenu';
 import { Activity, Search, Settings2, LayoutGrid, ChevronDown, Check, Sun, Moon, Undo2, Redo2,
   Play, Expand, Shrink, Camera, SlidersHorizontal,
-  Scan, ScanLine, Ellipsis, Database } from 'lucide-react';
+  Scan, ScanLine, Ellipsis, Database, BellPlus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { OS_NAME, PRIMARY_KEY, FULLSCREEN_HINT, UNDO_HINT, REDO_HINT } from '../platform';
 import type { Pane, Workspace } from '../types';
@@ -150,6 +150,10 @@ export function TerminalHeader({
             if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
             command(pane.id, 'fit');
           }}><ScanLine size={14} /> Fit chart to data</button>
+          {workspace.layout!==1&&<button onClick={() => {
+            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            command(pane.id, 'alert');
+          }}><BellPlus size={14} /> Create price alert</button>}
           <button onClick={() => { if (more.current) more.current.open = false; onData(); }}><Database size={14} /> Chart data and source</button>
           <button data-testid="provider-status" onClick={() => { if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); } onDiagnostics(); }}><Database size={14} /> Market data diagnostics</button>
         </div>

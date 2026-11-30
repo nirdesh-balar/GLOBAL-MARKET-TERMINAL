@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
-import { closeChartData, openChartData, selectChartStyle } from './chart-menu-controls.mjs';
+import { closeChartData, openChartData, openChartIndicators, selectChartStyle } from './chart-menu-controls.mjs';
 
 const output = 'test-results/volume-redesign';
 const profile = await mkdtemp(join(tmpdir(), 'gmt-volume-redesign-'));
@@ -233,7 +233,7 @@ try {
   await button('Layout 4').click();
   await expect.poll(()=>volume('2')).toEqual([]);
   await expect.poll(()=>volume('3')).toEqual([]);
-  await chart('1').getByRole('button',{name:'Indicators pane 1'}).click();
+  await openChartIndicators(page,'1');
   await button('Add Volume',manager()).click();
   await button('Close indicators').click();
   await expect.poll(async()=> (await volume('1'))[0]?.index).toBe(0);
@@ -250,7 +250,7 @@ try {
   assert.equal(restarted.panes[0].volume_settings.position,'last');
   assert.equal(restarted.panes[0].volume_settings.placement,'chart');
   assert.equal(restarted.panes[1].volume_settings.placement,'chart');
-  await chart('1').getByRole('button',{name:'Indicators pane 1'}).click();
+  await openChartIndicators(page,'1');
   await manager().getByRole('button',{name:/^Active indicators/}).click();
   await button('Visibility volume',row()).click();
   await button('Close indicators').click();

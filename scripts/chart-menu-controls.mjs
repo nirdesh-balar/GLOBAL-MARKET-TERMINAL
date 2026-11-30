@@ -12,13 +12,23 @@ export async function chartMenuAction(page,name){
   await button(page,name).click();
 }
 
-export async function openChartData(page,pane='0'){
+export async function selectChartPane(page,pane){
   const target=page.getByTestId(`pane-${pane}`);
-  const panel=target.locator('.history-controls');
+  if(!await target.evaluate(node=>node.classList.contains('active'))){
+    // The header's left padding selects the pane without using a toolbar control.
+    await target.locator('.pane-toolbar').click({position:{x:1,y:12}});
+  }
+}
+
+export async function openChartIndicators(page,pane='0'){
+  await selectChartPane(page,pane);
+  await button(page,'Indicators').click();
+}
+
+export async function openChartData(page,pane='0'){
+  const panel=page.getByTestId(`pane-${pane}`).locator('.history-controls');
   if(!await panel.isVisible()){
-    if(!await target.evaluate(node=>node.classList.contains('active'))){
-      await target.locator('.chart-canvas').click({position:{x:48,y:96}});
-    }
+    await selectChartPane(page,pane);
     await chartMenuAction(page,'Chart data and source');
   }
   return panel;
