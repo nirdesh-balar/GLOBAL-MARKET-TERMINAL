@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
 import { dragStudySeparator } from './study-separator.mjs';
+import { selectChartPane } from './chart-menu-controls.mjs';
 
 const output = resolve(process.env.GMT_LEGEND_EVIDENCE || 'test-results');
 const profile = await mkdtemp(join(tmpdir(), 'gmt-legend-clock-'));
@@ -198,7 +199,12 @@ try {
   await button('Layout 2').click();
   await expect(legend(0)).toHaveAttribute('aria-expanded', 'false');
   await expect(legend(1)).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByTestId('chart-clock-1')).toBeVisible();
+  const shared = page.getByTestId('shared-chart-toolbar');
+  await expect(shared.getByTestId('chart-clock-0')).toBeVisible();
+  await expect(page.getByTestId('chart-clock-1')).toHaveCount(0);
+  await selectChartPane(page, '1');
+  await expect(shared.getByTestId('chart-clock-1')).toBeVisible();
+  await expect(page.getByTestId('chart-clock-0')).toHaveCount(0);
   await button('Chart layout').click();
   await button('Layout 1').click();
   await button('Visibility menu').click();
