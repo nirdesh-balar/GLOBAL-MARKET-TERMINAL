@@ -200,7 +200,7 @@ try {
     if (size === 2) {
       await pane().getByTestId('pane-maximize-0').click();
       await retained('chartMaximized');
-      await pane().getByTestId('chart-maximize-0').click();
+      await pane().getByTestId('pane-maximize-0').click();
       await retained('chartRestored');
     }
   }

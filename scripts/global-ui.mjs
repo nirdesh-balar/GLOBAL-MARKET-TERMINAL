@@ -1,3 +1,4 @@
+import { openChartIndicators, selectChartPane } from './chart-menu-controls.mjs';
 import { chooseWatchlist } from './watchlist-controls.mjs';
 import {_electron as electron,expect} from './isolated-electron.mjs';
 import {mkdtemp,mkdir} from 'node:fs/promises';
@@ -29,7 +30,7 @@ try{
  }
  const ready=await workspace();assert.deepEqual(ready.panes.slice(0,4).map(p=>p.currency),['USD','USD','USD','']);
  await expect(page.getByTestId('pane-2').locator('.legend-title')).toContainText('CONTINUOUS · NOT AN EXPIRY');
- await page.getByLabel('Indicators pane 3',{exact:true}).click();
+ await openChartIndicators(page,'3');
  await page.getByLabel('Add Volume',{exact:true}).click();
  await page.getByLabel('Close indicators',{exact:true}).click();
  await expect(page.getByTestId('volume-legend-3')).toHaveText('Volume unavailable');
@@ -40,7 +41,7 @@ try{
   await expect(page.getByTestId(`pane-${pane}`).locator('.history-meta')).toContainText('bars');
  }
  const count=(await status()).provider_requests;
- await page.getByLabel('LOG pane 0',{exact:true}).click();await page.getByLabel('Indicators pane 1',{exact:true}).click();await page.getByLabel('Add RSI',{exact:true}).click();await page.getByLabel('Close indicators',{exact:true}).click();
+ await selectChartPane(page,'0');await page.getByLabel('LOG pane 0',{exact:true}).click();await openChartIndicators(page,'1');await page.getByLabel('Add RSI',{exact:true}).click();await page.getByLabel('Close indicators',{exact:true}).click();
  assert.equal((await status()).provider_requests,count,'Indicators and scale reuse data');
  await chooseWatchlist(page, 'crypto');await expect(page.locator('.watch-row')).toHaveCount(4);
  await expect(page.getByTestId('watchlist-symbol-BTC-USD')).toContainText('BTC-USD');

@@ -30,9 +30,17 @@
 .terminal-shell .search-result { align-items: center; }
 .terminal-shell .search-result .result-main { display: flex; flex: 1; min-width: 0; gap: 11px; padding: 6px 9px; }
 .terminal-shell .search-result .symbol-avatar {
-  display: grid; place-items: center; width: 29px; height: 29px; flex: 0 0 29px; border-radius: 50%; font-size: 10px;
+  display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%;
+  color: #FFFFFF; font-size: 10px; font-weight: 700;
 }
-.search-result .symbol-avatar[data-kind="future"] { color: var(--workspace-accent); }
+.terminal-shell .search-result .symbol-avatar[data-badge-category="crypto"] { background: #EDB00B; }
+.terminal-shell .search-result .symbol-avatar[data-badge-category="future"] { background: #C08E28; }
+.terminal-shell .search-result .symbol-avatar[data-badge-category="forex"] { background: #1E9F89; }
+.terminal-shell .search-result .symbol-avatar[data-badge-category="indices-funds"] { background: #2A70F4; }
+.terminal-shell .search-result .symbol-avatar[data-badge-category="stocks"] { background: #724CB9; }
+.terminal-shell .search-result .symbol-avatar:is([data-badge-category="indian-index"],[data-badge-category="indian-stock"]) {
+  background: #FF6E19;
+}
 .search-result .result-description { min-width: 0; }
 .search-result .result-description small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .terminal-shell .search-result > button:last-child:not(.result-main) { width: 35px; height: 34px; align-self: center; margin-right: 4px; }

@@ -19,6 +19,16 @@ function resultLabel(row:Instrument) {
   }
 }
 
+function badgeCategory(row: Instrument) {
+  const indianMarket = row.country === 'India' || row.exchange === 'NSE' || row.exchange === 'BSE';
+  switch (row.kind) {
+    case 'index': return indianMarket ? 'indian-index' : 'indices-funds';
+    case 'etf': case 'fund': return 'indices-funds';
+    case 'equity': return indianMarket ? 'indian-stock' : 'stocks';
+    default: return row.kind;
+  }
+}
+
 export function Search({onSelect,onClose,watchlist,onWatch,watchlistName}:{
   watchlistName?:string;onSelect:(row:Instrument)=>void;onClose:()=>void;
   watchlist:string[];onWatch:(row:Instrument)=>void;
@@ -103,7 +113,9 @@ export function Search({onSelect,onClose,watchlist,onWatch,watchlistName}:{
               id={'instrument-search-result-'+i} disabled={loading}
               title={[ticker,marketIdentity(row),providerLabel(row),row.currency,row.status,row.isin].filter(Boolean).join(' · ')}
               onClick={()=>selectResult(row)}>
-              <span className="symbol-avatar" aria-hidden="true" data-kind={row.kind}>{symbolLabel(ticker).replace(/^\^/,'').slice(0,2)}</span>
+              <span className="symbol-avatar" aria-hidden="true" data-kind={row.kind} data-badge-category={badgeCategory(row)}>
+                {symbolLabel(ticker).replace(/^\^/,'').slice(0,2).toUpperCase()}
+              </span>
               <span className="result-description"><strong>{ticker}</strong><small>{description} · {label}</small></span>
             </button>
             <button aria-label={watchlistName?`Add ${row.symbol} to watchlist`:`Favourite ${row.symbol}`}

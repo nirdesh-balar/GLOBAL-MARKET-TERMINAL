@@ -134,6 +134,31 @@ try {
   await (await lookup('AAPL')).click();
   await expect.poll(async () => (await workspace()).panes[1].symbol).toBe('AAPL');
 
+  await page.keyboard.press('Meta+k');
+  for (const [filter, query, symbol, category, background] of [
+    ['All', 'NIFTY 50', '^NSEI', 'indian-index', 'rgb(255, 110, 25)'],
+    ['IN Indices', 'NIFTY BANK', '^NSEBANK', 'indian-index', 'rgb(255, 110, 25)'],
+    ['Indices & ETFs', 'SENSEX', '^BSESN', 'indian-index', 'rgb(255, 110, 25)'],
+    ['Indices & ETFs', 'SPY', 'SPY', 'indices-funds', 'rgb(42, 112, 244)'],
+    ['Stocks', 'AAPL', 'AAPL', 'stocks', 'rgb(114, 76, 185)'],
+    ['Stocks', 'RELIANCE', 'RELIANCE.NS', 'indian-stock', 'rgb(255, 110, 25)'],
+    ['Forex & CFD', 'EURUSD', 'EURUSD=X', 'forex', 'rgb(30, 159, 137)'],
+    ['Commodities', 'Gold', 'GC=F', 'future', 'rgb(192, 142, 40)'],
+  ]) {
+    await dialog.getByRole('button', { name: filter, exact: true }).click();
+    await input.fill(query);
+    const row = dialog.getByTestId(`search-result-${symbol}`);
+    await expect(row).toBeEnabled();
+    const badge = row.locator(`.symbol-avatar[data-badge-category="${category}"]`);
+    await expect(badge).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(badge).toHaveCSS('background-color', background);
+    await expect(badge).toHaveCSS('opacity', '1');
+    await expect(badge).toHaveCSS('border-radius', '50%');
+    await expect(badge).toHaveText(/^[A-Z0-9&]{2}$/);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
   const trace = await traceSymbolSearch(app, page);
   try {
     const canvas = pane(1).locator('.chart-canvas');

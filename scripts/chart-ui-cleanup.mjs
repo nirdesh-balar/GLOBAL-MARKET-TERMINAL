@@ -1,3 +1,4 @@
+import { chartMenuAction, closeChartData, openChartData } from './chart-menu-controls.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -179,18 +180,18 @@ try{
   await expect(button('LOG pane 0')).toHaveAttribute('aria-pressed','true');
   await button('AUTO pane 0').click();
   await expect(button('AUTO pane 0')).toHaveAttribute('aria-pressed','false');
-  await button('FIT pane 0').click();
+  await chartMenuAction(page,'Fit chart to data');
   await button('RESET pane 0').click();
-  await button('Data controls pane 0').click();
+  await openChartData(page);
   await expect(page.getByLabel('History source pane 0')).toBeVisible();
-  await button('Data controls pane 0').click();
+  await closeChartData(page);
   await button('Historical replay').click();
   await expect(canvas()).toHaveAttribute('data-replay','true');
   await button('Exit replay').click();
   await expect(canvas()).toHaveAttribute('data-replay','false');
   const screenshot=join(profile,'chart.png');
   await app.evaluate(({dialog},filePath)=>{dialog.showSaveDialog=async()=>({canceled:false,filePath});},screenshot);
-  await button('SCREENSHOT pane 0').click();
+  await button('Export active chart').click();
   await expect.poll(async()=>await readFile(screenshot).then(bytes=>bytes.subarray(0,8).toString('hex')).catch(()=>null))
     .toBe('89504e470d0a1a0a');
 

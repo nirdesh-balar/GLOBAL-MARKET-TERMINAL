@@ -1,5 +1,20 @@
 # Codex development log
 
+## 2026-11-30 · Multi-chart workspace controls
+
+- Render the selected pane's date ranges, Go to, clock and price-scale controls once below the multi-chart workspace. Selecting a different pane switches the shared controls to that pane. The existing visible-date sync and independent candle intervals still apply.
+- Keep the single-chart footer and pane expand and restore behavior. Remove the per-pane Alert and Indicators shortcuts. The main toolbar opens Indicators and More chart options opens the selected chart's price alert.
+
+## 2026-11-29 · Marked chart controls and exact Symbol Search colors
+
+- Remove the marked header, pane and footer buttons. Preserve Focus Mode and Fit chart to data under More chart options. Keep manual refresh and the pane's automatic-refresh preference in Chart data and source. Multi-chart panes retain their workspace maximize and restore toggle.
+- Render opaque 28 px Symbol Search badges with white initials and the supplied reference colors. Instrument type and market metadata keep Indian indices and equities orange across filters. Retain native fullscreen, the active-chart PNG export, and the existing chart data paths.
+
+## 2026-11-29 · Chart pane actions and Symbol Search badges
+
+- Keep Auto Refresh in place. Show a single adjacent pane maximize and restore control in multi-chart layouts. Move manual candle refresh to the existing pane Data controls.
+- Color Symbol Search badges using the existing instrument kind. Native fixture coverage checks the 1-, 2-, and 4-chart headers, exact layout restoration, category colors, and the existing refresh and search paths.
+
 ## 2026-11-28 · Stage 2A source identity and Volume restart checks
 
 - Recognize the official GitHub HTTPS origin with or without a .git suffix, and retain the approved SSH spelling. Compare configured and effective origin URLs, verify the actual checkout commit and require a clean working tree for source revision metadata. The native diagnostics assertion still requires the exact CI checkout SHA.
