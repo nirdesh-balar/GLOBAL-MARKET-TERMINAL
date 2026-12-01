@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-01 · Chart Grid fullscreen keyboard recovery
+
+- Route Escape while Chart Grid is open even when a native fullscreen transition returns focus to the document. The first Escape restores a maximized Grid card. The next leaves native fullscreen. Open symbol pickers, menus and dialogs retain their existing Escape handling.
+- The Grid regression exercises both steps with focus moved off the toolbar and checks that the selected canvas persists. Native AppKit entry cancellation remains a separate open issue. Native fullscreen and the existing performance limits stay enabled.
+
 ## 2026-12-01 · PR #15 source stability recovery
 
 - The post-merge source workflow reported a 3,026 ms eight-chart warm restore with zero extra historical provider calls. The host later reached its 60-minute job deadline during the Volume legend script. The original log ends during that script, before any checkpoint from inside it.

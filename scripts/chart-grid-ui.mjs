@@ -178,10 +178,21 @@ try {
   await ready(1);
   assert.ok(await savedCanvas.evaluate(node => node.isConnected));
   await expect(first).toHaveAttribute('data-grid-id', firstId);
+  // Test keyboard routing independently of AppKit accepting an entry transition.
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('window-state', { fullscreen: true, transitioning: false });
+  });
+  const exitFullscreen = page.getByRole('button', { name: 'Exit Chart Grid fullscreen' });
+  await expect(exitFullscreen).toBeEnabled();
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('Escape');
   await ready(8);
   assert.ok(await savedCanvas.evaluate(node => node.isConnected));
   await expect(first.getByRole('button', { name: /^Maximize / })).toBeFocused();
+  await expect(exitFullscreen).toBeEnabled();
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Enter Chart Grid fullscreen' })).toBeEnabled();
   await first.getByRole('button', { name: 'SMA', exact: true }).click();
   await first.getByRole('button', { name: 'EMA', exact: true }).click();
   await first.getByRole('combobox').selectOption('1d');
