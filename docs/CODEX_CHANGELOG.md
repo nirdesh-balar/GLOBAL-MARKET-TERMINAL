@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-01 · Hyperliquid stream candle coalescing
+
+- Discard the queued revision of a candle when a newer revision commits directly. In the controlled fixture, replaying the queued revision had triggered an unnecessary REST reconciliation and replaced the newest stream volume with an older snapshot. The regression checks the event payload, retained volume and provider call count.
+
 ## 2026-12-01 · Chart Grid fullscreen keyboard recovery
 
 - Route Escape while Chart Grid is open even when a native fullscreen transition returns focus to the document. The first Escape restores a maximized Grid card. The next leaves native fullscreen. Open symbol pickers, menus and dialogs retain their existing Escape handling.

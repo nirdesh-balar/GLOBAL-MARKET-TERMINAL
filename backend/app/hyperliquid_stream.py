@@ -277,6 +277,9 @@ class HyperliquidStreamManager:
             cache_key=self.history.key(f.security,interval=f.interval);data=self.history.cache.get(cache_key)
             if data is None:self.queue_reconcile(key,f);return
             if candle['time']<data.candles[-1]['time']:self.metrics['out_of_order']+=1;continue
+            # A committed revision supersedes the queued update for this candle.
+            if f.pending and candle['time'] == f.pending['t'] // 1000:
+                f.pending = None
             data.candles=(data.candles[:-1]+[candle]) if candle['time']==data.candles[-1]['time'] else (data.candles+[candle])[-5000:]
             f.precision=max(f.precision,precision);data.metadata['precision']=max(data.metadata.get('precision',0),f.precision)
             data.metadata['stream_received_at']=self.clock();self.history.cache.put(cache_key,data)
