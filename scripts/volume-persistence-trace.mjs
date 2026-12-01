@@ -2,9 +2,9 @@
 export async function traceVolumeWrites(app, events) {
   await app.evaluate(() => {
     const fetch = globalThis.fetch;
-    globalThis.volumeWriteTrace = { events: [], hold: null };
+    globalThis.volumeWriteTrace = { events: [], hold: null, fetch, wrapper: null };
     const trace = globalThis.volumeWriteTrace;
-    globalThis.fetch = async (input, options) => {
+    trace.wrapper = async (input, options) => {
       if (new URL(String(input)).pathname !== '/workspace' || options?.method !== 'PUT') return fetch(input, options);
       const workspace = JSON.parse(options.body);
       const pane = workspace.panes[0];
@@ -24,6 +24,7 @@ export async function traceVolumeWrites(app, events) {
         status: response.status });
       return response;
     };
+    globalThis.fetch = trace.wrapper;
   });
   return {
     arm: () => app.evaluate(() => {
@@ -37,7 +38,16 @@ export async function traceVolumeWrites(app, events) {
       hold.release();
       globalThis.volumeWriteTrace.hold = null;
     }),
-    read: () => app.evaluate(() => globalThis.volumeWriteTrace.events),
-    async collect() { events.push(...await this.read()); },
+    async dispose() {
+      events.push(...await app.evaluate(() => {
+        const trace = globalThis.volumeWriteTrace;
+        if (!trace) return [];
+        trace.hold?.release();
+        trace.hold = null;
+        if (globalThis.fetch === trace.wrapper) globalThis.fetch = trace.fetch;
+        delete globalThis.volumeWriteTrace;
+        return trace.events;
+      }));
+    },
   };
 }

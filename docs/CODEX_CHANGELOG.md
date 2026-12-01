@@ -1,5 +1,12 @@
 # Codex development log
 
+## 2026-12-01 · PR #15 source stability recovery
+
+- The post-merge source workflow reported a 3,026 ms eight-chart warm restore with zero extra historical provider calls. The host later reached its 60-minute job deadline during the Volume legend script. The original log ends during that script, before any checkpoint from inside it.
+- Matched local runs before and after PR #15 showed the restored panes creating an empty canvas and replacing it when history arrived. The recovery keeps the canvas and applies the first set of candles once. The test retains the below-2,000 ms assertion and also checks for a single creation per restored pane.
+- The Volume legend script now prints timestamped checkpoints, bounds workspace requests and shutdown, and releases held fixture writes during cleanup. Successful hide, show, remove and restart assertions remain in force.
+- P03 intermittent AppKit fullscreen cancellation, the older 2,137 ms warm-restore outlier, WIN-CHARTGRID and WIN-ELECTRON44 remain open. This change still requires a separately approved run on hosted CI.
+
 ## 2026-11-30 · Multi-chart workspace controls
 
 - Render the selected pane's date ranges, Go to, clock and price-scale controls once below the multi-chart workspace. Selecting a different pane switches the shared controls to that pane. The existing visible-date sync and independent candle intervals still apply.

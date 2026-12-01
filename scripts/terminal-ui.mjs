@@ -91,6 +91,8 @@ try{
  await expect(page.locator('.chart-overlay')).toHaveCount(0);
  assert.equal((await status()).provider_requests,warmRequests);
  assert.ok(warmMs<2000,`Warm eight-chart layout took ${Math.round(warmMs)}ms`);
+ const restoredCreations=await page.locator('.chart-canvas').evaluateAll(charts=>charts.slice(1).map(chart=>Number(chart.dataset.chartCreations)));
+ assert.deepEqual(restoredCreations,Array(7).fill(1),'Each restored pane creates one chart after history resolves');
  console.log('Warm eight-chart restore:',Math.round(warmMs)+'ms');
  await page.screenshot({path:'test-results/professional-eight-charts.png'});
  await page.getByLabel('Chart layout',{exact:true}).click();
