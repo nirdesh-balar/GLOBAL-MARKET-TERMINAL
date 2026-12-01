@@ -95,7 +95,9 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   const chartDisplayZone=useRef(displayZone);
   const timeFormatOptions=useMemo<Intl.DateTimeFormatOptions>(()=>({timeZone:displayZone,dateStyle:'medium',...(!daily?{timeStyle:'short'}:{})}),[displayZone,daily]);
   const timeFormatter=useMemo(()=>new Intl.DateTimeFormat('en-IN',timeFormatOptions),[timeFormatOptions]);
-  const formatActualPrice=(n:number)=>price(n,data?.precision??precision);
+  const actualPrecision=data?.precision??precision;
+  const pricePrecision=useRef(actualPrecision);pricePrecision.current=actualPrecision;
+  const formatActualPrice=(n:number)=>price(n,actualPrecision);
   const [refreshing,setRefreshing]=useState(false),[refreshError,setRefreshError]=useState('');
   const refreshLease=useRef<{release:()=>void}|null>(null),refreshGeneration=useRef(0),renderedLength=useRef(0);
   const [failure,setFailure]=useState<ChartFailure|null>(null),[waiting,setWaiting]=useState(false),[retryUntil,setRetryUntil]=useState(0),[retryClock,setRetryClock]=useState(Date.now());const loadBusy=useRef(false);
@@ -124,6 +126,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   const dataFor=useRef('');const chartIdentity=useRef('');const paneHeights=useRef(new Map<string,number>());const indicatorRender=useRef<ReturnType<typeof renderIndicatorPanes>>({slots:new Map(),handles:[],primitives:[],owners:[]});
   const replayActive=useRef(false);replayActive.current=replay!==null;
   const liveIdentity=`${instrumentKey}/${pane.timeframe}/${requested.start}/${requested.end}/${source}/${adjusted}`;const latestIdentity=useRef(liveIdentity);latestIdentity.current=liveIdentity;
+  const initialHistory=useRef<'waiting'|'scaling'|'ready'>('waiting');
   const renderRevision=useRef(0);
   const incrementalStudies=useRef(false),studyLayout=useRef('');
   const replayRows=useRef<Candle[]|null>(null),renderedRows=useRef<Candle[]>([]);
@@ -357,8 +360,9 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   },[instrumentKey,pane.token==='0',pane.timeframe,requested.start,requested.end,source,adjusted,refresh]);
   useEffect(()=>{
     if(!container.current)return;
-    const identity=`${instrumentKey}/${pane.timeframe}/${requested.start}/${requested.end}/${source}/${adjusted}`;
-    const preserve=chartIdentity.current===identity;if(!preserve)view.current=null;chartIdentity.current=identity;
+    const preserve=chartIdentity.current===liveIdentity;
+    if(!preserve)view.current=null;
+    chartIdentity.current=liveIdentity;
     const isLight=theme==='light';
     const bg=pane.appearance.background||(isLight?LIGHT_THEME.background:DARK_THEME.background);
     const gridColor=pane.appearance.grid_color||(isLight?LIGHT_THEME.grid:DARK_THEME.grid);
@@ -370,16 +374,21 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     const c=createChart(container.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:bg},textColor,fontFamily:'system-ui, sans-serif',fontSize:13,attributionLogo:false,panes:{enableResize:true,separatorColor:borderColor,separatorHoverColor:'#527baa'}},grid:{vertLines:{color:gridColor},horzLines:{color:gridColor}},rightPriceScale:{borderColor,minimumWidth:60,mode:scaleMode,autoScale:true},timeScale:{shiftVisibleRangeOnNewBar:false,lockVisibleTimeRangeOnResize:true,borderColor,timeVisible:!['1d','1w','1M','1Y'].includes(pane.timeframe),rightOffset:7,barSpacing:7,minBarSpacing:0.001,tickMarkFormatter:(t:Time,k:TickMarkType)=>tickLabel(t,k,displayZone)},localization:{locale:'en-IN',priceFormatter:formatActualPrice,timeFormatter:(time:Time)=>timeFormatter.format(date(time))},crosshair:{mode:CrosshairMode.Normal,vertLine:{color:crosshairColor,labelBackgroundColor:crosshairBg},horzLine:{color:crosshairColor,labelBackgroundColor:crosshairBg}},handleScroll:true,handleScale:true});
     chart.current=c;chartDisplayZone.current=displayZone;(container.current as any).__chart=c;setChartEpoch(v=>v+1);container.current.dataset.chartCreations=String(Number(container.current.dataset.chartCreations??0)+1);if(container.current){container.current.dataset.priceMode=String(c.priceScale('right').options().mode);container.current.dataset.autoScale=String(c.priceScale('right').options().autoScale);}
     const main=createMainSeries(c,pane.chart_type,candleColors,data?.precision??precision);
-    const ready=dataFor.current===identity;
+    const ready=dataFor.current===liveIdentity;
     const initialRows=ready?rowsRef.current:[];
-    main.setData(chartPoints(initialRows,pane.chart_type,candleColors));
     mainSeries.current=main;if(container.current)(container.current as any).__mainSeries=main;const drawingsPrimitive=new DrawingsPrimitive();primitive.current=drawingsPrimitive;main.attachPrimitive(drawingsPrimitive);drawingsPrimitive.volumeSupported=pane.kind!=='index'&&pane.kind!=='forex';drawingsPrimitive.rows=initialRows;drawingsPrimitive.currency=data?.currency||pane.currency||"";drawingsPrimitive.precision=data?.precision??precision;drawingsPrimitive.update(pane.drawing_sets[drawingStorageKey(pane)]||[],drawing.selected,pane.drawings_hidden);
     indicatorRender.current={slots:new Map(),handles:[],primitives:[],owners:[]};
     // A rebuilt series has no settled logical range until the next paint.
     // Carry the previous range through the data and study effects in this commit.
-    rebuiltRange.current=initialRows.length&&preserve?view.current:null;
-    if(initialRows.length)c.timeScale().setVisibleLogicalRange(rebuiltRange.current??{from:Math.max(0,initialRows.length-150),to:initialRows.length+6});
-    const scaleFrame=requestAnimationFrame(()=>{if(chart.current!==c)return;const vr=c.priceScale('right').getVisibleRange();c.priceScale('right').setAutoScale(scaleRef.current.auto);if(container.current){container.current.dataset.autoScale=String(c.priceScale('right').options().autoScale);if(vr){container.current.dataset.priceRangeFrom=String(vr.from);container.current.dataset.priceRangeTo=String(vr.to);}}});
+    rebuiltRange.current=preserve?view.current:null;
+    // The data effect initializes the first history on this same canvas.
+    initialHistory.current='waiting';
+    const scaleFrame=requestAnimationFrame(()=>{
+      if(chart.current!==c||initialHistory.current!=='waiting')return;
+      const scale=c.priceScale('right');
+      scale.setAutoScale(scaleRef.current.auto);
+      if(container.current)container.current.dataset.autoScale=String(scale.options().autoScale);
+    });
     // O(1) crosshair lookup even with decades of history.
 
     c.timeScale().subscribeVisibleLogicalRangeChange(range=>{if(container.current&&range){container.current.dataset.viewFrom=String(range.from);container.current.dataset.viewTo=String(range.to);if(!layoutResizing.current&&syncRef.current.active&&syncRef.current.syncTime){const visible=c.timeScale().getVisibleRange();if(visible)window.dispatchEvent(new CustomEvent('terminal-sync',{detail:{id:pane.id,range:visible}}));}}});
@@ -391,7 +400,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       const alert=priceAlertButton.current;
       if(alert&&p.point&&p.sourceEvent){
         const value=p.paneIndex===0?main.coordinateToPrice(p.point.y):null;
-        const quoted=value!==null&&Number.isFinite(value)?Number(value.toFixed(data?.precision??precision)):0;
+        const quoted=value!==null&&Number.isFinite(value)?Number(value.toFixed(pricePrecision.current)):0;
         cursorPrice.current=quoted>0?quoted:null;
         alert.hidden=cursorPrice.current===null;
         if(cursorPrice.current!==null){
@@ -405,11 +414,11 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       if(container.current)container.current.dataset.crosshairTime=String(selected?.time??rowsRef.current.at(-1)?.time??'');
       if(syncRef.current.active&&syncRef.current.syncCrosshair)window.dispatchEvent(new CustomEvent('terminal-sync',{detail:{id:pane.id,time:p.time||null}}));
     });
-    return()=>{const visible=c.timeScale().getVisibleLogicalRange();if(visible&&initialRows.length)view.current={from:visible.from,to:visible.to};cancelAnimationFrame(scaleFrame);for(const [id,nativePane] of indicatorRender.current.slots)paneHeights.current.set(id,nativePane.getStretchFactor());// Stop owned primitive timers/listeners before LWC disposes its canvases.
+    return()=>{const visible=c.timeScale().getVisibleLogicalRange();if(visible&&initialHistory.current!=='waiting')view.current={from:visible.from,to:visible.to};cancelAnimationFrame(scaleFrame);for(const [id,nativePane] of indicatorRender.current.slots)paneHeights.current.set(id,nativePane.getStretchFactor());// Stop owned primitive timers/listeners before LWC disposes its canvases.
       detachIndicatorPrimitives(indicatorRender.current);main.detachPrimitive(drawingsPrimitive);
       if(container.current){delete (container.current as any).__chart;delete (container.current as any).__mainSeries;}
       c.remove();chart.current=null;primitive.current=null;mainSeries.current=null;volumeSeries.current=null;renderedVolume.current=null;indicatorRender.current={slots:new Map(),handles:[],primitives:[],owners:[]};};
-  },[!!data,pane.symbol,pane.timeframe,pane.chart_type,theme]);
+  },[liveIdentity,pane.symbol,pane.chart_type,theme]);
   useEffect(()=>{
     const c=chart.current;
     if(!c||chartDisplayZone.current===displayZone)return;
@@ -433,21 +442,29 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     m.applyOptions({priceLineVisible:a.price_line,lastValueVisible:a.last_value,...styleColors(pane.chart_type,candleColors)});
     const mark=createTextWatermark(c.panes()[0],{visible:a.watermark,horzAlign:'center',vertAlign:'center',lines:[{text:pane.kind==='index'?pane.name:symbolLabel(pane.symbol),color:theme==='dark'?'#ffffff0d':'#0000000d',fontSize:48,fontStyle:'bold'}]});
     return()=>{if(chart.current===c)mark.detach();};
-  },[pane.appearance,!!data,pane.chart_type,pane.timeframe,pane.symbol,theme]);
+  },[pane.appearance,liveIdentity,pane.chart_type,pane.timeframe,pane.symbol,theme]);
   useEffect(()=>{
     const c=chart.current,m=mainSeries.current;if(!c||!m)return;
-    const identity=`${instrumentKey}/${pane.timeframe}/${requested.start}/${requested.end}/${source}/${adjusted}`;if(dataFor.current!==identity)return;
+    if(dataFor.current!==liveIdentity)return;
     const restoredRange=rebuiltRange.current;
     rebuiltRange.current=null;
-    const previousRange=restoredRange??c.timeScale().getVisibleLogicalRange(),previousPrice=!scaleRef.current.auto?c.priceScale('right').getVisibleRange():null;
-    const nextView=data?.stream_received_at?streamView(previousRange,renderedRows.current,rows,pane.auto_follow):updatedView(previousRange,renderedLength.current,rows.length,pane.auto_follow);renderedLength.current=rows.length;pendingStudyView.current=replay!==null?{from:Math.max(0,rows.length-100),to:rows.length+6}:replayRestore.current??nextView;replayRestore.current=null;
-    const tail=rows.at(-1),oldTail=renderedRows.current.at(-1),incremental=!!data?.stream_update_only&&replay===null&&!!tail&&!!oldTail&&renderedRows.current[0]?.time===rows[0]?.time&&(tail.time===oldTail.time||rows.at(-2)?.time===oldTail.time);
+    const firstHistory=initialHistory.current==='waiting'&&rows.length>0;
+    const priceScale=c.priceScale('right');
+    const previousRange=restoredRange??c.timeScale().getVisibleLogicalRange();
+    const previousPrice=initialHistory.current==='ready'&&!scaleRef.current.auto?priceScale.getVisibleRange():null;
+    if(firstHistory)priceScale.setAutoScale(true);
+    const nextView=firstHistory
+      ? restoredRange??{from:Math.max(0,rows.length-150),to:rows.length+6}
+      : data?.stream_received_at?streamView(previousRange,renderedRows.current,rows,pane.auto_follow):updatedView(previousRange,renderedLength.current,rows.length,pane.auto_follow);
+    renderedLength.current=rows.length;pendingStudyView.current=replay!==null?{from:Math.max(0,rows.length-100),to:rows.length+6}:replayRestore.current??nextView;replayRestore.current=null;
+    const tail=rows.at(-1),oldTail=renderedRows.current.at(-1),incremental=!firstHistory&&!!data?.stream_update_only&&replay===null&&!!tail&&!!oldTail&&renderedRows.current[0]?.time===rows[0]?.time&&(tail.time===oldTail.time||rows.at(-2)?.time===oldTail.time);
     // Clear obsolete hover before the chart re-hit-tests a shorter replay prefix.
     if(rows.length<renderedRows.current.length)c.clearCrosshairPosition();
     const candleColors=getCandleColors(pane.appearance,theme);
     if(pane.chart_type==='baseline'&&rows.length)m.applyOptions({baseValue:{type:'price',price:rows[0].close}});
     if(incremental&&pane.chart_type!=='heikin-ashi'&&pane.chart_type!=='line-break')m.update(chartPoint(tail,pane.chart_type,candleColors));
     else m.setData(chartPoints(rows,pane.chart_type,candleColors));
+    if(firstHistory)initialHistory.current='scaling';
     incrementalStudies.current=incremental;renderedRows.current=rows;
     if(container.current)container.current.dataset.streamUpdate=incremental?'incremental':'reset';
     if(pendingStudyView.current&&replay===null)c.timeScale().setVisibleLogicalRange(pendingStudyView.current);
@@ -456,8 +473,22 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     if(container.current){container.current.dataset.renderRevision=String(++renderRevision.current);container.current.dataset.lastClose=String(rows.at(-1)?.close??'');container.current.dataset.lastVolume=String(rows.at(-1)?.volume??'');container.current.dataset.renderedBars=String(rows.length);container.current.dataset.replay=String(replay!==null);container.current.dataset.lastRenderedTime=String(rows.at(-1)?.time||0);}
     if(primitive.current){const p=primitive.current;p.volumeSupported=pane.kind!=='index'&&pane.kind!=='forex';p.rows=rows;p.timezone=chartZone;p.interval=pane.timeframe;p.currency=data?.currency||pane.currency||"";p.precision=data?.precision??precision;p.update(pane.drawing_sets[drawingStorageKey(pane)]||[],drawing.selected,pane.drawings_hidden,p.preview);p.replayTime=replay!==null?rows.at(-1)?.time||null:null;const intraday=!['1d','1w','1M','1Y'].includes(pane.timeframe);p.sessionTimes=pane.appearance.session_separators&&intraday?rows.filter((r,i)=>i===0||(r.session||marketDay(r.time,chartZone))!==(rows[i-1].session||marketDay(rows[i-1].time,chartZone))).map(r=>r.time):[];p.requestUpdate();}
     if(data&&rows.length){const last=rows.at(-1)!,prev=rows.at(-2);onDataRef.current(instrumentKey,{candle:last,change:pane.timeframe==='1d'&&prev&&prev.close>0?(last.close/prev.close-1)*100:null,source:data.source,first:data.first_available,last:new Date(last.time*1000).toLocaleDateString('en-CA',{timeZone:calendarZone}),interval:pane.timeframe,fetched_at:data.fetched_at});}
-    let second=0;const frame=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>{pendingStudyView.current=null;});});return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(second);};
-  },[rows,data,pane.symbol,pane.timeframe,pane.chart_type,theme,pane.appearance.session_separators]);
+    let second=0;
+    const frame=requestAnimationFrame(()=>{
+      if(initialHistory.current==='scaling'&&chart.current===c&&container.current){
+        initialHistory.current='ready';
+        const range=priceScale.getVisibleRange();
+        priceScale.setAutoScale(scaleRef.current.auto);
+        container.current.dataset.autoScale=String(priceScale.options().autoScale);
+        if(range){
+          container.current.dataset.priceRangeFrom=String(range.from);
+          container.current.dataset.priceRangeTo=String(range.to);
+        }
+      }
+      second=requestAnimationFrame(()=>{pendingStudyView.current=null;});
+    });
+    return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(second);};
+  },[rows,data,liveIdentity,pane.symbol,pane.timeframe,pane.chart_type,theme,pane.appearance.session_separators]);
   // Replace only study series. Main candles, horizontal zoom and a manual
   // logarithmic/linear price range remain on the same chart instance.
   useEffect(()=>{
@@ -478,7 +509,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     indicatorRender.current=renderIndicatorPanes(c,studies,paneHeights.current,mainSeries.current??undefined);
     setStudyEpoch(v=>v+1);
     if(previous)c.timeScale().setVisibleLogicalRange(previous);if(manualPrice)setPriceScaleRange(c.priceScale('right'),manualPrice.from,manualPrice.to);
-  },[computed,data,pane.symbol,pane.timeframe,pane.chart_type,theme]);
+  },[computed,data,liveIdentity,pane.symbol,pane.timeframe,pane.chart_type,theme]);
 
   // Volume owns one series on the existing price pane and never rebuilds other studies.
   useEffect(()=>{

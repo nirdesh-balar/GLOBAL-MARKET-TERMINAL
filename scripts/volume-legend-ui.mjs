@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,9 +11,32 @@ const profile = await mkdtemp(join(tmpdir(), 'gmt-volume-legend-'));
 await mkdir(output, { recursive: true });
 const env = { ...process.env, IMT_TEST_DATA_DIR: profile, IMT_UI_FIXTURE: '1', IMT_VOLUME_REDESIGN_UI: '1', IMT_OFFLINE: '1' };
 const errors = [];
-let app, page, writes;
+let app, page, writes, failed;
 const timeline = [];
-const mark = (event, fields = {}) => timeline.push({ at: Date.now(), event, ...fields });
+const mark = (event, fields = {}) => {
+  const entry = { at: Date.now(), event, ...fields };
+  timeline.push(entry);
+  console.log('Volume checkpoint', JSON.stringify(entry));
+};
+async function bounded(label, operation, ms = 15000) {
+  let timer;
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} did not complete within ${ms} ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function checkpoint(label, operation, ms) {
+  mark('operation-start', { label });
+  const value = await bounded(label, operation, ms);
+  mark('operation-complete', { label });
+  return value;
+}
 const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
 const pane = (id = '0') => page.getByTestId(`pane-${id}`);
 const canvas = (id = '0') => pane(id).locator('.chart-canvas');
@@ -24,7 +48,8 @@ const manager = () => page.getByRole('dialog',{name:'Indicator manager'});
 const settings = () => page.getByRole('dialog', { name: 'Volume settings' });
 const timeout = 45000;
 const request = (path, method = 'GET', body) =>
-  page.evaluate(([p,m,b]) => window.terminal.request(p,m,b),[path,method,body]);
+  bounded(method + ' ' + path.split('?')[0], () =>
+    page.evaluate(([p,m,b]) => window.terminal.request(p,m,b),[path,method,body]));
 const workspace = () => request('/workspace');
 const counters = () => request('/api/history/status');
 const idle = () => expect.poll(async()=>{ const h=await counters(); return h.active+h.queued; },{timeout}).toBe(0);
@@ -42,14 +67,43 @@ const histogram = (id = '0') => canvas(id).evaluate(node=>node.__chart.panes().f
   .filter(series=>series.seriesType()==='Histogram'&&series.options().priceFormat.type==='volume')
   .map(series=>({index,scale:series.options().priceScaleId,data:series.data()}))));
 const at = (index,id='0') => expect.poll(async()=> (await histogram(id)).map(h=>h.index)).toEqual([index]);
-const shot = name => page.screenshot({path:join(output,`fixture-${name}.png`)});
+const shot = name => checkpoint('screenshot ' + name, () =>
+  page.screenshot({path:join(output,`fixture-${name}.png`),timeout:15000}));
 
 async function launch() {
+  mark('electron-launch-start');
   app=await electron.launch({executablePath:sourceElectron,args:['.'],env,timeout:60000});
-  page=await app.firstWindow();
+  mark('electron-launch-complete', { pid: app.process().pid });
+  page=await checkpoint('first window', () => app.firstWindow({timeout:30000}), 30000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror',error=>errors.push(error.message));
-  await page.setViewportSize({width:1440,height:834});
+  await checkpoint('set fixture viewport', () => page.setViewportSize({width:1440,height:834}));
   await expect(button('Chart layout')).toBeVisible({timeout});
+  mark('workspace-ready');
+}
+async function disposeTrace(label) {
+  if (!writes) return;
+  const trace = writes;
+  writes = undefined;
+  await checkpoint('dispose Volume trace ' + label, () => trace.dispose());
+}
+async function closeApp(label) {
+  if (!app) return;
+  const current = app;
+  app = undefined;
+  try {
+    await checkpoint('Electron close ' + label, () => current.close());
+  } catch (error) {
+    const child = current.process();
+    if (child.exitCode === null && child.signalCode === null) {
+      await bounded('owned Electron exit', async () => {
+        const exited = once(child, 'exit');
+        child.kill('SIGKILL');
+        await exited;
+      }, 5000);
+    }
+    throw error;
+  }
 }
 async function requirePersisted(label, expected) {
   await expect.poll(persisted).toEqual(expected);
@@ -61,11 +115,9 @@ async function requirePersisted(label, expected) {
 
 async function restart(label, expected) {
   await requirePersisted(label, expected);
-  await writes.collect();
+  await disposeTrace(label);
   mark('electron-close-start', { label });
-  await app.close();
-  app = undefined;
-  writes = undefined;
+  await closeApp(label);
   mark('electron-closed', { label });
   await launch();
   mark('electron-restarted', { label });
@@ -81,7 +133,7 @@ async function restart(label, expected) {
   await expect(row('1')).toHaveCount(0);
   await expect.poll(() => histogram('1')).toEqual([]);
   mark('renderer-restored', { label, visible: expected.visible, configured: expected.configured });
-  writes = await traceVolumeWrites(app, timeline);
+  writes = await checkpoint('install Volume trace after ' + label, () => traceVolumeWrites(app, timeline));
 }
 
 async function verifyFooter() {
@@ -90,6 +142,7 @@ async function verifyFooter() {
 
 try {
   await launch();
+  mark('initial-volume-setup');
   await button('Chart layout').click();
   await button('Layout 1').click();
   await page.getByTestId('watchlist-symbol-ICICIBANK-EQ').click();
@@ -124,6 +177,7 @@ try {
   });
   assert.ok(band.top>=band.height*.88&&band.zero<band.height&&band.lowestPrice>1);
   assert.equal(band.hitLegend,false);
+  mark('initial-volume-rendered');
 
   const value=()=>field().locator('[data-study-output=Volume]');
   await page.mouse.move(1290,200);
@@ -191,7 +245,7 @@ try {
   assert.equal(after.history_requests,before.history_requests);
   assert.deepEqual((await workspace()).panes[0].indicators,studies);
 
-  writes = await traceVolumeWrites(app, timeline);
+  writes = await checkpoint('install initial Volume trace', () => traceVolumeWrites(app, timeline));
   await button('Chart layout').click();
   await button('Layout 2').click();
   await expect(row('1')).toHaveCount(0);
@@ -235,7 +289,7 @@ try {
   await idle();
   const delayedBefore = await counters();
 
-  await writes.arm();
+  await checkpoint('arm held workspace PUT', () => writes.arm());
   mark('hide-click', { label: 'delayed-hide' });
   await button('Hide Volume',row()).click();
   await expect(button('Show Volume',row())).toBeVisible();
@@ -246,7 +300,7 @@ try {
   const stillVisible = await persisted();
   assert.deepEqual(stillVisible, volumeState(true), 'A hidden renderer is still backed by the previous save while PUT is held');
   mark('backend-get-before-delayed-write', stillVisible);
-  await writes.release();
+  await checkpoint('release held workspace PUT', () => writes.release());
   const delayedAfter = await counters();
   assert.equal(delayedAfter.history_requests,delayedBefore.history_requests);
   assert.equal(delayedAfter.provider_requests,delayedBefore.provider_requests);
@@ -277,15 +331,23 @@ try {
     delayedPersistenceProviderDelta:delayedAfter.provider_requests-delayedBefore.provider_requests},null,2));
   console.log('PASS Volume legend values, hover and keyboard, collapse, hide/show/remove across normal and delayed saves and four restarts, retained studies/drawing, and zero extra requests.');
 } catch(error) {
-  await shot('failure').catch(()=>{});
+  failed = true;
+  mark('test-failed', { message: String(error) });
+  if (page) await shot('failure').catch(diagnostic => console.error('Volume failure screenshot:', diagnostic.message));
   console.error(errors);
   throw error;
 } finally {
+  const cleanupErrors = [];
   try {
-    await writes?.collect().catch(()=>{});
-    timeline.sort((a,b)=>a.at-b.at);
-    await writeFile(join(output,'persistence-timeline.json'),JSON.stringify(timeline,null,2)+'\n');
+    await disposeTrace('final cleanup').catch(error => cleanupErrors.push(error));
+    await closeApp('final cleanup').catch(error => cleanupErrors.push(error));
   } finally {
-    try { await app?.close(); } finally { await rm(profile,{recursive:true,force:true}); }
+    timeline.sort((a,b)=>a.at-b.at);
+    try { await writeFile(join(output,'persistence-timeline.json'),JSON.stringify(timeline,null,2)+'\n'); }
+    finally { await rm(profile,{recursive:true,force:true}); }
+    if (cleanupErrors.length) {
+      if (!failed) throw new AggregateError(cleanupErrors, 'Volume test cleanup failed');
+      console.error('Volume test cleanup:', cleanupErrors);
+    }
   }
 }
