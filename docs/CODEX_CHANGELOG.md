@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-02 · Native fullscreen request coordination
+
+- Send the toolbar's displayed entry or exit intent explicitly. Track completed macOS transitions separately from the early native fullscreen flag. A click while the green window button is entering a Space can no longer queue an exit from an Enter control.
+- Route the macOS View menu and its existing accelerator through the fullscreen controller. Keep the native green window button, real Space transitions and the ten-second controller timeout. Explicit AppKit cancellations remain possible and require separate packaged acceptance.
+
 ## 2026-12-01 · Legend timestamp synchronization
 
 - Render the chart's crosshair timestamp marker from the same candle as the indicator legend. Native pointer probes had found empty or previous-chart markers while the legend showed current values. Keep the timestamp, numerical values and color assertions on the trusted pointer path.
