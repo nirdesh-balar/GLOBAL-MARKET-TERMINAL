@@ -1,5 +1,18 @@
 # Codex development log
 
+## 2026-12-01 · Legend timestamp synchronization
+
+- Render the chart's crosshair timestamp marker from the same candle as the indicator legend. Native pointer probes had found empty or previous-chart markers while the legend showed current values. Keep the timestamp, numerical values and color assertions on the trusted pointer path.
+
+## 2026-12-01 · Hyperliquid stream candle coalescing
+
+- Discard the queued revision of a candle when a newer revision commits directly. In the controlled fixture, replaying the queued revision had triggered an unnecessary REST reconciliation and replaced the newest stream volume with an older snapshot. The regression checks the event payload, retained volume and provider call count.
+
+## 2026-12-01 · Chart Grid fullscreen keyboard recovery
+
+- Route Escape while Chart Grid is open even when a native fullscreen transition returns focus to the document. The first Escape restores a maximized Grid card. The next leaves native fullscreen. Open symbol pickers, menus and dialogs retain their existing Escape handling.
+- The Grid regression exercises both steps with focus moved off the toolbar and checks that the selected canvas persists. Native AppKit entry cancellation remains a separate open issue. Native fullscreen and the existing performance limits stay enabled.
+
 ## 2026-12-01 · PR #15 source stability recovery
 
 - The post-merge source workflow reported a 3,026 ms eight-chart warm restore with zero extra historical provider calls. The host later reached its 60-minute job deadline during the Volume legend script. The original log ends during that script, before any checkpoint from inside it.

@@ -76,6 +76,45 @@ def test_backward_volume_and_trade_counter_cannot_overwrite(tmp_path):
   raw=raw_candles('BTC','1m')[-1];raw.update(v='1',n=1);m.receive(dict(channel='candle',data=raw));assert h.candles[-1]['volume']==1099 and m.metrics['out_of_order']==1
   await m.close();await app.state.history.close()
  asyncio.run(run())
+
+def test_committed_candle_supersedes_pending_revision_without_reconcile(tmp_path):
+    async def run():
+        now = [0.0]
+        app, streams, _, transport = await setup(tmp_path, lambda: now[0])
+        try:
+            security = market()
+            interval = '1d'
+            history, _ = await app.state.history.daily(security, interval=interval)
+            last = history.candles[-1]
+            now[0] = last['time'] + 71
+            key = feed_key(security, 'candle', interval)
+            feed = Feed(security, 'candle', interval, candle=last, reconcile_at=now[0] - 61)
+            streams.feeds[key] = feed
+            raw = raw_candles('BTC', interval, now=now[0])[-1]
+            requests_before = len(transport.calls)
+
+            streams.receive(dict(channel='candle', data=dict(raw, v='1200', n=20)))
+            now[0] += 0.10
+            streams.receive(dict(channel='candle', data=dict(raw, v='1201', n=21)))
+            assert feed.pending is not None and feed.pending['n'] == 21
+            now[0] += 0.30
+            streams.receive(dict(channel='candle', data=dict(raw, v='1202', n=22)))
+            assert feed.trades_count == 22
+
+            events = await streams.events(0, 0)
+            if feed.reconcile_task is not None:
+                await feed.reconcile_task
+
+            assert events['feeds'][0]['candle']['volume'] == 1202
+            assert feed.candle['volume'] == history.candles[-1]['volume'] == 1202
+            assert streams.metrics['out_of_order'] == streams.metrics['reconciliations'] == 0
+            assert len(transport.calls) == requests_before
+        finally:
+            await streams.close()
+            await app.state.history.close()
+
+    asyncio.run(run())
+
 def test_shared_refcounts_subscribe_unsubscribe_and_shutdown(tmp_path):
  async def run():
   app,m,c,t=await setup(tmp_path);r=market();await app.state.history.daily(r,interval='1m')

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, LayoutGrid, Maximize, Minimize, Moon, Plus, Search as SearchIcon, Sun } from 'lucide-react';
 import { Search } from '../components/Search';
 import type { Instrument, Timeframe, Watchlist } from '../types';
@@ -15,6 +15,7 @@ type Props = {
   transitioning: boolean;
   onBack: () => void;
   onFullscreen: () => void;
+  onExitFullscreen: () => void;
   onTheme: () => void;
   onOpen: (card: GridCard) => void;
   onSource: (source: Watchlist) => void;
@@ -22,7 +23,7 @@ type Props = {
   onChange: (change: (current: GridPreferences) => GridPreferences) => void;
 };
 
-export function GridWorkspace({ preferences, sources, notice, theme, fullscreen, transitioning, onBack, onFullscreen, onTheme, onOpen, onSource, onWatch, onChange }: Props) {
+export function GridWorkspace({ preferences, sources, notice, theme, fullscreen, transitioning, onBack, onFullscreen, onExitFullscreen, onTheme, onOpen, onSource, onWatch, onChange }: Props) {
   const [page, setPage] = useState(0);
   const [query, setQuery] = useState('');
   const [maximized, setMaximized] = useState<string | null>(null);
@@ -111,12 +112,24 @@ export function GridWorkspace({ preferences, sources, notice, theme, fullscreen,
     scroll.current?.scrollTo(0, 0);
   };
 
-  return <section className="grid-workspace" aria-label="Chart Grid" data-testid="chart-grid-workspace" onKeyDown={event => {
-    if (event.key === 'Escape' && picker === null && focusCard) {
-      event.preventDefault();
-      toggleMaximize(focusCard.canonical_id);
+  // A native Space transition can return focus to the document instead of a Grid control.
+  useEffect(() => {
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || picker !== null) return;
+      if (document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]')) return;
+      if (focusCard) {
+        event.preventDefault();
+        toggleMaximize(focusCard.canonical_id);
+      } else if (fullscreen && !transitioning) {
+        event.preventDefault();
+        onExitFullscreen();
+      }
     }
-  }}>
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [focusCard, fullscreen, onExitFullscreen, picker, toggleMaximize, transitioning]);
+
+  return <section className="grid-workspace" aria-label="Chart Grid" data-testid="chart-grid-workspace">
     <header className="grid-workspace-header">
       <div className="grid-heading">
         <span className="grid-mark"><LayoutGrid size={20} aria-hidden="true" /></span>
