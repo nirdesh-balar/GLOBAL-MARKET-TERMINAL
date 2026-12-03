@@ -1,3 +1,4 @@
+import { boundedNativeOperation } from './native-cleanup.mjs';
 import { chartMenuAction } from './chart-menu-controls.mjs';
 import { dragStudySeparator } from './study-separator.mjs';
 import {_electron as electron,expect}from'./isolated-electron.mjs';import assert from'node:assert/strict';import{mkdtemp,writeFile,mkdir}from'node:fs/promises';import{tmpdir}from'node:os';import{resolve,join}from'node:path';import{build}from'esbuild';
@@ -43,11 +44,11 @@ try{await mkdir('test-results',{recursive:true});app=await launch();await ready(
  const listeners=async()=>{const cdp=await page.context().newCDPSession(page);const v=await cdp.send('Runtime.evaluate',{expression:'Object.fromEntries(Object.entries(getEventListeners(window)).map(([k,v])=>[k,v.length]))',includeCommandLineAPI:true,returnByValue:true});await cdp.detach();return v.result.value;};const initialListeners=await listeners();for(let i=0;i<12;i++){await page.getByTestId('pane-maximize-2').click();await page.getByTestId('pane-maximize-2').click();}await page.waitForTimeout(300);assert.deepEqual(await listeners(),initialListeners);assert.equal((await request('/api/history/status')).provider_requests,history.provider_requests);const final=await request('/workspace'),metrics=await app.evaluate(({app})=>app.getAppMetrics());await app.close();app=await launch();await ready();const preferences=v=>JSON.parse(JSON.stringify(v,(k,v)=>k==='verified_at'?undefined:v));assert.deepEqual(preferences(await request('/workspace')),preferences(final));await expect.poll(async()=>(await panes(0)).find(r=>r.id==='resize-RSI')?.collapsed).toBe(true);assert.deepEqual(errors,[]);await writeFile('test-results/stage67f-ui.json',JSON.stringify({profile,controlled_fixtures:true,indicator_coverage:coverage,all69_rendered:true,sizes,timings,pane_height_before:before,streams_preserved_on_maximize:true,streams,canvas_identity_preserved:true,no_duplicate_fetches:true,listener_counts:initialListeners,no_listener_growth:true,collapse_resize_native_drag:true,native_drag_after:nativeDrag,independent_heights:true,returned_to_default_height:true,replay_preserved:true,native_fullscreen:true,escape_order:['focus','chart maximize','native fullscreen'],restart_persistence:true,metrics,renderer_errors:errors},null,2));console.log('PASS F:69 studies, readable/collapsible/resizable panes, native drag/persistence, exact grids/sizes, preserved canvases/streams/replay, fullscreen/Escape and restart.');
 }catch(e){
  if(app){
-  const native=await app.evaluate(({BrowserWindow})=>{
+  const native=await boundedNativeOperation('Stage 67F failure trace',()=>app.evaluate(({BrowserWindow})=>{
    const window=BrowserWindow.getAllWindows()[0];
    if(!globalThis.studyFullscreenEvents)return null;
    return {events:globalThis.studyFullscreenEvents,fullscreen:window?.isFullScreen(),focused:window?.isFocused(),visible:window?.isVisible()};
-  }).catch(()=>null);
+  }),5000).catch(error=>{console.error(error.message);return null;});
   if(native)console.error('Native fullscreen observations:',JSON.stringify(native));
  }
- if(page&&!page.isClosed())await page.screenshot({path:'test-results/stage67f-ui-failure.png'});throw e;}finally{await app?.close();}
+ if(page&&!page.isClosed())await boundedNativeOperation('Stage 67F failure screenshot',()=>page.screenshot({path:'test-results/stage67f-ui-failure.png',timeout:5000}),5000).catch(error=>console.error(error.message));throw e;}finally{await app?.close();}
