@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { boundedNativeOperation, releaseNativeMarker } from './native-cleanup.mjs';
+import { nativeFailureReporter } from './native-failure-report.mjs';
 import { matchesOwnedProcess, persistNativeResult, runNativeScript } from './native-script-runner.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'gmt-runner-regression-'));
@@ -28,7 +29,14 @@ if (mode==='nonzero') {
   console.log('PASS before cleanup');
   nativeCheckpoint('cleanup-start',{id:'fixture'});
   setInterval(()=>{},1000);
+} else if (mode==='ambiguous') {
+  const profile=join(root,'profile');
+  const record={id:'fixture',profile,lock:join(profile,'.imt-test-owner.json'),executable:join(root,'mismatched')};
+  nativeCheckpoint('launch-reserved',record);
+  nativeCheckpoint('launch-process',{...record,pid:Number(process.env.GMT_RUNNER_SENTINEL)});
 } else if (mode==='profile') {
+  console.error('AssertionError [ERR_ASSERTION]: private reporting fixture ' + 'x'.repeat(8000));
+  console.error('    at file:///private/fixture/scripts/runner-fixture.mjs:22:8');
   const profile=join(root,'profile');
   mkdirSync(profile);
   const lock=join(profile,'.imt-test-owner.json'), lease=join(root,'disposable-lease.json');
@@ -62,17 +70,64 @@ const checks = [
   ['reparented','owned-process-still-running'],
 ];
 try {
-  for (const [mode,expected] of checks) {
+  for (const [mode,expected] of [...checks, ['ambiguous','ambiguous-process-ownership']]) {
     const events=[];
-    const result=await runNativeScript('runner-fixture.mjs', {
-      cwd:root, mark:row=>events.push(row), deadline:Date.now()+14000, forward:false,
-      env:{...process.env,GMT_RUNNER_CASE:mode,GMT_RUNNER_PYTHON:join(process.cwd(),'backend/.venv/bin/python')},
-      closeMs:250, stdioMs:550, descendantMs:550, graceMs:250, budgetMs:10000,
-    });
+    const reports=[];
+    const originalError=console.error;
+    console.error=line=>{
+      assert.ok(line.startsWith('GMT native failure ') && line.length<1024);
+      assert.doesNotMatch(line,/private|GMT_RUNNER_|\n/);
+      reports.push(JSON.parse(line.slice('GMT native failure '.length)));
+    };
+    let result;
+    try {
+      result=await runNativeScript('runner-fixture.mjs', {
+        cwd:root, mark:row=>events.push(row), deadline:Date.now()+14000, forward:false,
+        env:{...process.env,GMT_RUNNER_CASE:mode,GMT_RUNNER_SENTINEL:String(sentinel.pid),GMT_RUNNER_PYTHON:join(process.cwd(),'backend/.venv/bin/python')},
+        closeMs:250, stdioMs:550, descendantMs:550, graceMs:250, budgetMs:10000,
+      });
+    } finally {
+      console.error=originalError;
+    }
+    const saved=join(root,'fixture-result.json');
+    await persistNativeResult(saved,result);
+    const persisted=JSON.parse(await readFile(saved,'utf8'));
+    if (expected) {
+      const [before,final]=reports;
+      assert.deepEqual(reports.map(r=>r.phase),['before-cleanup','final']);
+      assert.deepEqual(final,persisted.failure_report);
+      const checkpoint=events.find(row=>row.event==='failure-before-cleanup');
+      assert.equal(before.failure.kind,checkpoint.failure.kind);
+      assert.equal(before.remaining_owned,checkpoint.survivors.length);
+      assert.equal(before.cleanup_outcome,'pending');
+      assert.equal(before.forced_cleanup,false);
+      assert.equal(final.failure.kind,expected);
+      assert.equal(final.acceptance,'FAIL');
+      assert.equal(final.forced_cleanup,persisted.forcedCleanup);
+      assert.equal(final.remaining_owned,persisted.remaining_owned.length);
+      assert.equal(final.elapsed_ms,persisted.elapsed_ms);
+      assert.equal(final.child_exit_code,persisted.childExit?.code??null);
+      assert.equal(final.signal,persisted.childExit?.signal??null);
+      assert.deepEqual(final.stdout,persisted.pipes.stdout);
+      assert.deepEqual(final.stderr,persisted.pipes.stderr);
+      assert.equal(final.cleanup_outcome,mode==='ambiguous'?'unverified':'no-owned-processes-remain');
+      if(mode==='ambiguous') assert.ok(final.ambiguous_processes>0);
+      if(mode==='stdio') assert.equal(before.stdout.close,false);
+      if(mode==='helper') assert.ok(before.remaining_owned>0);
+      if(mode==='profile') {
+        assert.equal(final.assertion,'assertion');
+        assert.deepEqual(final.assertion_location,{line:22,column:8});
+        assert.equal(final.cleanup_error,'session-marker-replaced');
+      }
+      if(['backend','stdio'].includes(mode)) console.log('Expected fixture report '+JSON.stringify(final));
+    } else {
+      assert.deepEqual(reports,[]);
+      assert.equal(persisted.failure_report,undefined);
+    }
     assert.equal(result.failure?.kind,expected,JSON.stringify(events));
     assert.equal(result.exit_code,mode==='nonzero'?7:expected?1:0);
     assert.deepEqual(result.remaining_owned,[]);
-    assert.deepEqual(result.ambiguous_processes,[]);
+    if(mode!=='ambiguous') assert.deepEqual(result.ambiguous_processes,[]);
     assert.ok(sentinel.exitCode===null && sentinel.signalCode===null);
     process.kill(sentinel.pid,0);
     const diagnostic=events.findIndex(row=>row.event==='failure-before-cleanup');
@@ -103,7 +158,7 @@ try {
       assert.equal(JSON.parse(await readFile(path,'utf8')).token,'replacement');
       await lstat(join(result.sessionRoot,'disposable-lease.json'));
     }
-    results.push({case:mode,class:result.failure?.kind??'normal',exit:result.childExit,close:result.childClose,
+    if(mode!=='ambiguous') results.push({case:mode,class:result.failure?.kind??'normal',exit:result.childExit,close:result.childClose,
       signals,force:result.forcedCleanup,remaining:result.remaining_owned.length});
     await rm(result.sessionRoot,{recursive:true,force:true});
   }
@@ -154,5 +209,12 @@ await persistNativeResult(process.argv[2],JSON.parse(process.argv[3]),async()=>{
   await boundedNativeOperation('Sentinel cleanup by its test owner',()=>sentinelExit,4000);
   await rm(root,{recursive:true,force:true});
 }
+const sparse=nativeFailureReporter('runner-fixture.mjs',()=>{throw Error('closed sink');}).emit('final',{});
+assert.deepEqual(sparse.failure,{kind:null});
+for(const key of ['operation','last_completed_checkpoint','elapsed_ms','signal','child_exit_code','stdout','stderr','forced_cleanup','remaining_owned']) {
+  assert.equal(sparse[key],null);
+}
+assert.equal(sparse.cleanup_outcome,'unverified');
+console.log('PASS native failure reporting: journal agreement, ambiguity, incomplete fields, bounded output and closed sink');
 assert.equal(results.length,10);
 console.log('PASS native runner regression cases 10/10 '+JSON.stringify({results,unrelatedSentinelProtected:true}));

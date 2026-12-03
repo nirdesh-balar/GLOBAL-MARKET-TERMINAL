@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { nativeFailureReporter } from './native-failure-report.mjs';
 import { CLEANUP_BUDGET_MS, NATIVE_EVENT, inside } from './native-cleanup.mjs';
 
 const alive = row => row && !row.state.startsWith('Z');
@@ -72,7 +73,12 @@ export async function runNativeScript(script, {
 } = {}) {
   assert.equal(script, basename(script));
   const started = performance.now();
-  const checkpoint = (event, detail = {}) => mark({ script, event, at: Date.now(), ...detail });
+  const report = nativeFailureReporter(script);
+  const checkpoint = (event, detail = {}) => {
+    const row = { script, event, at: Date.now(), ...detail };
+    mark(row);
+    report.checkpoint(row);
+  };
   const session = randomUUID();
   const sessionRoot = canonical(mkdtempSync(join(tmpdir(), 'gmt-native-')));
   const owned = new Map();
@@ -134,7 +140,10 @@ export async function runNativeScript(script, {
   ]) {
     let partial = '';
     readable.setEncoding('utf8');
-    const recordLine = line => { try { handleLine(line); } catch (error) { markerFailure = error.message; } };
+    const recordLine = line => {
+      if (id === 'stderr') report.stderr(line);
+      try { handleLine(line); } catch (error) { markerFailure = error.message; }
+    };
     readable.on('data', chunk => {
       output += chunk;
       if (forward) writable.write(chunk);
@@ -252,6 +261,8 @@ export async function runNativeScript(script, {
   if (failure) {
     // Append to the run journal before initiating any cleanup, including on partial runs.
     checkpoint('failure-before-cleanup', { failure, childExit, childClose, pipes, survivors, uncertain: [...uncertain.values()] });
+    report.emit('before-cleanup', { failure, elapsed_ms: Math.round(performance.now() - started),
+      childExit, pipes, forcedCleanup, remaining_owned: survivors, ambiguous_processes: [...uncertain.values()] });
     try {
       survivors = discover(true);
       if (survivors.length) {
@@ -278,5 +289,6 @@ export async function runNativeScript(script, {
     childExit, childClose, pipes, failure, forcedCleanup, sessionRoot,
     remaining_owned: survivors, ambiguous_processes: [...uncertain.values()], owned_processes: [...owned.values()] };
   checkpoint('script-complete', { exit_code: result.exit_code, failure, forcedCleanup });
+  if (failure) result.failure_report = report.emit('final', result);
   return result;
 }
