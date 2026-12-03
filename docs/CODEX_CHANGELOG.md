@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-03 · Order Flow resume after suspend
+
+- Treat the active socket closed by application suspend as a lifecycle transition. Repeated suspend/resume had counted a normal socket EOF as a provider failure and accumulated exponential backoff before resubscribing. Keep normal connection spacing, the existing failure backoff and provider floors, and the tape interruption marker.
+- Extend the Order Flow regression to verify fresh book and tape data, a new connection generation, one socket, preserved demand and no failure backoff across consecutive suspend/resume cycles. The existing native five-second assertion stays in force.
+
 ## 2026-12-02 · Drawing regression test isolation
 
 - Start Stage 3 pointer drags and post-undo selections at the persisted financial anchor projected into the current price pane. A controlled viewport change reproduced a Comment handle miss at the old placement coordinate. The projected handle accepted the same pointer drag, undo and redo.

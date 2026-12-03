@@ -148,9 +148,22 @@ def test_old_generation_book_rejected_and_tape_gap_survives_reconnect(tmp_path):
             previous = copy.deepcopy(feed.book)
             manager.receive(dict(channel=BOOK_FEED,data=snapshot(stamp=int(time.time()*1000))),generation=1)
             assert feed.book==previous
-            await manager.lifecycle(True)
-            await eventually(lambda: manager.socket is None)
-            assert manager.status()['paused'] and tape.last_gap_ms
+            delays = []
+            manager.jitter = lambda: delays.append(manager.status()['paused']) or .99
+            for _ in range(2):
+                generation = manager.generation
+                previous_book = feed.book['time_ms']
+                previous_trade = max(stamp for stamp, _ in tape.rows)
+                await manager.lifecycle(True)
+                await eventually(lambda: manager.socket is None)
+                assert manager.status()['paused'] and tape.last_gap_ms
+                assert not delays, 'Closing a socket for suspend must not invoke network-failure backoff'
+                await manager.lifecycle(False)
+                await eventually(lambda: manager.generation == generation + 1
+                                 and feed.state == 'live' and feed.book['time_ms'] > previous_book
+                                 and max(stamp for stamp, _ in tape.rows) > previous_trade)
+                assert manager.status()['connection_count'] == 1
+                assert manager.status()['subscriptions'] == manager.status()['consumers'] == 2
         finally:
             await manager.close()
             await app.state.history.close()
