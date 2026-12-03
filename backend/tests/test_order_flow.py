@@ -154,7 +154,7 @@ def test_old_generation_book_rejected_and_tape_gap_survives_reconnect(tmp_path):
                 generation = manager.generation
                 previous_book = feed.book['time_ms']
                 previous_trade = max(stamp for stamp, _ in tape.rows)
-                await manager.lifecycle(True)
+                await asyncio.gather(manager.lifecycle(True),manager.lifecycle(True))
                 await eventually(lambda: manager.socket is None)
                 assert manager.status()['paused'] and tape.last_gap_ms
                 assert not delays, 'Closing a socket for suspend must not invoke network-failure backoff'

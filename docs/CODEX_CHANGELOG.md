@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-03 · WebSocket close provenance
+
+- Require a generation-specific suspend and a completed, locally initiated close handshake before skipping failure backoff. A prior peer close or a transport failure still enters backoff if the writer finishes before the reader delivers its error.
+- Verify close ordering with real loopback WebSockets and check the calculated retry delay through suspension, including rate and access failures. Keep the existing native five-second Order Flow recovery assertion.
+
 ## 2026-12-03 · Order Flow resume after suspend
 
 - Treat the active socket closed by application suspend as a lifecycle transition. Repeated suspend/resume had counted a normal socket EOF as a provider failure and accumulated exponential backoff before resubscribing. Keep normal connection spacing, the existing failure backoff and provider floors, and the tape interruption marker.
