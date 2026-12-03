@@ -129,7 +129,7 @@ export default function App(){
   const liveSnapshot=useLiveWatchlist(selectedWatchlist?.id||'',selectedWatchlist?.items||[],!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused,historicalQuotes.snapshot,activeTimeframe);
   const watchlistQuotes={...historicalQuotes,snapshot:liveSnapshot};
   useEffect(()=>{const off=window.terminal.onWindowState(setNativeState);void window.terminal.windowControl('status').then(setNativeState).catch(e=>setError(e.message));return off;},[]);
-  const nativeFullscreen=()=>void window.terminal.windowControl('toggle').then(setNativeState).catch(e=>setError(e.message));
+  const nativeFullscreen=()=>void window.terminal.windowControl(nativeState.fullscreen?'exit':'enter').then(setNativeState).catch(e=>setError(e.message));
   const exitNativeFullscreen=useCallback(()=>void window.terminal.windowControl('exit').then(setNativeState).catch(e=>setError(e.message)),[]);
   const activeRef=useRef(active);activeRef.current=active;
   useEffect(()=>{const unsubscribe=window.terminal.onAlertNavigation(setNavigation);void window.terminal.notificationControl('navigation').then(id=>{if(typeof id==='string')setNavigation(id);}).catch(()=>{});return unsubscribe;},[]);

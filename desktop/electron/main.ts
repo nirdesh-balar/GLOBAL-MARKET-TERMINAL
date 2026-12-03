@@ -289,6 +289,7 @@ ipcMain.handle('external',async(event,url:string)=>{
 });
 function createWindow(){
   window=new BrowserWindow({width:1440,height:920,minWidth:1050,minHeight:650,title:PRODUCT_NAME,backgroundColor:'#0c1017',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset' as const,trafficLightPosition:{x:17,y:9}}:{titleBarStyle:'default' as const}),webPreferences:{preload:join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true}});
+  nativeWindow.observe(window);
   const contents=window.webContents;
   window.webContents.on('did-finish-load',()=>{void readiness?.then(()=>localFetch('/api/streams/events?cursor=0&wait=0','GET')).then(value=>window?.webContents.send('market-stream',value)).catch(()=>{});});
   window.webContents.on('did-start-navigation',event=>{
@@ -304,10 +305,18 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   app.on('second-instance',()=>{window?.show();window?.focus();});
   app.whenReady().then(()=>{
     // Show the dashboard while the local backend/directory starts.
-    Menu.setApplicationMenu(Menu.buildFromTemplate([process.platform==='darwin'?{role:'appMenu',label:PRODUCT_NAME}:{label:PRODUCT_NAME,submenu:[{label:'About '+PRODUCT_NAME,click:()=>app.showAboutPanel()},{type:'separator'},{role:'quit'}]},{role:'editMenu'},{label:'View',submenu:[process.platform==='darwin'?{role:'togglefullscreen',accelerator:fullscreenAccelerator()}:{label:'Toggle Fullscreen',accelerator:fullscreenAccelerator(),click:()=>{void nativeWindow.control('toggle').catch(error=>dialog.showErrorBox('Fullscreen unavailable',String(error)));}}]},{role:'windowMenu'}]));
+    const fullscreenMenuItem={
+      label:process.platform==='darwin'?'Toggle Full Screen':'Toggle Fullscreen',
+      accelerator:fullscreenAccelerator(),
+      click:()=>{
+        void nativeWindow.control('toggle').catch(error=>{
+          if(process.platform!=='darwin')dialog.showErrorBox('Fullscreen unavailable',String(error));
+        });
+      },
+    };
+    Menu.setApplicationMenu(Menu.buildFromTemplate([process.platform==='darwin'?{role:'appMenu',label:PRODUCT_NAME}:{label:PRODUCT_NAME,submenu:[{label:'About '+PRODUCT_NAME,click:()=>app.showAboutPanel()},{type:'separator'},{role:'quit'}]},{role:'editMenu'},{label:'View',submenu:[fullscreenMenuItem]},{role:'windowMenu'}]));
     createWindow();readiness=startBackend();updates=startUpdates(metadata,state=>window?.webContents.send('application-update-state',state));
     powerMonitor.on('suspend',()=>{window?.webContents.send('app-lifecycle','suspend');void localFetch('/api/streams/lifecycle','POST',{suspended:true}).catch(()=>{});});powerMonitor.on('resume',()=>{window?.webContents.send('app-lifecycle','resume');void localFetch('/api/streams/lifecycle','POST',{suspended:false}).catch(()=>{});});
-    window?.on('enter-full-screen',()=>window?.webContents.send('window-state',nativeWindow.state()));window?.on('leave-full-screen',()=>window?.webContents.send('window-state',nativeWindow.state()));
     readiness.then(()=>{backend?.once('exit',()=>{if(!quitting){dialog.showErrorBox(PRODUCT_NAME+' backend stopped','The local data service stopped. Quit and relaunch the application to retry. Saved settings are preserved.');app.quit();}});void startStreamBridge();alertNotifications=new AlertNotifications(localFetch,()=>window);alertNotifications.start();}).catch(()=>{});
     readiness.catch(error=>{dialog.showErrorBox(PRODUCT_NAME+' could not start',String(error));app.quit();});
   });

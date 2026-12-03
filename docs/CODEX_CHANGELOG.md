@@ -1,5 +1,16 @@
 # Codex development log
 
+## 2026-12-02 · Drawing regression test isolation
+
+- Start Stage 3 pointer drags and post-undo selections at the persisted financial anchor projected into the current price pane. A controlled viewport change reproduced a Comment handle miss at the old placement coordinate. The projected handle accepted the same pointer drag, undo and redo.
+- Turn off automatic refresh through the fixture pane's Chart data and source UI before Stage 4 records its history baseline. A controlled lifecycle resume reproduced the extra automatic history request while the drawings reused the loaded candles. Keep the existing API-count assertions and the full fixture coverage.
+- Keep the macOS controller's ten-second timeout and the native suite's fifteen-second entry deadline. A separate diagnostic can consider one deliberate retry after an observed AppKit cancellation and verified recovery. This does not change mandatory acceptance or the production fullscreen path.
+
+## 2026-12-02 · Native fullscreen request coordination
+
+- Send the toolbar's displayed entry or exit intent explicitly. Track completed macOS transitions separately from the early native fullscreen flag. A click while the green window button is entering a Space can no longer queue an exit from an Enter control.
+- Route the macOS View menu and its existing accelerator through the fullscreen controller. Keep the native green window button, real Space transitions and the ten-second controller timeout. Explicit AppKit cancellations remain possible and require separate packaged acceptance.
+
 ## 2026-12-01 · Legend timestamp synchronization
 
 - Render the chart's crosshair timestamp marker from the same candle as the indicator legend. Native pointer probes had found empty or previous-chart markers while the legend showed current values. Keep the timestamp, numerical values and color assertions on the trusted pointer path.
