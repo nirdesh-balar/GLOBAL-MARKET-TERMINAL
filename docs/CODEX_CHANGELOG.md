@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-03 · Workspace save confirmation
+
+- Associate the displayed save status with the immutable workspace snapshot that received the acknowledgement. Continue draining queued edits when an earlier write fails.
+
 ## 2026-12-03 · WebSocket close provenance
 
 - Require a generation-specific suspend and a completed, locally initiated close handshake before skipping failure backoff. A prior peer close or a transport failure still enters backoff if the writer finishes before the reader delivers its error.

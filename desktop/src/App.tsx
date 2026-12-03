@@ -115,7 +115,10 @@ export default function App(){
   const [search,setSearch]=useState<SearchIntent|null>(null);
   const openChartSearch=useCallback((paneId:string)=>setSearch({kind:'chart',paneId}),[]);
   const closeSearch=useCallback((intent?:SearchIntent)=>setSearch(current=>!intent||current===intent?null:current),[]);
-  const [settings,setSettings]=useState(false);const [layoutMenu,setLayoutMenu]=useState(false);const [quotes,setQuotes]=useState<Record<string,ChartQuote>>({});const [saved,setSaved]=useState('Preferences ready');
+  const [settings,setSettings]=useState(false);const [layoutMenu,setLayoutMenu]=useState(false);const [quotes,setQuotes]=useState<Record<string,ChartQuote>>({});
+  const [saveReceipt,setSaveReceipt]=useState<{snapshot:Workspace|null;status:string}>({snapshot:null,status:'Preferences ready'});
+  // A newly rendered workspace can precede its autosave effect. Only its own receipt applies.
+  const saved=saveReceipt.snapshot===workspace?saveReceipt.status:'Saving…';
   const [focus,setFocus]=useState(false),[nativeState,setNativeState]=useState({fullscreen:false,transitioning:false});
   const refreshPreferences=useRefreshPreferences();const refreshPaused=useRefreshLifecycle();
   const flags=useFlags();
@@ -136,7 +139,11 @@ export default function App(){
   useEffect(()=>{if(!navigation||!workspace)return;let live=true;void api<AlertEvent[]>('/api/alerts/history').then(events=>{const event=events.find(e=>e.id===navigation);if(live&&event){const id=activeRef.current;setWorkspace(w=>w?{...w,panes:w.panes.map(p=>p.id===id?{...p,...entry(event.payload.instrument),timeframe:event.payload.interval}:p)}:w);setExpanded(null);setScreen(false);setAlertsOpen(false);setGridOpen(false);}if(live)setNavigation(null);}).catch(e=>{if(live){setError(e.message);setNavigation(null);}});return()=>{live=false;};},[navigation,!!workspace]);
   const operations=useRef<Promise<unknown>>(Promise.resolve()),watchlistState=useRef<Pick<Workspace,'watchlists'|'watchlist_revision'>|null>(null);
   function enqueue<T>(work:()=>Promise<T>):Promise<T>{const task=operations.current.catch(()=>{}).then(work);operations.current=task;return task;}
-  const acceptWorkspace=(w:Workspace)=>{watchlistState.current={watchlists:w.watchlists,watchlist_revision:w.watchlist_revision};setWorkspace(w);};
+  const acceptWorkspace=(w:Workspace)=>{
+    watchlistState.current={watchlists:w.watchlists,watchlist_revision:w.watchlist_revision};
+    if(!initialized.current)setSaveReceipt({snapshot:w,status:'Preferences ready'});
+    setWorkspace(w);
+  };
   const changeWatchlists=(path:string,op:WatchlistMutation|ImportCommit)=>{
     if(savePending.current)flushWorkspace();
     return enqueue(async()=>{
@@ -170,31 +177,33 @@ export default function App(){
   const refreshHealth=useCallback(async()=>{try{const h=await api<Health>('/health');setHealth(h);setIndices(await api<Instrument[]>('/api/indices'));if(revision.current!==undefined&&revision.current!==h.catalogue.updated){acceptWorkspace(await api<Workspace>('/workspace'));}revision.current=h.catalogue.updated;}catch(e){setError((e as Error).message);}},[]);
   useEffect(()=>{let alive=true;Promise.all([api<Health>('/health'),api<Workspace>('/workspace'),api<Instrument[]>('/api/indices')]).then(([h,w,i])=>{if(alive){revision.current=h.catalogue.updated;setHealth(h);acceptWorkspace(w);setIndices(i);}}).catch(e=>{if(alive)setError(e.message);});const poll=setInterval(refreshHealth,3000);return()=>{alive=false;clearInterval(poll);};},[refreshHealth]);
   const flushWorkspace=()=>{
-    if(saveRunning.current)return;
+    if(saveRunning.current||!savePending.current)return;
     saveRunning.current=true;
     void enqueue(async()=>{
       try{
         while(savePending.current){
           const next=savePending.current;
           savePending.current=null;
-          const lists=watchlistState.current||next;
-          const activeWatchlist=next.active_watchlist.startsWith('color:')||
-            lists.watchlists.some(list=>list.id===next.active_watchlist)?next.active_watchlist:lists.watchlists[0]?.id||'';
-          const grid=next.chart_grid||DEFAULT_GRID;
-          const chart_grid={...grid,cards:grid.cards.map(({instrument,...card})=>card)};
-          const result=await api<{watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
-          if(watchlistState.current)watchlistState.current.watchlist_revision=result.watchlist_revision;
+          try{
+            const lists=watchlistState.current||next;
+            const activeWatchlist=next.active_watchlist.startsWith('color:')||
+              lists.watchlists.some(list=>list.id===next.active_watchlist)?next.active_watchlist:lists.watchlists[0]?.id||'';
+            const grid=next.chart_grid||DEFAULT_GRID;
+            const chart_grid={...grid,cards:grid.cards.map(({instrument,...card})=>card)};
+            const result=await api<{watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
+            if(watchlistState.current)watchlistState.current.watchlist_revision=result.watchlist_revision;
+            if(!savePending.current)setSaveReceipt({snapshot:next,status:'Saved locally'});
+          }catch(error){
+            if(!savePending.current)setSaveReceipt({snapshot:next,status:'Save failed'});
+            setError((error as Error).message);
+          }
         }
-        setSaved('Saved locally');
-      }catch(error){
-        setSaved('Save failed');
-        setError((error as Error).message);
       }finally{saveRunning.current=false;}
     });
   };
   const requestWorkspaceSave=(next:Workspace,delay:number)=>{
     savePending.current=next;
-    setSaved('Saving…');
+    setSaveReceipt({snapshot:next,status:'Saving…'});
     if(saveTimeout.current)clearTimeout(saveTimeout.current);
     saveTimeout.current=null;
     if(delay===0)flushWorkspace();
