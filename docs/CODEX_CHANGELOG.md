@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-04 · Volume Candles
+
+- Add the fifteenth chart style after Hollow Candles. Its widths use a trailing 20-candle volume maximum. Unavailable volume retains OHLC ticks, and a reported zero retains a narrow body.
+- Exercise replay, live revisions, DPI, drawing geometry, workspace persistence and the existing Volume overlay using offline fixtures.
+
 ## 2026-12-04 · HLC Area
 
 - Add HLC Area to the Area menu. The High–Low range and Close line share one price series. Workspaces retain the selection across restart.

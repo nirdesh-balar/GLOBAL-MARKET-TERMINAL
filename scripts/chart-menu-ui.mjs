@@ -7,9 +7,9 @@ import {chartStylesMenu,closeChartData,openChartData,openDataProvenance,openMark
 
 const output='test-results/chart-menu';
 const profile=await mkdtemp(join(tmpdir(),'gmt-chart-menu-'));
-const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPERLIQUID_UI:'1',IMT_E3B_UI:'1',IMT_OFFLINE:'1'};
+const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPERLIQUID_UI:'1',IMT_E3B_UI:'1',IMT_VOLUME_CANDLES_UI:'1',IMT_OFFLINE:'1'};
 const styles=[
-  ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['hlc-bars','Bar'],
+  ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['volume-candles','Custom'],['hlc-bars','Bar'],
   ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['hlc-area','Custom'],['baseline','Baseline'],
   ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],
 ];
@@ -105,7 +105,7 @@ try{
   await expect(menu().getByRole('group')).toHaveCount(5);
   const items=menu().getByRole('menuitemradio');
   assert.deepEqual(await items.evaluateAll(nodes=>nodes.map(item=>item.dataset.style)),styles.map(([style])=>style));
-  assert.equal(await items.locator('svg').count(),15); // one icon per item and one selected check
+  assert.equal(await items.locator('svg').count(),16); // one icon per item and one selected check
   const initialBounds=await active.boundingBox(), menuBounds=await menu().boundingBox();
   assert.ok(Math.abs(menuBounds.x-initialBounds.x)<=1&&Math.abs(menuBounds.y-(initialBounds.y+initialBounds.height+4))<=1,{initialBounds,menuBounds});
   await expect(menu().getByRole('menuitemradio',{checked:true})).toBeFocused();
@@ -275,9 +275,74 @@ try{
   await app.evaluate(()=>{globalThis.fetch=globalThis.__gmtMenuFetch;delete globalThis.__gmtMenuFetch;});
   await offline.getByRole('button',{name:'Retry',exact:true}).click();
   await chartReady('0','yahoo:%5EGSPC:NYSE:index');
+  // Compare the same raw candles and coordinates on a disposable equity workspace.
+  await button('Chart layout').click();
+  await button('Layout 1').click();
+  await page.getByTestId('watchlist-symbol-ICICIBANK-EQ').click();
+  await chartReady('0','yahoo:ICICIBANK.NS:NSE:equity');
+  await selectChartStyle(page,'candles');
+  await expect.poll(()=>canvas().evaluate(n=>n.__mainSeries.seriesType())).toBe('Candlestick');
+  const comparisonRange={from:150,to:200};
+  // Both images use the same plot width even when axis labels differ in length.
+  const alignViewport=()=>canvas().evaluate((n,range)=>{
+    n.__chart.priceScale('right').applyOptions({minimumWidth:120});
+    n.__chart.timeScale().setVisibleLogicalRange(range);
+  },comparisonRange);
+  const capture=async name=>{
+    await alignViewport();
+    await expect.poll(()=>canvas().evaluate(n=>n.__chart.timeScale().getVisibleLogicalRange())).toEqual(comparisonRange);
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+    await shot(name);
+  };
+  const rawOhlc=await canvas().evaluate(n=>n.__mainSeries.data());
+  const anchor=rawOhlc[172];
+  const projectAnchor=()=>canvas().evaluate((n,bar)=>({
+    width:n.__chart.timeScale().width(),height:n.__chart.panes()[0].getHeight(),
+    x:n.__chart.timeScale().timeToCoordinate(bar.time),y:n.__mainSeries.priceToCoordinate(bar.close),
+  }),anchor);
+  await capture('a2-before-candles');
+  const beforeAnchor=await projectAnchor();
+  assert.ok(Number.isFinite(beforeAnchor.x)&&Number.isFinite(beforeAnchor.y));
+  const creations=Number(await canvas().getAttribute('data-chart-creations'));
+  const originalCanvas=await canvas().locator('canvas').first().elementHandle();
+  await selectChartStyle(page,'volume-candles');
+  await expect.poll(()=>canvas().evaluate(n=>n.__mainSeries.seriesType())).toBe('Custom');
+  const volumeRows=await canvas().evaluate(n=>n.__mainSeries.data());
+  assert.equal(volumeRows.length,rawOhlc.length);
+  for(const [i,row] of volumeRows.entries()){
+    for(const field of ['time','open','high','low','close'])assert.equal(row[field],rawOhlc[i][field]);
+  }
+  assert.ok(new Set(volumeRows.slice(150,201).map(row=>row.volume)).size>=6);
+  assert.equal(Number(await canvas().getAttribute('data-chart-creations')),creations+1);
+  assert.equal(await originalCanvas.evaluate(node=>node.isConnected),false);
+  await expect(canvas().locator('.tv-lightweight-charts')).toHaveCount(1);
+  await capture('a2-after-volume-candles');
+  const afterAnchor=await projectAnchor();
+  assert.equal(afterAnchor.width,beforeAnchor.width,'Identical plot width');
+  assert.equal(afterAnchor.height,beforeAnchor.height,'Identical plot height');
+  assert.equal(afterAnchor.x,beforeAnchor.x);
+  assert.ok(Math.abs(afterAnchor.y-beforeAnchor.y)<=1,'The same drawing anchor projects within one CSS pixel');
+
+  await button('Data Window').click();
+  await canvas().hover({position:{x:260,y:170}});
+  const equityInspector=page.getByTestId('chart-data-window');
+  await expect(equityInspector).toContainText('Crosshair bar');
+  const pickedTime=Number(await equityInspector.getAttribute('data-candle-time'));
+  const picked=volumeRows.find(row=>row.time===pickedTime);
+  assert.ok(picked && picked.time<volumeRows.at(-1).time);
+  for(const field of ['open','high','low','close']){
+    const displayed=Number((await equityInspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
+    assert.ok(Math.abs(displayed-picked[field])<=0.0051,field);
+  }
+  await button('Close Data Window').click();
+  await expect.poll(async()=>(await call('/workspace')).panes[0].chart_type).toBe('volume-candles');
+  await app.close();
+  await launch();
+  await expect(button('Active chart type')).toHaveAttribute('data-chart-style','volume-candles');
+  await expect.poll(()=>canvas().evaluate(n=>n.__mainSeries.seriesType())).toBe('Custom');
   assert.deepEqual(errors,[]);
   await writeFile(join(output,'native-check.json'),JSON.stringify({reports,collision,range:firstRange,styleRequests:0,errors},null,2));
-  console.log('PASS 14 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
+  console.log('PASS 15 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
 }finally{
   await app?.close();
 }

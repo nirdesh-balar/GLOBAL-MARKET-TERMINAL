@@ -51,6 +51,7 @@ try{
     'bars',
     'candles',
     'hollow',
+    'volume-candles',
     'hlc-bars',
     'line',
     'markers',

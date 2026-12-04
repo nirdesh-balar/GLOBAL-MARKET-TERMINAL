@@ -139,6 +139,9 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   useStreamFeed('chart:'+pane.id,pane,'candle',pane.timeframe,streamEnabled,receiveLive);
   const rows=useMemo(()=>replayPrefix(replay!==null?(replayRows.current||[]):data?.candles||[],replay),[data,replay]);
   useEffect(()=>{onVolume(pane.id,instrumentKey+'/'+pane.timeframe,!loading&&pane.kind!=='index'&&pane.kind!=='forex'&&rows.some(r=>r.volume!==null&&Number.isFinite(r.volume)&&r.volume>0));},[rows,loading,pane.id,instrumentKey,pane.timeframe,pane.kind,onVolume]);
+  // Custom-series price labels use per-point colors, including the last visible historical bar.
+  const volumeCandleUp=pane.chart_type==='volume-candles'?pane.appearance.up_color:undefined;
+  const volumeCandleDown=pane.chart_type==='volume-candles'?pane.appearance.down_color:undefined;
   const rowsRef=useRef(rows);rowsRef.current=rows;const indexed=useMemo(()=>new Map(rows.map(r=>[r.time,r])),[rows]);const indexedRef=useRef(indexed);indexedRef.current=indexed;
   const candleIndexMap=useMemo(()=>new Map(rows.map((r,i)=>[r.time,i])),[rows]);
   const drawing=useDrawings({container,chart,primitive,pane,rows,interactionScope:liveIdentity+'/'+replay,tool:active?tool:'cursor',magnet,onChange,onActive,onTool});
@@ -461,7 +464,8 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     if(rows.length<renderedRows.current.length)c.clearCrosshairPosition();
     const candleColors=getCandleColors(pane.appearance,theme);
     if(pane.chart_type==='baseline'&&rows.length)m.applyOptions({baseValue:{type:'price',price:rows[0].close}});
-    if(incremental&&pane.chart_type!=='heikin-ashi'&&pane.chart_type!=='line-break')m.update(chartPoint(tail,pane.chart_type,candleColors));
+    const recolorVolumeCandles=pane.chart_type==='volume-candles'&&rows===renderedRows.current;
+    if(incremental&&!recolorVolumeCandles&&pane.chart_type!=='heikin-ashi'&&pane.chart_type!=='line-break')m.update(chartPoint(tail,pane.chart_type,candleColors));
     else m.setData(chartPoints(rows,pane.chart_type,candleColors));
     if(firstHistory)initialHistory.current='scaling';
     incrementalStudies.current=incremental;renderedRows.current=rows;
@@ -487,7 +491,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       second=requestAnimationFrame(()=>{pendingStudyView.current=null;});
     });
     return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(second);};
-  },[rows,data,liveIdentity,pane.symbol,pane.timeframe,pane.chart_type,theme,pane.appearance.session_separators]);
+  },[rows,data,liveIdentity,pane.symbol,pane.timeframe,pane.chart_type,theme,pane.appearance.session_separators,volumeCandleUp,volumeCandleDown]);
   // Replace only study series. Main candles, horizontal zoom and a manual
   // logarithmic/linear price range remain on the same chart instance.
   useEffect(()=>{

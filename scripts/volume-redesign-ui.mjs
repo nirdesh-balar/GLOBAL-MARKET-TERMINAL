@@ -171,10 +171,15 @@ try {
   assert.equal(afterSettings.provider_requests,beforeSettings.provider_requests);
   assert.deepEqual((await request('/workspace')).panes[0].indicators,activeStudies.panes[0].indicators);
 
+  await selectChartStyle(page,'volume-candles');
+  const rawFields = row => [row.time,row.open,row.high,row.low,row.close,row.volume];
+  const rendered = () => canvas().evaluate(n=>n.__mainSeries.data());
+  assert.deepEqual((await rendered()).map(rawFields),expected.map(rawFields));
   await button('Historical replay').click();
   await chart('0').getByLabel('Replay position',{exact:true}).fill('40');
   await expect(canvas()).toHaveAttribute('data-rendered-bars','41');
   await expect.poll(async()=> (await volume())[0]?.data.at(-1)?.time).toBe(expected[40].time);
+  assert.deepEqual((await rendered()).map(rawFields),expected.slice(0,41).map(rawFields));
   await chart('0').getByLabel('Exit replay',{exact:true}).click();
   await expect.poll(async()=> (await volume())[0]?.data.at(-1)?.time).toBe(expected.at(-1).time);
   await button('Active timeframe 30m').click();

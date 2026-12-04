@@ -1,12 +1,13 @@
 /** One rendered point per provider candle. Financial calculations use the original candles. */
 import {AreaSeries, BarSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries, LineType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp} from 'lightweight-charts';
+import {VolumeCandles} from './VolumeCandles';
 import {HlcArea} from './HlcArea';
 import type {Candle} from '../types';
 import type {getCandleColors} from './appearance';
 
 export const chartStyleGroups = [
-  ['OHLC', [['bars','Bars'],['candles','Candles'],['hollow','Hollow Candles'],['hlc-bars','HLC Bars']]],
+  ['OHLC', [['bars','Bars'],['candles','Candles'],['hollow','Hollow Candles'],['volume-candles','Volume Candles'],['hlc-bars','HLC Bars']]],
   ['Line', [['line','Line'],['markers','Line with Markers'],['steps','Step Line']]],
   ['Area', [['area','Area'],['hlc-area','HLC Area'],['baseline','Baseline']]],
   ['Other prices', [['columns','Columns'],['high-low','High–Low']]],
@@ -31,6 +32,7 @@ export function chartPoint(row:Candle,style:ChartStyle,colors:Colors) {
   const direction=up?colors.upColor:colors.downColor;
   if(style==='high-low')return {time,open:row.low,high:row.high,low:row.low,close:row.high,color:direction,borderColor:direction,wickColor:direction};
   if(style==='hollow')return {...row,time,color:up?'transparent':direction,borderColor:direction,wickColor:direction};
+  if(style==='volume-candles')return {...row,time,color:direction};
   if(style==='columns')return {time,value:row.close,color:direction};
   return {...row,time,value:row.close};
 }
@@ -73,6 +75,7 @@ export function createMainSeries(chart:IChartApi,style:ChartStyle,colors:Colors,
     case 'heikin-ashi':
     case 'line-break':
       return chart.addSeries(CandlestickSeries,{...common,...styleColors(style,colors)});
+    case 'volume-candles':return chart.addCustomSeries(new VolumeCandles(),{...common,palette:colors,color:colors.upColor});
     case 'hlc-area':return chart.addCustomSeries(new HlcArea(),{...common,color:colors.upColor});
     case 'area':return chart.addSeries(AreaSeries,{...common,...styleColors(style,colors),lineWidth:2});
     case 'baseline':return chart.addSeries(BaselineSeries,{...common,...styleColors(style,colors),lineWidth:2});
@@ -93,6 +96,7 @@ export function styleColors(style:ChartStyle,c:Colors){
         borderUpColor:c.borderUpColor,borderDownColor:c.borderDownColor,borderVisible:style==='hollow'||c.borders,wickVisible:style!=='high-low'};
     case 'bars':
     case 'hlc-bars':return {upColor:c.upColor,downColor:c.downColor};
+    case 'volume-candles':return {palette:c,color:c.upColor};
     case 'area':return {lineColor:c.upColor,topColor:c.upColor+'30',bottomColor:c.upColor+'00'};
     case 'baseline':return {topLineColor:c.upColor,bottomLineColor:c.downColor,topFillColor1:c.upColor+'33',
       topFillColor2:c.upColor+'00',bottomFillColor1:c.downColor+'00',bottomFillColor2:c.downColor+'33'};
