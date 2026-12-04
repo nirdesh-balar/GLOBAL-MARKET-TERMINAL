@@ -2,7 +2,7 @@
 export async function traceVolumeWrites(app, events) {
   await app.evaluate(() => {
     const fetch = globalThis.fetch;
-    globalThis.volumeWriteTrace = { events: [], hold: null, fetch, wrapper: null };
+    globalThis.volumeWriteTrace = { events: [], holds: [], fetch, wrapper: null };
     const trace = globalThis.volumeWriteTrace;
     trace.wrapper = async (input, options) => {
       if (new URL(String(input)).pathname !== '/workspace' || options?.method !== 'PUT') return fetch(input, options);
@@ -11,11 +11,14 @@ export async function traceVolumeWrites(app, events) {
       const write = { id: trace.events.length, layout: workspace.layout, visible: pane.volume,
         configured: pane.volume_settings !== null };
       trace.events.push({ at: Date.now(), event: 'workspace-put-start', ...write });
-      if (trace.hold && write.layout === 2 && !write.visible && write.configured) {
-        const hold = trace.hold;
+      const hold = trace.holds.find(item => !item.waiting && item.visible === write.visible);
+      if (hold && write.layout === 2 && write.configured) {
         hold.waiting = true;
         trace.events.push({ at: Date.now(), event: 'workspace-put-held', ...write });
-        await hold.gate;
+        if (!await hold.gate) {
+          trace.events.push({ at: Date.now(), event: 'workspace-put-failed', ...write });
+          return Response.json({ detail: 'Fixture workspace write failed' }, { status: 503 });
+        }
         trace.events.push({ at: Date.now(), event: 'workspace-put-released', ...write });
       }
       const response = await fetch(input, options);
@@ -27,23 +30,22 @@ export async function traceVolumeWrites(app, events) {
     globalThis.fetch = trace.wrapper;
   });
   return {
-    arm: () => app.evaluate(() => {
+    arm: (visible = false) => app.evaluate((_, visible) => {
       let release;
       const gate = new Promise(resolve => { release = resolve; });
-      globalThis.volumeWriteTrace.hold = { gate, release, waiting: false };
-    }),
-    held: () => app.evaluate(() => globalThis.volumeWriteTrace.hold?.waiting ?? false),
-    release: () => app.evaluate(() => {
-      const { hold } = globalThis.volumeWriteTrace;
-      hold.release();
-      globalThis.volumeWriteTrace.hold = null;
-    }),
+      globalThis.volumeWriteTrace.holds.push({ visible, gate, release, waiting: false });
+    }, visible),
+    held: () => app.evaluate(() => globalThis.volumeWriteTrace.holds[0]?.waiting ?? false),
+    release: (success = true) => app.evaluate((_, success) => {
+      const hold = globalThis.volumeWriteTrace.holds.shift();
+      if (!hold?.waiting) throw new Error('No matching workspace write is held');
+      hold.release(success);
+    }, success),
     async dispose() {
       events.push(...await app.evaluate(() => {
         const trace = globalThis.volumeWriteTrace;
         if (!trace) return [];
-        trace.hold?.release();
-        trace.hold = null;
+        for (const hold of trace.holds.splice(0)) hold.release(true);
         if (globalThis.fetch === trace.wrapper) globalThis.fetch = trace.fetch;
         delete globalThis.volumeWriteTrace;
         return trace.events;

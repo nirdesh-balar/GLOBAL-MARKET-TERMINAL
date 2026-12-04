@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
 import { traceVolumeWrites } from './volume-persistence-trace.mjs';
 
+import { watchlistManagement } from './watchlist-controls.mjs';
+
 const output = 'test-results/volume-legend';
 const profile = await mkdtemp(join(tmpdir(), 'gmt-volume-legend-'));
 await mkdir(output, { recursive: true });
@@ -134,6 +136,65 @@ async function restart(label, expected) {
   await expect.poll(() => histogram('1')).toEqual([]);
   mark('renderer-restored', { label, visible: expected.visible, configured: expected.configured });
   writes = await checkpoint('install Volume trace after ' + label, () => traceVolumeWrites(app, timeline));
+}
+
+async function manualSave() {
+  await page.getByLabel('More chart options', { exact: true }).click();
+  await button('Save workspace').click();
+}
+
+async function verifySaveOrdering() {
+  const status = value => expect(shell()).toHaveAttribute('data-workspace-save-state', value);
+  const held = () => expect.poll(writes.held).toBe(true);
+  const toggle = name => button(name + ' Volume', row()).click();
+  await writes.arm();
+  await toggle('Hide');
+  await held();
+  await writes.release(false);
+  await status('Save failed');
+  assert.deepEqual(await persisted(), volumeState(true));
+  await button('Dismiss error').click();
+
+  // A failed older write must drain the queued show, even after manual Save
+  // cleared the newer revision's debounce timer while the writer was busy.
+  await writes.arm();
+  await manualSave();
+  await held();
+  await toggle('Show');
+  await toggle('Hide');
+  await toggle('Show');
+  await manualSave();
+  await writes.arm(true);
+  await writes.release(false);
+  await held();
+  await status('Saving…');
+  await button('Dismiss error').click();
+  await writes.release();
+  await requirePersisted('recovered-queued-show', volumeState(true));
+
+  // Keep the earlier visible write and the subsequent hide independently
+  // gated. Queue a real watchlist mutation through the same operation queue.
+  await writes.arm(true);
+  await manualSave();
+  await held();
+  await toggle('Hide');
+  await manualSave();
+  await writes.arm();
+  await (await watchlistManagement(page, 'Rename…')).click();
+  const dialog = page.getByRole('dialog', { name: 'Rename watchlist' });
+  await dialog.getByRole('textbox', { name: 'Watchlist name' }).fill('Save ordering fixture');
+  await button('Save watchlist', dialog).click();
+  await writes.release();
+  await held();
+  await status('Saving…');
+  assert.deepEqual(await persisted(), volumeState(true));
+  await writes.release();
+  await expect(page.getByTestId('watchlist-dropdown')).toHaveText('Save ordering fixture');
+  await requirePersisted('hide-and-rename', volumeState(false));
+  const current = await workspace();
+  assert.equal(current.watchlists.find(list => list.id === current.active_watchlist).name, 'Save ordering fixture');
+  await toggle('Show');
+  await requirePersisted('show-after-rename', volumeState(true));
 }
 
 async function verifyFooter() {
@@ -271,6 +332,8 @@ try {
   await at(0);
   await restart('show', volumeState(true));
 
+  await verifySaveOrdering();
+
   // Include live study panes and a real drawing in the delayed-write restart.
   await button('Indicators').click();
   for(const name of ['RSI','MACD']) await button('Add '+name,manager()).click();
@@ -312,6 +375,7 @@ try {
   await button('Show Volume',row()).click();
   await at(0);
   await expect.poll(async()=> (await histogram())[0]?.data[0]?.color).toBe('#25ab5455');
+  await button('Hide Volume',row()).click();
   await button('Remove Volume',row()).click();
   await expect(row()).toHaveCount(0);
   await expect(dedicated()).toHaveCount(0);

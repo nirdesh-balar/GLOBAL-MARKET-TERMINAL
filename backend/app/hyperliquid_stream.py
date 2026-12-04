@@ -4,6 +4,8 @@ from collections import deque
 from dataclasses import dataclass,field
 import certifi
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed,ConnectionClosedOK
+from websockets.protocol import CLOSED,OPEN
 from fastapi import APIRouter
 from pydantic import BaseModel,ConfigDict,Field
 from .market_router import MarketDataRouter
@@ -12,6 +14,7 @@ from .providers.hyperliquid import INTERVALS,normalize_candles
 from .history import response
 from .order_flow import BOOK_FEED, BOOK_STALE_SECONDS, FLOW_OWNER, TradeTape, decimal_text, market_decimal, normalize_book
 WS_URL='wss://api.hyperliquid.xyz/ws'
+SUSPEND_CLOSE_REASON='GMT suspended'
 
 def subscription(feed,security,interval=''):
     if MarketDataRouter.validate(security)!='hyperliquid':raise ProviderError('Live feeds require verified Hyperliquid crypto.','policy')
@@ -77,6 +80,7 @@ class HyperliquidStreamManager:
     def __init__(self,history,registry,connector=None,enabled=True,clock=time.time,jitter=random.random):
         self.history=history;self.registry=registry;self.enabled=enabled and hasattr(history,'hyperliquid');self.connector=connector or self.open_socket;self.clock=clock;self.jitter=jitter
         self.feeds={};self.task=None;self.socket=None;self.sent={};self.state='idle' if self.enabled else 'disabled';self.error=None;self.paused=False;self.closed=False;self.wake=asyncio.Event();self.changed=asyncio.Event();self.version=0;self.last_client=clock();self.last_message=0.;self.last_pong=0.;self.last_metadata_check=0.;self.plan_lock=asyncio.Lock();self.outgoing=deque();self.last_send=0.;self.generation=0;self.reconnect_floor=0
+        self.suspend_close=None  # (connection generation, GMT started the close)
         self.client_consumers=[];self.alert_consumers=[];self.alert_allocation={};self.consumer_lock=asyncio.Lock();self.listeners=set()
         self.order_flow = dict(identity=None, state='inactive')
         self.metrics=dict(connections=0,reconnections=0,sent_subscribe=0,sent_unsubscribe=0,received=0,rejected=0,duplicates=0,out_of_order=0,candle_updates=0,candle_appends=0,trade_updates=0,reconciliations=0,coalesced=0)
@@ -181,8 +185,16 @@ class HyperliquidStreamManager:
                 if feed.tape is not None:
                     feed.tape.last_gap_ms = int(self.clock()*1000)
                     self.publish(feed)
-        self.paused=suspended;self.publish();self.wake.set()
-        if suspended and self.socket:await self.socket.close()
+        self.paused=suspended
+        socket=self.socket
+        start_close=False
+        if suspended and socket is not None:
+            if self.suspend_close is None:
+                start_close=socket.protocol.state is OPEN
+                self.suspend_close=(self.generation,start_close)
+            if self.state=='connected':self.state='suspended'
+        self.publish();self.wake.set()
+        if start_close:await socket.close(reason=SUSPEND_CLOSE_REASON)
     async def events(self,cursor=0,wait=20):
         self.last_client=self.clock()
         if cursor>=self.version:
@@ -355,17 +367,24 @@ class HyperliquidStreamManager:
                 self.wake.clear();await self.wake.wait();continue
             delay=max(0,2-(self.clock()-last_connection))
             if delay:await asyncio.sleep(delay)
-            w=r=None
+            if self.closed or not self.feeds or self.paused:continue
+            w=r=socket=None
+            lifecycle_close=False
             try:
                 self.state='connecting';self.error=None;self.publish();last_connection=self.clock()
-                self.socket=await self.connector();self.metrics['connections']+=1
+                socket=await self.connector()
+                self.socket=socket;self.metrics['connections']+=1
                 if self.generation:self.metrics['reconnections']+=1
-                self.generation+=1;generation=self.generation;self.sent={};self.state='connected';self.last_message=self.clock();self.publish()
-                for key,f in self.feeds.items():
-                    f.state='connecting';self.publish(f)
-                    if f.feed=='candle':self.queue_reconcile(key,f,force=self.generation>1)
+                self.generation+=1;generation=self.generation;self.sent={}
+                if self.paused:
+                    await self.lifecycle(True)
+                else:
+                    self.state='connected';self.last_message=self.clock();self.publish()
+                    for key,f in self.feeds.items():
+                        f.state='connecting';self.publish(f)
+                        if f.feed=='candle':self.queue_reconcile(key,f,force=generation>1)
                 async def writer():
-                    while not self.closed and self.feeds and not self.paused:
+                    while not self.closed and self.feeds and not self.paused and self.suspend_close is None:
                         for key,sub in list(self.sent.items()):
                             current = self.feeds.get(key)
                             if current is None or sub != current.sub():await self.send('unsubscribe',sub);self.sent.pop(key,None)
@@ -388,29 +407,49 @@ class HyperliquidStreamManager:
                         self.wake.clear()
                         try:await asyncio.wait_for(self.wake.wait(),1)
                         except TimeoutError:pass
+                    if self.suspend_close is not None:return
                     for sub in list(self.sent.values()):
                         if self.closed and len(self.outgoing)>=240:break
                         await self.send('unsubscribe',sub)
                 async def reader():
                     bad=0
-                    async for raw in self.socket:
+                    async for raw in socket:
                         try:
                             message=json.loads(raw,parse_constant=lambda _:(_ for _ in ()).throw(ValueError()))
                             self.receive(message,generation);bad=0
                         except (ProviderError,ValueError,TypeError,OverflowError):
                             self.metrics['rejected']+=1;bad+=1
                             if bad>=10:self.reconnect_floor=60;raise ConnectionError('Repeated malformed public payloads')
-                    raise ConnectionError('Public WebSocket disconnected')
                 w=asyncio.create_task(writer());r=asyncio.create_task(reader())
-                done,_=await asyncio.wait({w,r},return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({w,r},return_when=asyncio.FIRST_COMPLETED)
                 for t in (w,r):
-                    if t not in done:t.cancel()
-                await asyncio.gather(w,r,return_exceptions=True)
-                for t in done:
-                    if not t.cancelled() and t.exception():raise t.exception()
-                failures=0
+                    if not t.done():t.cancel()
+                results=await asyncio.gather(w,r,return_exceptions=True)
+                suspended_connection=self.suspend_close
+                if suspended_connection is not None:
+                    # Socket evidence survives cancellation of a reader that hasn't delivered its error.
+                    protocol=socket.protocol
+                    if protocol.state is not CLOSED:await socket.close()
+                    lifecycle_close=(
+                        suspended_connection==(generation,True)
+                        and protocol.state is CLOSED
+                        and protocol.close_rcvd_then_sent is False
+                        and isinstance(protocol.close_exc,ConnectionClosedOK)
+                        and protocol.close_sent.reason==SUSPEND_CLOSE_REASON
+                        and protocol.close_rcvd==protocol.close_sent
+                        and protocol.parser_exc is None and socket.recv_exc is None
+                    )
+                # Give an already reported provider error precedence over a socket closing alongside it.
+                errors=sorted((result for result in results if isinstance(result,Exception)),
+                              key=lambda error:isinstance(error,ConnectionClosed))
+                for error in errors:
+                    if not (lifecycle_close and isinstance(error,ConnectionClosedOK)):raise error
+                if not lifecycle_close and (suspended_connection is not None or not r.cancelled()):
+                    raise ConnectionError('Public WebSocket disconnected')
+                if not lifecycle_close:failures=0
             except asyncio.CancelledError:break
             except Exception as e:
+                lifecycle_close=False
                 if self.clock()-last_connection>30:failures=0
                 self.state='disconnected';self.error=str(e)[:220];failures=min(failures+1,8)
                 if isinstance(e,ProviderError) and e.kind in ('rate','access','identity','policy'):self.reconnect_floor=max(self.reconnect_floor,e.retry_after,300 if e.kind=='access' else 60)
@@ -435,10 +474,18 @@ class HyperliquidStreamManager:
                 for t in (w,r):
                     if t and not t.done():t.cancel()
                 await asyncio.gather(*[t for t in (w,r) if t],return_exceptions=True)
-                if self.socket:
-                    await self.socket.close();self.socket=None
+                if socket is not None:
+                    try:
+                        if socket.protocol.state is not CLOSED:await socket.close()
+                    finally:
+                        self.socket=None;self.suspend_close=None
                 self.sent={}
             if self.closed or not self.feeds:break
+            # This socket was closed by suspend. Keep connection spacing and any
+            # existing provider floor; only errors enter the failure backoff.
+            if lifecycle_close and not self.reconnect_floor:
+                self.state='suspended' if self.paused else 'connecting';self.publish()
+                continue
             delay=max(self.reconnect_floor,min(120,2**max(1,failures)))+self.jitter()*2
             self.reconnect_floor=0
             # Sleep/wake and unsubscribe may stop a retry, never accelerate a failed retry.

@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
 
+import { traceVolumeWrites } from './volume-persistence-trace.mjs';
+
 const output = 'test-results/volume-indicator';
 const profile = await mkdtemp(join(tmpdir(), 'gmt-volume-indicator-'));
 const env = { ...process.env, IMT_TEST_DATA_DIR: profile, IMT_UI_FIXTURE: '1', IMT_OFFLINE: '1' };
-const evidence = { rendererErrors: [] };
-let app, page;
+const evidence = { rendererErrors: [], hideTimeline: [] };
+let app, page, writes;
 const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
 const canvas = id => page.getByTestId(`pane-${id}`).locator('.chart-canvas');
 const legend = id => page.getByTestId(`volume-legend-${id}`);
@@ -86,9 +88,19 @@ try {
     anchors: [{ time: 1700000000, price: 102 }], color: '#86aaf9', width: 1, params: {},
   }] };
   await request('/workspace', 'PUT', fixture);
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const shell = document.querySelector('.terminal-shell');
+      if (!shell) return;
+      window.initialWorkspaceStatus = shell.dataset.workspaceSaveState;
+      observer.disconnect();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
   await page.reload();
   await ready('0', icici);
   await ready('1', nifty);
+  assert.equal(await page.evaluate(() => window.initialWorkspaceStatus), 'Preferences ready');
   await expect(header('0')).toHaveCount(0);
   await expect(legend('0')).toBeVisible();
   await expect(header('1')).toHaveCount(0);
@@ -139,14 +151,35 @@ try {
   await button('Apply settings', settings).click();
   await expect.poll(async () => (await volumes('0'))[0]?.index).toBe(0);
   await expect.poll(async () => (await volumes('0'))[0]?.data[0]?.color).toBe('#12ab3455');
+  // Start from an acknowledged settings revision. Sample the first hidden DOM
+  // commit itself, before a later render can mask a stale save confirmation.
+  await expect.poll(async () => (await state()).panes[0].volume_settings?.up_color).toBe('#12ab34');
+  await saved();
+  const toggle = button('Visibility volume', volumeRow());
+  await toggle.evaluate(element => {
+    const shell = element.closest('.terminal-shell');
+    const observer = new MutationObserver(() => {
+      if (element.getAttribute('aria-pressed') !== 'false') return;
+      observer.disconnect();
+      window.volumeHideCommit = { at: Date.now(), status: shell.dataset.workspaceSaveState };
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ['aria-pressed'] });
+  });
+  writes = await traceVolumeWrites(app, evidence.hideTimeline);
   await button('Visibility volume', volumeRow()).click();
   await expect(button('Visibility volume', volumeRow())).toHaveAttribute('aria-pressed', 'false');
+  evidence.hideCommit = await page.evaluate(() => window.volumeHideCommit);
+  assert.equal(evidence.hideCommit.status, 'Saving…', 'first committed hidden Volume revision');
   await expect(header('0')).toHaveCount(0);
   await expect(legend('0')).toHaveText('Volume');
   await expect(header('1')).toHaveCount(0);
   await expect(legend('1')).toBeVisible();
   await saved();
+  evidence.savedReturnedAt = Date.now();
   const hidden = (await state()).panes[0];
+  evidence.hiddenGet = { at: Date.now(), visible: hidden.volume };
+  await writes.dispose();
+  writes = undefined;
   assert.deepEqual(hidden.volume_settings, { version: 2, placement: 'pane', position: 'first', up_color: '#12ab34', down_color: null, legend_position: null });
   assert.equal(hidden.volume, false);
   assert.deepEqual(hidden.study_layout.volume, fixture.panes[0].study_layout.volume);
@@ -232,6 +265,6 @@ try {
   await screenshot('failure').catch(() => {});
   throw error;
 } finally {
-  await app?.close().catch(() => {});
+  try { await writes?.dispose(); } finally { await app?.close().catch(() => {}); }
   await writeFile(join(output, 'native-regression.json'), JSON.stringify(evidence, null, 2));
 }

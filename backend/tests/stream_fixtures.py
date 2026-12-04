@@ -1,9 +1,12 @@
 """Synthetic public-schema socket used only by tests, never production launcher."""
 import asyncio,json,time,os
+from websockets.frames import Close,Frame,OP_CLOSE
+from websockets.protocol import CLIENT,Protocol
 from hyperliquid_fixtures import raw_candles
 class FixtureSocket:
  def __init__(self,candle_count=100):
   self.candle_count=candle_count
+  self.protocol=Protocol(CLIENT);self.recv_exc=None
   self.queue=asyncio.Queue(maxsize=128);self.subscriptions={};self.sent=[];self.closed=False;self.tick=0;self.producer=asyncio.create_task(self.produce())
  async def send(self,raw):
   body=json.loads(raw);self.sent.append(body)
@@ -31,8 +34,11 @@ class FixtureSocket:
      ])
      self.put({'channel':'l2Book','data':data})
     else:self.put({'channel':'trades','data':[dict(coin=sub['coin'],time=int(time.time()*1000),px=str(201+self.tick*.001),sz='0.1',tid=self.tick,side='B')]})
- async def close(self):
+ async def close(self,*,reason=''):
   if self.closed:return
+  self.protocol.send_close(1000,reason)
+  self.protocol.recv_frame(Frame(OP_CLOSE,Close(1000,reason).serialize()))
+  self.protocol.receive_eof()
   self.closed=True;self.producer.cancel();await asyncio.gather(self.producer,return_exceptions=True);self.put(None)
  def __aiter__(self):return self
  async def __anext__(self):
