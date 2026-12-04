@@ -1,13 +1,14 @@
 /** One rendered point per provider candle. Financial calculations use the original candles. */
 import {AreaSeries, BarSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries, LineType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp} from 'lightweight-charts';
+import {HlcArea} from './HlcArea';
 import type {Candle} from '../types';
 import type {getCandleColors} from './appearance';
 
 export const chartStyleGroups = [
   ['OHLC', [['bars','Bars'],['candles','Candles'],['hollow','Hollow Candles'],['hlc-bars','HLC Bars']]],
   ['Line', [['line','Line'],['markers','Line with Markers'],['steps','Step Line']]],
-  ['Area', [['area','Area'],['baseline','Baseline']]],
+  ['Area', [['area','Area'],['hlc-area','HLC Area'],['baseline','Baseline']]],
   ['Other prices', [['columns','Columns'],['high-low','High–Low']]],
   ['Calculated', [['heikin-ashi','Heikin Ashi'],['line-break','Line Break']]],
 ] as const;
@@ -72,6 +73,7 @@ export function createMainSeries(chart:IChartApi,style:ChartStyle,colors:Colors,
     case 'heikin-ashi':
     case 'line-break':
       return chart.addSeries(CandlestickSeries,{...common,...styleColors(style,colors)});
+    case 'hlc-area':return chart.addCustomSeries(new HlcArea(),{...common,color:colors.upColor});
     case 'area':return chart.addSeries(AreaSeries,{...common,...styleColors(style,colors),lineWidth:2});
     case 'baseline':return chart.addSeries(BaselineSeries,{...common,...styleColors(style,colors),lineWidth:2});
     case 'columns':return chart.addSeries(HistogramSeries,{...common,color:colors.upColor});

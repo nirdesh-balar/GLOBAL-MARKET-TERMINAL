@@ -426,7 +426,7 @@ class Pane(SymbolEntry):
     auto_follow:bool=True
     id:str=Field(max_length=40)
     timeframe:Timeframe='1d'
-    chart_type:Literal['candles','line','area','bars','hlc-bars','hollow','high-low','markers','steps','baseline','columns','heikin-ashi','line-break']='candles'
+    chart_type:Literal['candles','line','area','hlc-area','bars','hlc-bars','hollow','high-low','markers','steps','baseline','columns','heikin-ashi','line-break']='candles'
     @field_validator('local_studies')
     @classmethod
     def distinct_applied_studies(cls,value):
