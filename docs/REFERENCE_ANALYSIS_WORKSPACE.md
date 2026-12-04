@@ -8,7 +8,7 @@ The supplied recording runs from 00:00 to 07:20.66. The review follows that reco
 | --- | --- | --- |
 | 00:04–00:17 | Symbol Search opens and shows NIFTY matches and market categories | The shared directory dialog uses a single scrolling category strip and preserves canonical identity and keyboard selection. |
 | 00:21–00:40 | Compare Symbol opens and a comparison line appears beside the candles | Removed from GMT in the 2026-11-27 correction. Native percentage mode for the primary instrument remains available. |
-| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. Its style selector enables 13 implemented presentations. Seeing a label in the recording did not verify its construction. |
+| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Seeing a label in the recording did not verify its construction. |
 | 01:17–01:29 | Indicator browser opens and applies a 52-week high/low tool | GMT keeps its existing indicators and adds search, category browsing, Favorites and Recently Used. |
 | 01:52–02:56 | Favorites, My Scripts, alert dialog and script category labels are visible | GMT adds a typed local library with Indicators, Analytical Rules and Libraries, plus the existing local alert workflow. |
 | 03:02–03:38 | The editor displays RSI and smoothing parameters and a study appears on the chart | GMT's original recipe supports RSI with EMA and WMA smoothing. The recording shows RSI 9, EMA 3 and WMA 21. The complete original source and its behavior were unavailable. |
@@ -32,7 +32,7 @@ Symbol Search uses one directory for chart and Watchlist selection. Open Data Wi
 
 - Chart and Watchlist search preserve their own selection intents. Older workspace panes with a comparison field load through the normal pane schema and retain their original settings. The removed field is omitted on subsequent saves.
 - Existing main toolbar shortcuts and independent multi-chart intervals use the current interval set.
-- The 13 available styles are Bars, HLC Bars, Candles, Hollow Candles, High–Low, Line, Line with Markers, Step Line, Area, Baseline, Columns, Heikin Ashi, and Three-Line Break. The latter is a close-only presentation on observed timestamps. The other displayed chart styles require separately specified render or data contracts.
+- The original 13 styles are Bars, HLC Bars, Candles, Hollow Candles, High–Low, Line, Line with Markers, Step Line, Area, Baseline, Columns, Heikin Ashi, and Three-Line Break. The latter is a close-only presentation on observed timestamps. The other displayed chart styles require separately specified render or data contracts.
 - Provider OHLC remains the source for crosshair values, indicators, drawings, and alerts. Changing presentation uses the candles already loaded for the pane.
 - The custom chart type menu groups OHLC, line, area, other price, and calculated styles. It opens from the active-chart toolbar or any chart pane. Use arrow keys, Home, End and Enter to choose a style, or Escape to close and return focus to the trigger. It uses the current theme and scrolls within the viewport.
 - The November 27 GMT recording shows the native popup at 00:04–00:18. The supplied reference shows an anchored menu at 00:00–00:02, scrolling at 00:06–00:09, and actual selection of Hollow Candles, Step Line and Line with Markers.
@@ -59,3 +59,11 @@ Overlay studies appear in the main legend. Visible separate-pane studies use the
 - Run `npm run build`, `npm test`, and `npm run test:macos` on native Apple Silicon. The native runner includes `reference-analysis-math.mjs`, `reference-analysis-ui.mjs`, `index-chart-ui.mjs` and `chart-menu-ui.mjs`. UI tests use disposable profiles and save screenshots under `test-results/`.
 - The fixture tests exercise chart presentation without added history requests, normal timeframe shortcuts, compact search, legacy comparison removal, the Data Window, typed studies, local alerts, and index chart selection and restart. The existing Watchlist race, drawing persistence, fullscreen, warm restore and Grid budget checks remain in the complete suite.
 - Screenshot filename prefixes refer to the video minute and second. The checked-in source contains neither frame captures nor fixture results. Native Windows verification and the intermittent Electron/macOS fullscreen and focus issue remain open.
+
+## Module A1 · HLC Area
+
+Select **Chart type → Area → HLC Area**. Each provider observation contributes its original timestamp, High, Low and Close. One custom price series connects adjacent Highs and returns along the Lows to fill the band at 25% opacity. A two-pixel line connects the Closes in the active appearance's up color. An isolated observation draws a narrow High–Low range and a Close mark. A flat observation retains its Close mark.
+
+The chart supplies the horizontal coordinates and active price-scale conversion. The High and Low bound autoscaling and the Close provides the last-price value. Missing logical observations interrupt the band and line. A market closure with adjacent logical bars follows GMT's ordinary compressed time axis. The renderer adds no timestamps. Replay uses the visible prefix and streaming revises or appends the provider candle through the normal series update path.
+
+Chart panes save the style as `hlc-area`. The Data Window, crosshair OHLC, drawings, Volume and studies use the original candles. The band and line share one scale, one price label and one series lifecycle.

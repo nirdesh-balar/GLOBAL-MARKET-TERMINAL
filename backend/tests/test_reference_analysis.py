@@ -63,7 +63,8 @@ def test_study_alert_requires_completed_candles_and_uses_local_runtime():
     assert stale['runtime']['status']=='stale' and 'trigger' not in stale
 
 
-def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults():
+@pytest.mark.parametrize("style", ["line-break", "hlc-area"])
+def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(style):
     panes=[dict(id=str(i),symbol='AAPL',token='0') for i in range(8)]
     legacy=Workspace.model_validate({'panes':panes})
     assert legacy.panes[0].chart_type=='candles' and legacy.local_studies==[]
@@ -73,8 +74,8 @@ def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults():
     data['study_library']={'favorites':['EMA'],'recent':['EMA','RSI']}
     data['local_studies']=[dict(id=study_id,name='Wilder test',category='indicator',
                               revisions=[dict(number=1,recipe=StudyRecipe().model_dump())])]
-    data['panes'][0].update(chart_type='line-break',local_studies=[dict(id=study_id,name='Wilder test',recipe=StudyRecipe().model_dump())])
+    data['panes'][0].update(chart_type=style,local_studies=[dict(id=study_id,name='Wilder test',recipe=StudyRecipe().model_dump())])
     result=Workspace.model_validate_json(Workspace.model_validate(data).model_dump_json())
     assert result.study_library.recent==['EMA','RSI']
-    assert result.panes[0].chart_type=='line-break'
+    assert result.panes[0].chart_type==style
     assert result.panes[0].local_studies[0].recipe==result.local_studies[0].revisions[0].recipe

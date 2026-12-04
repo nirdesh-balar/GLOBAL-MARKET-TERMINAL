@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-04 · HLC Area
+
+- Add HLC Area to the Area menu. The High–Low range and Close line share one price series. Workspaces retain the selection across restart.
+- Cover scale geometry, incremental updates, replay, disposal, indicator parity and historical Data Window readings.
+
 ## 2026-12-03 · Workspace save confirmation
 
 - Associate the displayed save status with the immutable workspace snapshot that received the acknowledgement. Continue draining queued edits when an earlier write fails.

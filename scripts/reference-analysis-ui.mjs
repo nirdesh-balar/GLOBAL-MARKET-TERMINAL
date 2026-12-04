@@ -47,7 +47,22 @@ try{
   await type.click();
   const types=await chartStylesMenu(page).getByRole('menuitemradio').evaluateAll(items=>items.map(item=>item.dataset.style));
   await page.keyboard.press('Escape');
-  assert.equal(types.length,13);
+  assert.deepEqual(types, [
+    'bars',
+    'candles',
+    'hollow',
+    'hlc-bars',
+    'line',
+    'markers',
+    'steps',
+    'area',
+    'hlc-area',
+    'baseline',
+    'columns',
+    'high-low',
+    'heikin-ashi',
+    'line-break',
+  ]);
   const studyBefore=await canvas().getAttribute('data-study-series');
   for(const name of types){
     await selectChartStyle(page,name);

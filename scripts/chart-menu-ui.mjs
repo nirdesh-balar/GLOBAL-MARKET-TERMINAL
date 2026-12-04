@@ -10,7 +10,7 @@ const profile=await mkdtemp(join(tmpdir(),'gmt-chart-menu-'));
 const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPERLIQUID_UI:'1',IMT_E3B_UI:'1',IMT_OFFLINE:'1'};
 const styles=[
   ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['hlc-bars','Bar'],
-  ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['baseline','Baseline'],
+  ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['hlc-area','Custom'],['baseline','Baseline'],
   ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],
 ];
 const errors=[];
@@ -105,7 +105,7 @@ try{
   await expect(menu().getByRole('group')).toHaveCount(5);
   const items=menu().getByRole('menuitemradio');
   assert.deepEqual(await items.evaluateAll(nodes=>nodes.map(item=>item.dataset.style)),styles.map(([style])=>style));
-  assert.equal(await items.locator('svg').count(),14); // one icon per item and one selected check
+  assert.equal(await items.locator('svg').count(),15); // one icon per item and one selected check
   const initialBounds=await active.boundingBox(), menuBounds=await menu().boundingBox();
   assert.ok(Math.abs(menuBounds.x-initialBounds.x)<=1&&Math.abs(menuBounds.y-(initialBounds.y+initialBounds.height+4))<=1,{initialBounds,menuBounds});
   await expect(menu().getByRole('menuitemradio',{checked:true})).toBeFocused();
@@ -134,6 +134,20 @@ try{
     await chartReady('0',nifty);
     reports.push({style,...await checkStyle('0',style,type)});
   }
+  // Compare both presentations against the identical fixture, timestamp and viewport.
+  await selectChartStyle(page,'candles');
+  const providerRows=await canvas().evaluate(node=>node.__mainSeries.data());
+  await shot('a1-before-candles');
+  await active.press('ArrowDown');
+  await menu().locator('[data-style="hlc-area"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(active).toHaveAttribute('data-chart-style','hlc-area');
+  await expect.poll(()=>canvas().evaluate(node=>node.__mainSeries.data().length)).toBe(providerRows.length);
+  const hlcRows=await canvas().evaluate(node=>node.__mainSeries.data());
+  for(const [i,row] of hlcRows.entries())for(const field of ['time','high','low','close']){
+    assert.equal(row[field],providerRows[i][field],field+' at '+i);
+  }
+  await shot('a1-after-hlc-area');
   const ha=reports.find(row=>row.style==='heikin-ashi').first;
   const raw=reports.find(row=>row.style==='candles').first;
   assert.ok(Math.abs(ha.close-(raw.open+raw.high+raw.low+raw.close)/4)<1e-10);
@@ -146,6 +160,17 @@ try{
   const hoveredTime=Number(await canvas().getAttribute('data-crosshair-time'));
   const lastTime=Number(await canvas().getAttribute('data-last-rendered-time'));
   assert.ok(hoveredTime>0&&hoveredTime<lastTime,'Crosshair resolves to the underlying candle inside the preserved range');
+  await button('Data Window').click();
+  await canvas().hover({position:{x:255,y:170}});
+  const inspector=page.getByTestId('chart-data-window');
+  await expect(inspector).toContainText('Crosshair bar');
+  const inspectedTime=await inspector.getAttribute('data-candle-time');
+  const historical=providerRows.find(r=>r.time===Number(inspectedTime));
+  for(const field of ['open','high','low','close']){
+    const display=Number((await inspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
+    assert.ok(Math.abs(display-historical[field])<=0.0051,'Data Window '+field);
+  }
+  await button('Close Data Window').click();
   for(const style of ['steps','bars','area','candles','markers','line-break'])await selectChartStyle(page,style);
   assert.equal((await call('/api/history/status')).provider_requests,before.provider_requests);
   const after=await call('/workspace');
@@ -157,7 +182,10 @@ try{
   await expect(canvas()).toHaveAttribute('data-replay','true');
   await selectChartStyle(page,'area');
   await expect(canvas()).toHaveAttribute('data-replay','true');
+  await selectChartStyle(page,'hlc-area');
+  assert.ok((await canvas().evaluate(n=>n.__mainSeries.data().length))<providerRows.length);
   await button('Exit replay').click();
+  await selectChartStyle(page,'area');
 
   await button('Chart layout').click();
   await button('Layout 2').click();
@@ -216,9 +244,11 @@ try{
   await expect(diagnostics).toContainText('Yahoo Finance');
   await button('Close providers',diagnostics).click();
   await expect.poll(async()=>(await call('/workspace')).panes.slice(0,2).map(row=>row.chart_type)).toEqual(['area','high-low']);
+  await selectChartStyle(page,'hlc-area','Chart type pane 0');
+  await expect.poll(async()=>(await call('/workspace')).panes[0].chart_type).toBe('hlc-area');
   await app.close();
   await launch();
-  await expect(button('Chart type pane 0')).toHaveAttribute('data-chart-style','area');
+  await expect(button('Chart type pane 0')).toHaveAttribute('data-chart-style','hlc-area');
   await expect(button('Chart type pane 1')).toHaveAttribute('data-chart-style','high-low');
 
   // A connection failure on a new instrument has no cached candles to display.
@@ -247,7 +277,7 @@ try{
   await chartReady('0','yahoo:%5EGSPC:NYSE:index');
   assert.deepEqual(errors,[]);
   await writeFile(join(output,'native-check.json'),JSON.stringify({reports,collision,range:firstRange,styleRequests:0,errors},null,2));
-  console.log('PASS 13 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
+  console.log('PASS 14 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
 }finally{
   await app?.close();
 }

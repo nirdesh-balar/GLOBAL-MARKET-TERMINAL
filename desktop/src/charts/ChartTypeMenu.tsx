@@ -8,6 +8,7 @@ const anotherMenu='gmt-open-chart-type-menu';
 const styles=chartStyleGroups.flatMap(([,group])=>[...group]);
 const localIcons={
   bars:'M4 4v12m-2-7h2m0 3h3M11 2v12m-2-8h2m0 4h3M17 6v12m-2-6h2m0 3h2',
+  'hlc-area':'M2 7l5-4 5 3 6-4v10l-6 5-5-4-5 3ZM2 11l5-4 5 5 6-6',
   'hlc-bars':'M4 4v12m0-5h3M11 2v12m0-6h3M17 6v12m0-6h2',
   hollow:'M5 2v5m0 6v5M3 7h4v6H3ZM14 2v3m0 8v5m-2-13h4v8h-4Z',
   markers:'M2 14l5-6 4 3 6-7M6 8h2m2 3h2m4-7h2',
