@@ -69,6 +69,8 @@ class AlertUIFixture(UIFixture):
   return History(data,self.name,notice='Controlled accelerated synthetic alert test candles. Never packaged.',interval='1m',fetched_at=now,metadata=dict(timezone=security.get('timezone','UTC'),currency=security.get('currency','USD')))
 
 if __name__=='__main__':
+ from synthetic_directory import configure_test_bootstrap
+ configure_test_bootstrap()
  sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM);sock.bind(('127.0.0.1',0));sock.listen(128)
  print(json.dumps({'ready':True,'port':sock.getsockname()[1]}),flush=True)
  start=time.monotonic();base=time.time();clock=lambda:base+(time.monotonic()-start)*30

@@ -15,3 +15,21 @@ Verify the DMG read-only, inspect the app/Applications link, copy into a private
 Native notification integration has deterministic lifecycle/permission/dispatch tests. Actual banner receipt and click navigation require a separately observed macOS test; do not infer receipt from Electron show events.
 
 For native updates use two separately approved Developer ID signed and notarized versions. Save settings in A, validate B through the official feed, explicitly restart and compare data. Mock updater events do not satisfy this gate. Native version-to-version updates remain UNVERIFIED.
+
+## Source CI and official NSE directory integration
+
+The exact-head dispatch, pull request merge preview and main push use the same workflow. Each checkout starts two independent jobs. The final `source` job accepts only two successful dependency results on that run. Configure it as a required status check on main to enforce this rule in GitHub. A failed, cancelled or skipped dependency cannot satisfy the final job.
+
+| Previous responsibility | Mandatory path |
+| --- | --- |
+| Full backend suite except the two tests requiring complete official files | A runs pytest with the explicit synthetic directory mode and offline application providers. |
+| Required columns, malformed metadata, duplicate resolution, symbol/series/ISIN mapping, search limit, invalid imports and retained catalogue | A runs the real parser and database on synthetic Mainboard and SME cases. B also runs the entire direct history test file on live directory metadata. |
+| `test_full_official_directory` and `test_no_index_restriction_and_atomic_import` | B runs both original assertions against independently parsed official inputs, with every installed record compared, atomic rejection, known company/ISIN searches and no startup history fetch. |
+| Full screener universes, stale exclusions, 100-symbol batch, cancellation, cache and provider-limited universes | A uses fixture expectations. B reruns the complete screener backend file and native Stage 5 script using official expected records. |
+| Terminal native manual directory import and watchlist quote preservation | A verifies rejection of a short directory pair, retained workspace and quote. B verifies successful import of both complete official files, saved state and retained quote. Both run the original subsequent chart and workspace assertions. |
+| Full source build, macOS/Windows platform configuration, packaging configuration, version and release unit tests, calculations and all 49 native scripts | A retains the full original commands, including all 15 styles, indicators, drawings, fullscreen/Escape, warm restore and Grid limits. |
+| Production catalogue refresh, candidate preparation, packaging and bhavcopy | Production uses its existing launcher and resource paths. Neither test fixture mode is reachable from the production launcher. |
+
+Gate A creates metadata in memory inside pytest and the development UI fixture launcher. The fixture includes enough records to exercise the 200-result search cap and scanner pagination. It carries a synthetic header and metadata provenance. The real importer rejects it below the production coverage floors. Fixture code is under `backend/tests`, outside the Electron and backend packaging inputs.
+
+Gate B fetches both official CSVs on its own runner. It checks the independent column, metadata and unique-coverage rules (1,000 Mainboard and 100 SME) before writing either file into its temporary directory. The log contains bounded response metadata, a hash and an allowlisted sample. A response cut short by a size limit has a prefix digest only. Raw NSE files stay on that runner. The backend and native tests use those exact validated files without another fetch. An outage blocks overall acceptance while Gate A can finish.

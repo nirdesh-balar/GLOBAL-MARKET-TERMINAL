@@ -6,7 +6,7 @@ from app.screener_conditions import CATALOG,Condition,ConditionGroup,ScreenConfi
 from app.screener import Screener
 from app.providers.base import ProviderError
 from test_direct_history import app,client
-from directory_reference import official_reference, universe_reference
+from directory_reference import expected_directory, universe_reference
 UTC=timezone.utc
 SEC={'kind':'equity','exchange':'NSE','currency':'INR','timezone':'Asia/Kolkata'}
 def rows(n=900):
@@ -136,7 +136,7 @@ def wait_job(client,id):
     raise AssertionError('Job did not finish')
 def test_full_nse_and_provider_limited_universes(client,app):
     u=client.get('/api/screener/universes').json();m={v['id']:v for v in u}
-    expected=official_reference()
+    expected=expected_directory()
     for id,board in [('nse_mainboard','MAINBOARD'),('nse_sme','SME')]:
         assert m[id]['count']==len(expected[board]), 'UNIVERSE_OFFICIAL_COUNT'
         assert len(m[id]['symbols'])==len(expected[board]), 'UNIVERSE_NO_DUPLICATES'
@@ -162,7 +162,7 @@ def test_presets_persist_separately_and_migrate(client,app):
 
 def test_job_cancel_and_bounded_capacity(client,app):
     app.state.history.config['min_interval']=0;payload=cfg('close_above',value=0,currency='INR').model_dump();payload.update(batch_size=100)
-    expected=official_reference()
+    expected=expected_directory()
     j=client.post('/api/screener/jobs',json=payload).json();assert j['batch_total']==100 and j['universe_total']==len(expected['MAINBOARD']), 'SCAN_BATCH_AND_UNIVERSE'
     assert client.post('/api/screener/jobs',json=payload).status_code==409, 'SCAN_CONCURRENT_REJECTED'
     cancelled=client.post('/api/screener/jobs/'+j['id']+'/cancel').json();assert cancelled['cancelled'] and cancelled['state']=='cancelled', 'SCAN_CANCEL_STATE'
@@ -233,7 +233,7 @@ def test_official_universes_do_not_include_stale_provider_directory_entries(clie
     old.update(symbol='OLD-DELISTED',yahoo_symbol='OLD-DELISTED.NS',canonical_id='yahoo:OLD-DELISTED.NS:NSE:equity')
     app.state.db.put('global_instruments',{old['canonical_id']:old})
     known=client.get('/api/screener/universes').json()
-    expected=official_reference()
+    expected=expected_directory()
     for id,board in [('nse_mainboard','MAINBOARD'),('nse_sme','SME')]:
         universe=next(u for u in known if u['id']==id)
         assert universe['count']==len(expected[board]), 'STALE_OFFICIAL_COUNT'
