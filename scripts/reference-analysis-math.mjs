@@ -19,7 +19,23 @@ const breaks=lineBreakPoints([10,11,12,13,12,10,9,12,14].map((v,i)=>bar(i+1,v)))
 assert.deepEqual(breaks.map(x=>x.close??null),[null,11,12,13,null,null,9,null,14]);
 assert.equal(new Set(breaks.map(x=>x.time)).size,breaks.length);
 const keys=chartStyleGroups.flatMap(group=>group[1].map(entry=>entry[0]));
-assert.equal(new Set(keys).size,14);
+assert.deepEqual(keys, [
+  'bars',
+  'candles',
+  'hollow',
+  'volume-candles',
+  'hlc-bars',
+  'line',
+  'markers',
+  'steps',
+  'area',
+  'hlc-area',
+  'baseline',
+  'columns',
+  'high-low',
+  'heikin-ashi',
+  'line-break',
+]);
 
 const day=Date.UTC(2026,0,12)/1000;
 const action={date:'2026-01-12',dividend:1.33,split:0,time:day+50};
@@ -34,7 +50,7 @@ assert.equal(values.ema[3],75);
 assert.ok(Math.abs(values.wma[3]-200/3)<1e-10);
 assert.ok(validRecipe(defaultRecipe));
 assert.equal(validRecipe({...defaultRecipe,ema:201}),false);
-console.log('PASS 14 chart styles, Heikin Ashi/three-line break, verified dividend dates and typed RSI/EMA/WMA arithmetic');
+console.log('PASS 15 chart styles, Heikin Ashi/three-line break, verified dividend dates and typed RSI/EMA/WMA arithmetic');
 
 // Exercise the same drawing commands as Canvas without relying on raster rounding or a display.
 const view=new HlcArea();

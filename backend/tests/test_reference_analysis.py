@@ -63,7 +63,7 @@ def test_study_alert_requires_completed_candles_and_uses_local_runtime():
     assert stale['runtime']['status']=='stale' and 'trigger' not in stale
 
 
-@pytest.mark.parametrize("style", ["line-break", "hlc-area"])
+@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles"])
 def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(style):
     panes=[dict(id=str(i),symbol='AAPL',token='0') for i in range(8)]
     legacy=Workspace.model_validate({'panes':panes})

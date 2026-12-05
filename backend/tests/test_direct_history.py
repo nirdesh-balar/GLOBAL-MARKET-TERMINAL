@@ -21,8 +21,7 @@ from app.providers.base import History, ProviderError
 from app.providers.nse import NSEHistoricalProvider
 from app.providers.yahoo import normalize_ohlcv, trading_time, YahooFinanceProvider, TZ_CACHE, COOKIE_CACHE, ISIN_CACHE
 from fixtures import FixtureProvider, candles
-from directory_reference import official_reference, installed_reference
-RESOURCES=Path(__file__).parents[1]/'resources'
+from directory_reference import RESOURCES, official_reference, installed_reference
 TOKEN='test-local-token-'+'x'*48
 
 @pytest.fixture
@@ -39,9 +38,15 @@ def frame():
         'Volume':[100.,200.],'Adj Close':[6.,11.],'Dividends':[0.,1.],'Stock Splits':[2.,0.]},
         index=pd.DatetimeIndex(['2024-01-05','2024-01-08'],tz='Asia/Kolkata'))
 
+@pytest.mark.official_directory
 def test_full_official_directory(client,app):
     metadata=client.get('/health').json()['catalogue']
     expected=official_reference();combined={**expected['MAINBOARD'],**expected['SME']}
+    assert metadata['source']=='NSE Securities Available for Trading'
+    assert metadata['urls']=={
+        'MAINBOARD':'https://archives.nseindia.com/content/equities/EQUITY_L.csv',
+        'SME':'https://archives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv',
+    }
     assert metadata['mainboard']==len(expected['MAINBOARD'])>=1000, 'DIRECTORY_MAINBOARD_COUNT'
     assert metadata['sme']==len(expected['SME'])>=100, 'DIRECTORY_SME_COUNT'
     assert app.state.db.count()==len(combined), 'DIRECTORY_TOTAL_COUNT'
@@ -62,6 +67,7 @@ def test_invalid_directory_retains_existing(app,content):
     assert app.state.db.count()==old
     assert installed_reference(app.state.db)==before
 
+@pytest.mark.official_directory
 def test_no_index_restriction_and_atomic_import(app):
     main=(RESOURCES/'EQUITY_L.csv').read_bytes();sme=(RESOURCES/'SME_EQUITY_L.csv').read_bytes()
     install_files(app.state.db,{'MAINBOARD':main,'SME':sme})

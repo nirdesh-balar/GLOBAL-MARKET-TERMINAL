@@ -33,6 +33,10 @@ class UIFixture(FixtureProvider):
   if os.environ.get('IMT_E3B_UI')=='1':
    from custom_ui_fixtures import daily_rows
    rows=daily_rows(security)
+   if os.environ.get('IMT_VOLUME_CANDLES_UI')=='1' and security.get('base_symbol')=='ICICIBANK' and interval=='1d':
+    # A reproducible width comparison with interleaved light/heavy activity.
+    volumes=(1000,60,420,800,190,0,None,650)
+    rows=[dict(row,volume=volumes[i%len(volumes)],close=row['open']+(-1 if i%3==0 else 1)) for i,row in enumerate(rows)]
   if interval in ('1w','1M'):rows=aggregate_daily(rows,interval)
   if interval in ('1m','5m','15m','30m','1h'):
    rows=[];minutes={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60}[interval]
@@ -65,6 +69,8 @@ class AlertUIFixture(UIFixture):
   return History(data,self.name,notice='Controlled accelerated synthetic alert test candles. Never packaged.',interval='1m',fetched_at=now,metadata=dict(timezone=security.get('timezone','UTC'),currency=security.get('currency','USD')))
 
 if __name__=='__main__':
+ from synthetic_directory import configure_test_bootstrap
+ configure_test_bootstrap()
  sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM);sock.bind(('127.0.0.1',0));sock.listen(128)
  print(json.dumps({'ready':True,'port':sock.getsockname()[1]}),flush=True)
  start=time.monotonic();base=time.time();clock=lambda:base+(time.monotonic()-start)*30

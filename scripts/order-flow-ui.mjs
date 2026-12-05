@@ -1,4 +1,5 @@
 import {closeChartData,openDataProvenance} from './chart-menu-controls.mjs';
+import { orderFlowEnvironment } from './order-flow-environment.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -9,8 +10,6 @@ import { _electron as electron, expect, sourceElectron } from './isolated-electr
 const live = process.argv.includes('--live');
 const output = resolve(process.env.GMT_ORDER_FLOW_EVIDENCE || 'test-results');
 const profile = await mkdtemp(join(tmpdir(), 'gmt-order-flow-'));
-const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(IMT_|GMT_|ELECTRON_RUN_AS_NODE$)/.test(key)));
-const environment = live ? {} : { IMT_UI_FIXTURE: '1', IMT_HYPERLIQUID_UI: '1', IMT_STREAM_UI: '1', IMT_OFFLINE: '1' };
 const errors = [];
 const report = { live, profile, markets: [], watchlistRestored: false, restarted: false, backendStopped: false };
 let app, page;
@@ -20,7 +19,7 @@ await mkdir('test-results', { recursive: true });
 const launch = async () => {
   app = await electron.launch({
     executablePath: sourceElectron, args: ['.'], timeout: 90000,
-    env: { ...inherited, ...environment, IMT_TEST_DATA_DIR: profile },
+    env: orderFlowEnvironment(process.env, live, profile),
   });
   page = await app.firstWindow();
   page.on('pageerror', error => errors.push(error.message));

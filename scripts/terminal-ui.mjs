@@ -1,6 +1,6 @@
 import { chartMenuAction } from './chart-menu-controls.mjs';
 import {_electron as electron,expect} from './isolated-electron.mjs';
-import {mkdir,mkdtemp,readFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import assert from 'node:assert/strict';
@@ -20,7 +20,24 @@ try{
  app=await launch();let page=await app.firstWindow();page.on('pageerror',e=>errors.push(e.stack||e.message));await expect(page.getByRole('button', {name:'Chart layout',exact:true})).toBeVisible({timeout:45000});await expect(page.locator('.chart-overlay')).toHaveCount(0,{timeout:30000});
  const workspace=()=>page.evaluate(()=>window.terminal.request('/workspace')),status=()=>page.evaluate(()=>window.terminal.request('/api/history/status'));
  // Directory metadata refresh must retain independently loaded watchlist snapshots.
- const quote=page.locator('.watch-select').filter({hasText:'RELIANCE'}).locator('.quote strong');await expect(page.locator('.watch-row').filter({hasText:'RELIANCE'})).toHaveAttribute('data-quote-state','ready',{timeout:30000});const closeBefore=await quote.textContent();await app.evaluate(({dialog},files)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:files});},[resolve('backend/resources/EQUITY_L.csv'),resolve('backend/resources/SME_EQUITY_L.csv')]);await page.evaluate(()=>window.terminal.selectFiles('directory'));await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally', {timeout:12000});await expect(quote).toHaveText(closeBefore);
+ const quote=page.locator('.watch-select').filter({hasText:'RELIANCE'}).locator('.quote strong');await expect(page.locator('.watch-row').filter({hasText:'RELIANCE'})).toHaveAttribute('data-quote-state','ready',{timeout:30000});const closeBefore=await quote.textContent();const directory=process.env.GMT_OFFICIAL_TEST_DIRECTORY || 'backend/resources';
+ if(process.env.GMT_SYNTHETIC_DIRECTORY==='1'){
+   const workspaceBeforeImport=await workspace();
+   // Short test directories must be rejected by the real manual import path.
+   const directoryProfile=await mkdtemp(join(data,'short-directory-'));
+   const files=await Promise.all(['EQUITY_L.csv','SME_EQUITY_L.csv'].map(async name=>{
+     const path=join(directoryProfile,name);
+     await writeFile(path,'SYMBOL,NAME OF COMPANY,SERIES,ISIN NUMBER\nGMTTEST,Synthetic,EQ,INTST0000000\n');
+     return path;
+   }));
+   await app.evaluate(({dialog},paths)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:paths});},files);
+   await assert.rejects(page.evaluate(()=>window.terminal.selectFiles('directory')),/Incomplete NSE files/i);
+   assert.deepEqual(await workspace(),workspaceBeforeImport);
+ }else{
+   await app.evaluate(({dialog},files)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:files});},[resolve(directory,'EQUITY_L.csv'),resolve(directory,'SME_EQUITY_L.csv')]);await page.evaluate(()=>window.terminal.selectFiles('directory'));
+   await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally', {timeout:12000});
+ }
+ await expect(quote).toHaveText(closeBefore);
  await page.getByLabel('Chart layout',{exact:true}).click();await page.getByLabel('Layout 1',{exact:true}).click();await expect(page.locator('.chart-pane')).toHaveCount(1);
  const canvas=page.getByTestId('pane-0').locator('.chart-canvas');const bbox=await canvas.boundingBox();const x=bbox.x+200,y=bbox.y+200;
  const drawings=async()=>Object.values((await workspace()).panes[0].drawing_sets).flat();

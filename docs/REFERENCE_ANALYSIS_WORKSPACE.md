@@ -8,7 +8,7 @@ The supplied recording runs from 00:00 to 07:20.66. The review follows that reco
 | --- | --- | --- |
 | 00:04–00:17 | Symbol Search opens and shows NIFTY matches and market categories | The shared directory dialog uses a single scrolling category strip and preserves canonical identity and keyboard selection. |
 | 00:21–00:40 | Compare Symbol opens and a comparison line appears beside the candles | Removed from GMT in the 2026-11-27 correction. Native percentage mode for the primary instrument remains available. |
-| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Seeing a label in the recording did not verify its construction. |
+| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Seeing a label in the recording did not verify its construction. |
 | 01:17–01:29 | Indicator browser opens and applies a 52-week high/low tool | GMT keeps its existing indicators and adds search, category browsing, Favorites and Recently Used. |
 | 01:52–02:56 | Favorites, My Scripts, alert dialog and script category labels are visible | GMT adds a typed local library with Indicators, Analytical Rules and Libraries, plus the existing local alert workflow. |
 | 03:02–03:38 | The editor displays RSI and smoothing parameters and a study appears on the chart | GMT's original recipe supports RSI with EMA and WMA smoothing. The recording shows RSI 9, EMA 3 and WMA 21. The complete original source and its behavior were unavailable. |
@@ -52,7 +52,7 @@ Overlay studies appear in the main legend. Visible separate-pane studies use the
 - Local analytical rules select one study output, a threshold, and crossing direction. Existing historical alerts evaluate completed provider candles and retain restart priming and freshness checks.
 - The Data Window displays the inspected bar or the latest displayed bar, marks stale history and partial bars, and shows the corresponding daily Yahoo dividend when one was supplied and matched. Events remain hidden during historical replay.
 - Open NIFTY 50, NIFTY BANK, and other supported indices through Symbol Search. NIFTY 50 uses the canonical Yahoo Finance index `yahoo:%5ENSEI:NSE:index`. Chart data details show the history source and retrieval time.
-- Options, trading actions, additional providers, executable scripts and unverified earnings/news/weights are outside the workspace. Reference labels such as Volume Candles, HLC Area, Renko, Kagi, Point & Figure, Range Bars, Session Volume Profile, Time Price Opportunity and OrderFlow chart are deferred. GMT's existing live Order Flow dock remains available.
+- Options, trading actions, additional providers, executable scripts and unverified earnings/news/weights are outside the workspace. Reference labels such as Renko, Kagi, Point & Figure, Range Bars, Session Volume Profile, Time Price Opportunity and OrderFlow chart are deferred. GMT's existing live Order Flow dock remains available.
 
 ## Reproducible local verification
 
@@ -67,3 +67,11 @@ Select **Chart type → Area → HLC Area**. Each provider observation contribut
 The chart supplies the horizontal coordinates and active price-scale conversion. The High and Low bound autoscaling and the Close provides the last-price value. Missing logical observations interrupt the band and line. A market closure with adjacent logical bars follows GMT's ordinary compressed time axis. The renderer adds no timestamps. Replay uses the visible prefix and streaming revises or appends the provider candle through the normal series update path.
 
 Chart panes save the style as `hlc-area`. The Data Window, crosshair OHLC, drawings, Volume and studies use the original candles. The band and line share one scale, one price label and one series lifecycle.
+
+### Module A2 · Volume Candles
+
+The reference recording at 01:07 shows the Volume Candles menu entry after Hollow Candles. Its width algorithm is not visible. The published chart convention uses body width for volume and keeps the candle's original OHLC geometry. [TradingView's Volume Candles description](https://www.tradingview.com/blog/en/new-chart-type-volume-candles-43863/)
+
+GMT keeps one fixed time slot per original candle. For a reported nonnegative volume V, M is the largest finite positive volume in this candle and its preceding 19 observations. Body width is 18% + 67% × V/M of the slot, using a ratio of zero when M is zero. A minimum of one device pixel applies where the slot allows it, capped at 85% of the slot. Zero volume draws the minimum body. Missing, negative or nonfinite volume draws an OHLC stem with left Open and right Close ticks. A doji retains a one-device-pixel price mark. Up/down body, border and wick colors follow chart appearance.
+
+Panning and zooming change slot geometry, not the volume reference. Replay uses only candles through the selected time. Appending or revising the current candle recalculates its width using the latest reported volume. A large spike can compress the following 19 widths. On instruments without reported volume, only the OHLC ticks appear. Original OHLCV and timestamps remain the inputs to studies, alerts, drawings and inspection.
