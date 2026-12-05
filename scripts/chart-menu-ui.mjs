@@ -11,7 +11,7 @@ const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPER
 const styles=[
   ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['volume-candles','Custom'],['hlc-bars','Bar'],
   ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['hlc-area','Custom'],['baseline','Baseline'],
-  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],
+  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],
 ];
 const errors=[];
 let app,page;
@@ -105,7 +105,7 @@ try{
   await expect(menu().getByRole('group')).toHaveCount(5);
   const items=menu().getByRole('menuitemradio');
   assert.deepEqual(await items.evaluateAll(nodes=>nodes.map(item=>item.dataset.style)),styles.map(([style])=>style));
-  assert.equal(await items.locator('svg').count(),16); // one icon per item and one selected check
+  assert.equal(await items.locator('svg').count(),17); // one icon per item and one selected check
   const initialBounds=await active.boundingBox(), menuBounds=await menu().boundingBox();
   assert.ok(Math.abs(menuBounds.x-initialBounds.x)<=1&&Math.abs(menuBounds.y-(initialBounds.y+initialBounds.height+4))<=1,{initialBounds,menuBounds});
   await expect(menu().getByRole('menuitemradio',{checked:true})).toBeFocused();
@@ -340,9 +340,84 @@ try{
   await launch();
   await expect(button('Active chart type')).toHaveAttribute('data-chart-style','volume-candles');
   await expect.poll(()=>canvas().evaluate(n=>n.__mainSeries.seriesType())).toBe('Custom');
+  await selectChartStyle(page,'candles');
+  await capture('a3-before-candles');
+  const statusBeforeRenko=await call('/api/history/status');
+  await selectChartStyle(page,'renko');
+  const brickRows=()=>canvas().evaluate(n=>n.__mainSeries.data());
+  await expect.poll(async()=>(await brickRows()).length).toBe(rawOhlc.length);
+  const settings=page.getByRole('dialog',{name:'Chart settings'});
+  const initialRenkoCreations=await canvas().getAttribute('data-chart-creations');
+  const size=settings.getByRole('spinbutton',{name:'Renko brick size'});
+  await button('Chart settings').click();
+  await size.fill('0');
+  await expect(settings.getByRole('alert')).toContainText('greater than zero');
+  await expect(button('Apply brick size',settings)).toBeDisabled();
+  await size.fill('1e-12');
+  await button('Apply brick size',settings).click();
+  await button('Done',settings).click();
+  await expect(pane().getByRole('alert')).toContainText('50,000 bricks');
+  assert.deepEqual(await brickRows(),[]);
+  await button('Chart settings').click();
+  await size.fill('0.5');
+  await button('Apply brick size',settings).click();
+  await button('Done',settings).click();
+  await expect.poll(async()=>(await brickRows()).length).toBe(rawOhlc.length);
+  assert.equal(await canvas().getAttribute('data-chart-creations'),initialRenkoCreations);
+  const renkoData=await brickRows();
+  assert.ok(renkoData.some(p=>p.bricks.length>1));
+  assert.ok(renkoData.some(p=>!p.bricks.length));
+  for(const [i,row] of renkoData.entries()){
+    for(const key of ['time','open','high','low','close'])assert.equal(row[key],rawOhlc[i][key]);
+    assert.equal(row.volume,volumeRows[i].volume);
+  }
+  await expect(pane().locator('.legend-title')).toContainText('Provider time');
+  await capture('a3-renko-light');
+  await button('Toggle theme').click();
+  await expect(page.locator('.theme-dark')).toBeVisible();
+  await capture('a3-renko-dark');
+  assert.deepEqual(await brickRows(),renkoData);
+  await button('Data Window').click();
+  await canvas().hover({position:{x:260,y:170}});
+  const renkoInspector=page.getByTestId('chart-data-window');
+  await expect(renkoInspector).toContainText('Crosshair bar');
+  const selectedTime=Number(await renkoInspector.getAttribute('data-candle-time'));
+  const observed=rawOhlc.find(p=>p.time===selectedTime);
+  for(const key of ['open','high','low','close']){
+    const reading=Number((await renkoInspector.getByTestId('inspect-'+key).textContent()).replaceAll(',',''));
+    assert.ok(Math.abs(reading-observed[key])<=0.0051,key);
+  }
+  await button('Close Data Window').click();
+  await page.getByTestId('drawing-category-lines').click();
+  await page.getByTestId('drawing-tool-horizontal').click();
+  await canvas().click({position:{x:280,y:230}});
+  await page.getByLabel('Edit selected drawing pane 0',{exact:true}).click();
+  await page.getByLabel('Drawing line style',{exact:true}).selectOption('dot');
+  await button('Done',page.getByRole('dialog',{name:'Drawing settings'})).click();
+  const renkoPane=async()=>(await call('/workspace')).panes[0];
+  await expect.poll(async()=>Object.values((await renkoPane()).drawing_sets).flat().some(d=>d.dash==='dot')).toBe(true);
+  const drawings=(await renkoPane()).drawing_sets;
+  const line=Object.values(drawings).flat().find(d=>d.dash==='dot');
+  assert.ok(rawOhlc.some(r=>r.time===line.anchors[0].time));
+  await button('Historical replay').click();
+  await expect(canvas()).toHaveAttribute('data-replay','true');
+  const prefix=await brickRows();
+  assert.ok(prefix.length>1&&prefix.length<renkoData.length);
+  assert.deepEqual(prefix.slice(0,-1),renkoData.slice(0,prefix.length-1));
+  await button('Exit replay').click();
+  await expect.poll(async()=>(await brickRows()).length).toBe(renkoData.length);
+  const statusAfterRenko=await call('/api/history/status');
+  for(const field of ['history_requests','provider_requests'])assert.equal(statusAfterRenko[field],statusBeforeRenko[field]);
+  await expect.poll(async()=>(await renkoPane()).renko_brick_size).toBe(0.5);
+  await app.close();
+  await launch();
+  await expect(button('Active chart type')).toHaveAttribute('data-chart-style','renko');
+  assert.equal((await renkoPane()).renko_brick_size,0.5);
+  assert.deepEqual((await renkoPane()).drawing_sets,drawings);
+  assert.deepEqual(await brickRows(),renkoData);
   assert.deepEqual(errors,[]);
   await writeFile(join(output,'native-check.json'),JSON.stringify({reports,collision,range:firstRange,styleRequests:0,errors},null,2));
-  console.log('PASS 15 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
+  console.log('PASS 16 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
 }finally{
   await app?.close();
 }

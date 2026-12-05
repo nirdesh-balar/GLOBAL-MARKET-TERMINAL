@@ -63,7 +63,7 @@ def test_study_alert_requires_completed_candles_and_uses_local_runtime():
     assert stale['runtime']['status']=='stale' and 'trigger' not in stale
 
 
-@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles"])
+@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles", "renko"])
 def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(style):
     panes=[dict(id=str(i),symbol='AAPL',token='0') for i in range(8)]
     legacy=Workspace.model_validate({'panes':panes})
@@ -79,3 +79,15 @@ def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(styl
     assert result.study_library.recent==['EMA','RSI']
     assert result.panes[0].chart_type==style
     assert result.panes[0].local_studies[0].recipe==result.local_studies[0].revisions[0].recipe
+
+
+def test_renko_size_is_pane_local_and_old_workspaces_default_to_one():
+    panes = [dict(id=str(i), symbol='AAPL', token='0') for i in range(8)]
+    panes[0].update(chart_type='renko', renko_brick_size=0.03125)
+    saved = Workspace.model_validate({'panes': panes}).model_dump_json()
+    restored = Workspace.model_validate_json(saved)
+    assert [pane.renko_brick_size for pane in restored.panes] == [0.03125] + [1.0] * 7
+    for invalid in (0, -1, float('nan'), float('inf'), True, '0.5'):
+        panes[0]['renko_brick_size'] = invalid
+        with pytest.raises(ValidationError):
+            Workspace.model_validate({'panes': panes})

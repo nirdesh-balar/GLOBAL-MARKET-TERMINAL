@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-05 · Fixed-size Renko
+
+- Add provider-time Renko to the Calculated menu with a persisted per-pane brick size. Completed closes produce exact decimal thresholds and two-brick reversals.
+- Cover thresholds, appends, replay, bounded work, provider-time inspection, drawings, workspace settings and disposal in deterministic source tests.
+
 ## 2026-12-04 · Volume Candles
 
 - Add the fifteenth chart style after Hollow Candles. Its widths use a trailing 20-candle volume maximum. Unavailable volume retains OHLC ticks, and a reported zero retains a narrow body.

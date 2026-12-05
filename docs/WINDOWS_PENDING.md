@@ -4,6 +4,7 @@ Use the official GitHub `main` as the shared source on native Windows 10/11 x64.
 
 | ID | Source and affected modules | State and impact | Remaining native work |
 | --- | --- | --- | --- |
+| WIN-RENKO | Module A3 · provider-time Renko | Native Windows x64 pending. | Check brick boundaries at 100–200% DPI, both themes, settings, replay, drawing anchors, Data Window, fullscreen/Escape and workspace restore. |
 | WIN-VOLUME-CANDLES | Module A2 · Volume Candles | Native Windows x64 pending. | Check widths and OHLC fallback at 100–200% DPI, zoom and pan, both themes, historical crosshair, drawings, replay, workspace restore and native fullscreen/Escape. |
 | WIN-HLC-AREA | Module A1 · HLC Area custom series, chart type menu and workspace validation | Native Windows x64 validation pending. | Verify High–Low fill and Close alignment at 100–200% DPI, linear/log/percent scales, both themes, drawing anchors, keyboard selection, fullscreen/restore and saved style after restart using a disposable profile. |
 | WIN-BASE | `5a3c0713e08e9fbb739272f2363acfd45465b377` · Electron/preload, React workspace, Python launcher/analytics/providers | Shared source updated. Windows native testing pending for the exact unified SHA. The Mac audit passed 23 Windows platform checks and 45 Windows packaging configuration checks. | Build and run with native dependencies. Verify backend startup/shutdown, watchlists and settings persistence, Yahoo and Hyperliquid chart data, indicators, drawings, replay, alerts, fullscreen and exports. |
