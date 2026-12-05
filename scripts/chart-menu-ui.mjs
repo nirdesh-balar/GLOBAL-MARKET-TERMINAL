@@ -11,7 +11,7 @@ const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPER
 const styles=[
   ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['volume-candles','Custom'],['hlc-bars','Bar'],
   ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['hlc-area','Custom'],['baseline','Baseline'],
-  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],
+  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],['kagi','Custom'],
 ];
 const errors=[];
 let app,page;
@@ -105,7 +105,7 @@ try{
   await expect(menu().getByRole('group')).toHaveCount(5);
   const items=menu().getByRole('menuitemradio');
   assert.deepEqual(await items.evaluateAll(nodes=>nodes.map(item=>item.dataset.style)),styles.map(([style])=>style));
-  assert.equal(await items.locator('svg').count(),17); // one icon per item and one selected check
+  assert.equal(await items.locator('svg').count(),styles.length+1); // one icon per item and one selected check
   const initialBounds=await active.boundingBox(), menuBounds=await menu().boundingBox();
   assert.ok(Math.abs(menuBounds.x-initialBounds.x)<=1&&Math.abs(menuBounds.y-(initialBounds.y+initialBounds.height+4))<=1,{initialBounds,menuBounds});
   await expect(menu().getByRole('menuitemradio',{checked:true})).toBeFocused();
@@ -415,9 +415,79 @@ try{
   assert.equal((await renkoPane()).renko_brick_size,0.5);
   assert.deepEqual((await renkoPane()).drawing_sets,drawings);
   assert.deepEqual(await brickRows(),renkoData);
+
+  await selectChartStyle(page,'candles');
+  await capture('a4-before-candles');
+  const kagiStatus=await call('/api/history/status');
+  await selectChartStyle(page,'kagi');
+  await expect(pane().locator('.legend-title')).toContainText('Kagi · Close · 1 · Provider time');
+  const kagiCreations=await canvas().getAttribute('data-chart-creations');
+  await button('Chart settings').click();
+  const kagiSettings=page.getByRole('dialog',{name:'Chart settings'});
+  const reversal=kagiSettings.getByRole('spinbutton',{name:'Kagi reversal amount'});
+  await reversal.fill('-1');
+  await expect(button('Apply reversal amount',kagiSettings)).toBeDisabled();
+  await reversal.fill('0.5');
+  await button('Apply reversal amount',kagiSettings).click();
+  await button('Done',kagiSettings).click();
+  await expect(pane().locator('.legend-title')).toContainText('Kagi · Close · 0.5');
+  const kagiRows=()=>canvas().evaluate(n=>n.__mainSeries.data());
+  const confirmed=await kagiRows();
+  assert.ok(confirmed.some(p=>p.strokes.some(s=>s.yang)));
+  assert.ok(confirmed.some(p=>p.strokes.some(s=>!s.yang)));
+  for(const [i,p] of confirmed.entries()){
+    for(const key of ['time','open','high','low','close'])assert.equal(p[key],rawOhlc[i][key]);
+    assert.equal(p.volume,volumeRows[i].volume);
+  }
+  assert.equal(await canvas().getAttribute('data-chart-creations'),kagiCreations);
+  await capture('a4-kagi-dark');
+  await button('Toggle theme').click();
+  await expect(page.locator('.theme-light')).toBeVisible();
+  await capture('a4-kagi-light');
+  const lightCreations=await canvas().getAttribute('data-chart-creations');
+  assert.deepEqual(await kagiRows(),confirmed);
+  await button('Data Window').click();
+  await canvas().hover({position:{x:260,y:170}});
+  const kagiInspector=page.getByTestId('chart-data-window');
+  await expect(kagiInspector).toContainText('Crosshair bar');
+  const kagiTime=Number(await kagiInspector.getAttribute('data-candle-time'));
+  const kagiBar=rawOhlc.find(p=>p.time===kagiTime);
+  for(const key of ['open','high','low','close']){
+    const reading=Number((await kagiInspector.getByTestId('inspect-'+key).textContent()).replaceAll(',',''));
+    assert.ok(Math.abs(reading-kagiBar[key])<=0.0051,key);
+  }
+  await button('Close Data Window').click();
+  await button('Historical replay').click();
+  await expect(canvas()).toHaveAttribute('data-replay','true');
+  const kagiPrefix=await kagiRows();
+  assert.ok(kagiPrefix.length>1&&kagiPrefix.length<confirmed.length);
+  assert.deepEqual(kagiPrefix.slice(0,-1),confirmed.slice(0,kagiPrefix.length-1));
+  await button('Exit replay').click();
+  await expect.poll(async()=>(await kagiRows()).length).toBe(confirmed.length);
+  assert.equal(await canvas().getAttribute('data-chart-creations'),lightCreations);
+  await page.getByTestId('drawing-category-lines').click();
+  await page.getByTestId('drawing-tool-horizontal').click();
+  await canvas().click({position:{x:330,y:175}});
+  await page.getByLabel('Edit selected drawing pane 0',{exact:true}).click();
+  await page.getByLabel('Drawing line style',{exact:true}).selectOption('dash');
+  await button('Done',page.getByRole('dialog',{name:'Drawing settings'})).click();
+  const oldIds=new Set(Object.values(drawings).flat().map(d=>d.id));
+  const added=sets=>Object.values(sets).flat().find(d=>!oldIds.has(d.id)&&d.dash==='dash');
+  await expect.poll(async()=>Boolean(added((await renkoPane()).drawing_sets))).toBe(true);
+  const kagiDrawings=(await renkoPane()).drawing_sets;
+  assert.ok(rawOhlc.some(p=>p.time===added(kagiDrawings).anchors[0].time));
+  const afterKagi=await call('/api/history/status');
+  for(const field of ['history_requests','provider_requests'])assert.equal(afterKagi[field],kagiStatus[field]);
+  await expect.poll(async()=>(await renkoPane()).kagi_reversal_amount).toBe(0.5);
+  await app.close();
+  await launch();
+  await expect(button('Active chart type')).toHaveAttribute('data-chart-style','kagi');
+  assert.equal((await renkoPane()).kagi_reversal_amount,0.5);
+  assert.deepEqual((await renkoPane()).drawing_sets,kagiDrawings);
+  assert.deepEqual(await kagiRows(),confirmed);
   assert.deepEqual(errors,[]);
   await writeFile(join(output,'native-check.json'),JSON.stringify({reports,collision,range:firstRange,styleRequests:0,errors},null,2));
-  console.log('PASS 16 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
+  console.log('PASS 17 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
 }finally{
   await app?.close();
 }

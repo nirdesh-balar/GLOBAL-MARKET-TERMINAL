@@ -8,7 +8,7 @@ The supplied recording runs from 00:00 to 07:20.66. The review follows that reco
 | --- | --- | --- |
 | 00:04–00:17 | Symbol Search opens and shows NIFTY matches and market categories | The shared directory dialog uses a single scrolling category strip and preserves canonical identity and keyboard selection. |
 | 00:21–00:40 | Compare Symbol opens and a comparison line appears beside the candles | Removed from GMT in the 2026-11-27 correction. Native percentage mode for the primary instrument remains available. |
-| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Module A3 adds Renko as the sixteenth. Seeing a label in the recording did not verify its construction. |
+| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Module A3 adds Renko as the sixteenth. Module A4 adds Kagi as the seventeenth. Seeing a label in the recording did not verify its construction. |
 | 01:17–01:29 | Indicator browser opens and applies a 52-week high/low tool | GMT keeps its existing indicators and adds search, category browsing, Favorites and Recently Used. |
 | 01:52–02:56 | Favorites, My Scripts, alert dialog and script category labels are visible | GMT adds a typed local library with Indicators, Analytical Rules and Libraries, plus the existing local alert workflow. |
 | 03:02–03:38 | The editor displays RSI and smoothing parameters and a study appears on the chart | GMT's original recipe supports RSI with EMA and WMA smoothing. The recording shows RSI 9, EMA 3 and WMA 21. The complete original source and its behavior were unavailable. |
@@ -75,6 +75,18 @@ The reference recording at 01:07 shows the Volume Candles menu entry after Hollo
 GMT keeps one fixed time slot per original candle. For a reported nonnegative volume V, M is the largest finite positive volume in this candle and its preceding 19 observations. Body width is 18% + 67% × V/M of the slot, using a ratio of zero when M is zero. A minimum of one device pixel applies where the slot allows it, capped at 85% of the slot. Zero volume draws the minimum body. Missing, negative or nonfinite volume draws an OHLC stem with left Open and right Close ticks. A doji retains a one-device-pixel price mark. Up/down body, border and wick colors follow chart appearance.
 
 Panning and zooming change slot geometry, not the volume reference. Replay uses only candles through the selected time. Appending or revising the current candle recalculates its width using the latest reported volume. A large spike can compress the following 19 widths. On instruments without reported volume, only the OHLC ticks appear. Original OHLCV and timestamps remain the inputs to studies, alerts, drawings and inspection.
+
+## Fixed-reversal Kagi on provider time
+
+Select **Calculated → Kagi**. Under **Chart settings → Symbol**, set a finite positive reversal amount in price units. It defaults to 1 and is saved independently for each pane. Changing it recalculates the loaded history.
+
+The first completed Close seeds an undirected, thin (Yin) line. The first different Close sets the direction. A new extreme extends the leg. A counter-move equal to or greater than the reversal amount starts the opposite leg at the old extreme. An up-leg ending in reversal records a shoulder, and a down-leg ending in reversal records a waist. Smaller counter-moves hold the existing level. Reversal distance uses exact integer arithmetic over the decimal representations of the provider numbers.
+
+With reversal 2, closes **100 → 104 → 101 → 108 → 97** illustrate the two thickness changes. The first reversal records shoulder 104 and stays thin. The next records waist 101. On the rise to 108, 101–104 stays thin and 104–108 becomes thick (Yang). On the fall to 97, 108–101 stays thick and 101–97 becomes thin. Touching a shoulder or waist retains the previous thickness until a Close passes it.
+
+Each candle keeps its provider timestamp. A horizontal connector carries the previous confirmed level and thickness to the next confirmed observation. Vertical moves and any split at a threshold share that observation’s timestamp. This time-aligned view describes completed closes. Intrabar price order and an independent Kagi event axis cannot be inferred from it. The raw OHLCV remains visible in the header and Data Window and supplies studies, Volume, alerts and drawing coordinates.
+
+A completion flag, a known interval end reached at fetch time, or a subsequent interval can confirm a historical close. A partial aggregate, an explicitly forming candle or insufficient completion evidence holds the projection at its confirmed prefix. A reconciled revision recomputes the affected history. Replay uses only its available prefix. Each candle produces at most one connector and two vertical portions. Inputs over 100,000 candles or with invalid timestamp order or nonfinite confirmed closes return an explicit error.
 
 ## Fixed-size Renko on provider time
 

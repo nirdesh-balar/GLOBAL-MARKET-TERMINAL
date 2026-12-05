@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-05 · Fixed-reversal Kagi
+
+Add Kagi after Renko in the Calculated menu. Each pane saves its own reversal amount. The provider-time series splits thickness at confirmed shoulder and waist crossings, drawing from reconciled candle closes. The chart-menu and Stage 67F checks exercise the new style alongside the existing inventory.
+
 ## 2026-12-05 · Benchmark history reconciliation
 
 - Preserve revisions accepted while a history request is in flight, including the confirmed close immediately before a forming candle. Benchmark indicators and Main Charts share the renderer reconciliation rule. Fresh subsequent history can correct the same timestamps.
