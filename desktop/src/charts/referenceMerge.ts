@@ -1,18 +1,17 @@
 import type {CustomContext} from './custom';
-import {mergeCandleRows} from '../streams/candleRevisions';
+import {applyCandleFrame,nextHistoryOrder,reconcileSnapshot} from '../streams/snapshotRevisions';
 import type {StreamFeed} from '../streams/client';
 export type BenchmarkHistory=NonNullable<CustomContext['benchmarks']>[string];
-/** Reconciliation replaces old corrections; newer forming data overlays REST. */
-export function mergeBenchmarkSnapshot(previous:BenchmarkHistory|undefined,incoming:BenchmarkHistory):BenchmarkHistory{
- if(!previous)return incoming;
- if(previous.fetched_at>incoming.fetched_at)return {...incoming,...previous,instrument:incoming.instrument};
- if((previous.stream_received_at??0)<=incoming.fetched_at)return incoming;
- let candles=incoming.candles;const tail=previous.candles.at(-1),last=candles.at(-1);
- if(tail&&last&&tail.time===last.time)candles=[...candles.slice(0,-1),tail];
- else if(tail&&(!last||tail.time>last.time))candles=[...candles,...previous.candles.filter(r=>!last||r.time>last.time)].slice(-5000);
- return {...incoming,candles,stream_received_at:previous.stream_received_at};
+
+export function mergeBenchmarkSnapshot(previous:BenchmarkHistory|undefined,incoming:BenchmarkHistory,requestOrder?:number):BenchmarkHistory{
+ const same=previous?.instrument?.provider===incoming.instrument?.provider &&
+   previous?.instrument?.canonical_id===incoming.instrument?.canonical_id && previous?.interval===incoming.interval;
+ if(incoming.instrument?.provider!=='hyperliquid')return same && previous && previous.fetched_at>incoming.fetched_at?previous:incoming;
+ return reconcileSnapshot(same?previous:undefined,incoming,requestOrder);
 }
-export function applyBenchmarkFrame(entry:BenchmarkHistory,frame:StreamFeed):BenchmarkHistory{
- const candles=mergeCandleRows(frame.history?.candles??entry.candles,frame);
- return {...entry,candles,fetched_at:frame.history?.fetched_at??entry.fetched_at,stream_received_at:frame.received_at};
+export function applyBenchmarkFrame(entry:BenchmarkHistory,frame:StreamFeed,order=nextHistoryOrder()):BenchmarkHistory{
+ if(entry.interval && frame.interval && entry.interval!==frame.interval)return entry;
+ if(frame.identity && entry.instrument?.canonical_id && frame.identity!==entry.instrument.canonical_id)return entry;
+ const base=frame.history?{...entry,candles:frame.history.candles,fetched_at:frame.history.fetched_at,stream_received_at:frame.history.stream_received_at}:entry;
+ return applyCandleFrame(entry,base,frame,order);
 }

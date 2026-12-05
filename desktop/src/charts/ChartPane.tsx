@@ -5,6 +5,8 @@ import {RecipeSettingsDialog} from '../studies/RecipeSettingsDialog';
 import {pineSeries,type PineScript} from '../studies/pineScripts';
 import {chartDividends} from './dividends';
 import type {CandleInspection} from '../components/ChartDataWindow';
+import {applyChartSnapshot} from './chartSnapshot';
+import {nextHistoryOrder} from '../streams/snapshotRevisions';
 import {onlyTailChanged} from '../streams/candleRevisions';
 import {defaultRenkoSize, projectRenko} from './renkoProjection';
 import {chartPoint,chartPoints,createMainSeries,styleColors} from './chartStyles';
@@ -18,7 +20,7 @@ import {legacyCrypto,legacyMessage} from '../providers/legacy';
 import {LiveIndicators} from '../streams/indicators';
 import {useStreamStatus,useStreamFeed,mergeLive,streamView,type StreamFeed} from '../streams/client';
 import {useRefreshTask} from '../refresh/hooks';
-import {updatedView,mergeCandles} from '../refresh/scheduler';
+import {updatedView} from '../refresh/scheduler';
 import { memo,useCallback,useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createChart, createSeriesMarkers, HistogramSeries, createTextWatermark, ColorType, CrosshairMode, TickMarkType, PriceScaleMode, type IChartApi, type IPriceScaleApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time } from 'lightweight-charts';
 import { getCandleColors, LIGHT_THEME, DARK_THEME } from './appearance';
@@ -137,7 +139,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   const streamTarget=useRef({identity:instrumentKey,interval:pane.timeframe});streamTarget.current={identity:instrumentKey,interval:pane.timeframe};
   useEffect(()=>setStreamFrame(null),[instrumentKey,pane.timeframe]);
   const receiveEnabled=useRef(streamEnabled);receiveEnabled.current=streamEnabled;
-  const receiveLive=useCallback((frame:StreamFeed)=>{if(!receiveEnabled.current||replayActive.current||frame.identity!==streamTarget.current.identity||frame.interval!==streamTarget.current.interval)return;setStreamFrame(frame);if(frame.history){dataFor.current=latestIdentity.current;setLoading(false);setError('');}if(frame.history||frame.candle_revisions?.length||(!frame.candle_revisions&&frame.candle))setData(old=>old?mergeLive(old,frame):frame.history?mergeLive(frame.history,frame):old);},[]);
+  const receiveLive=useCallback((frame:StreamFeed)=>{if(!receiveEnabled.current||replayActive.current||frame.identity!==streamTarget.current.identity||frame.interval!==streamTarget.current.interval)return;const order=nextHistoryOrder();setStreamFrame(frame);if(frame.history){dataFor.current=latestIdentity.current;setLoading(false);setError('');}if(frame.candle_gap||frame.history||frame.candle_revisions?.length||(!frame.candle_revisions&&frame.candle))setData(old=>old?mergeLive(old,frame,order):frame.history?mergeLive(frame.history,frame,order):old);},[]);
   useStreamFeed('chart:'+pane.id,pane,'candle',pane.timeframe,streamEnabled,receiveLive);
   const rows=useMemo(()=>replayPrefix(replay!==null?(replayRows.current||[]):data?.candles||[],replay),[data,replay]);
   useEffect(()=>{onVolume(pane.id,instrumentKey+'/'+pane.timeframe,!loading&&pane.kind!=='index'&&pane.kind!=='forex'&&rows.some(r=>r.volume!==null&&Number.isFinite(r.volume)&&r.volume>0));},[rows,loading,pane.id,instrumentKey,pane.timeframe,pane.kind,onVolume]);
@@ -361,7 +363,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     if(requested.start)params.set('start',requested.start);if(requested.end)params.set('end',requested.end);
     if(force.current){params.set('refresh','true');force.current=false;}
     const path='/api/history?'+params.toString();
-    const unsubscribe=subscribeHistory(path,value=>{if(alive){dataFor.current=`${instrumentKey}/${pane.timeframe}/${requested.start}/${requested.end}/${source}/${adjusted}`;setData(value);setError('');setFailure(value.stale&&value.provider_error?chartFailure(value.provider_error):null);setLoading(false);loadBusy.current=false;}});
+    const unsubscribe=subscribeHistory(path,(value,order)=>{if(alive&&latestIdentity.current===liveIdentity){const same=dataFor.current===liveIdentity;dataFor.current=liveIdentity;setData(old=>applyChartSnapshot(same?old:null,value,order));setError('');setFailure(value.stale&&value.provider_error?chartFailure(value.provider_error):null);setLoading(false);loadBusy.current=false;}});
     const lease=acquireHistory(path),timer=setTimeout(()=>{if(alive)setWaiting(true);},1500);
     lease.promise.then(()=>clearTimeout(timer),e=>{clearTimeout(timer);if(alive){const problem=chartFailure(e);setFailure(problem);setError(problem.message);if(dataFor.current===liveIdentity)setData(old=>old?{...old,stale:true,provider_error:problem}:old);setLoading(false);loadBusy.current=false;}});
     return()=>{alive=false;clearTimeout(timer);loadBusy.current=false;unsubscribe();lease.release();};
@@ -594,7 +596,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     try{
       const value=await lease.promise;
       if(generation!==refreshGeneration.current||latestIdentity.current!==identity||replayActive.current)return;
-      setData(old=>{if(!old||!value.incremental_only)return value;const candles=mergeCandles(old.candles,value.candles);return {...value,candles,returned:candles.length,first_available:old.first_available,last_available:value.last_available>old.last_available?value.last_available:old.last_available,actions:mergeCandles(old.actions,value.actions)};});setRefreshError('');setFailure(null);setError('');
+      setData(old=>applyChartSnapshot(old,value,lease.order));setRefreshError('');setFailure(null);setError('');
     }catch(e){if(generation===refreshGeneration.current&&!replayActive.current){const problem=chartFailure(e);setRefreshError(problem.message);setFailure(problem);}throw e;}
     finally{lease.release();if(refreshLease.current===lease){refreshLease.current=null;setRefreshing(false);}}
   };

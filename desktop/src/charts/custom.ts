@@ -5,7 +5,7 @@ import {volumeCalculate,type VolumeContext} from './volume';
 import {marketDay,marketLocalMinute,nextDay} from '../services/marketTime';
 type N=number|null;
 export interface Reference extends Candle {start:number;end:number|null;complete:boolean;day?:string;bucket?:string}
-export interface CustomContext extends VolumeContext {primary?:Partial<MarketMetadata>&{kind?:string;symbol?:string;yahoo_symbol?:string;exchange?:string};references?:Partial<Record<Timeframe,Reference[]>>;sessions?:[number,number,string][];benchmarks?:Record<string,{instrument:CustomContext['primary'];candles:(Candle&{complete?:boolean})[];fetched_at:number;stream_received_at?:number;last_available?:string}>;warnings?:string[]}
+export interface CustomContext extends VolumeContext {primary?:Partial<MarketMetadata>&{kind?:string;symbol?:string;yahoo_symbol?:string;exchange?:string};references?:Partial<Record<Timeframe,Reference[]>>;sessions?:[number,number,string][];benchmarks?:Record<string,{interval?:Timeframe;instrument:CustomContext['primary'];candles:(Candle&{complete?:boolean})[];fetched_at:number;stream_received_at?:number;last_available?:string}>;warnings?:string[]}
 export const customNames={PIVOT:'Pivot Points Standard',SWING_PIVOT:'Pivot Points High/Low (confirmed swings)',CPR:'Central Pivot Range',CPR_MTF:'Advanced CPR — Multi-Timeframe',ORB:'Opening Range Breakout (analysis)',PREV_OHLC:'Previous Session OHLC',ALPHATREND:'AlphaTrend — public variant',HALFTREND:'HalfTrend — public variant',RELATIVE_STRENGTH:'Comparative Relative Strength',VRVP:'Estimated Visible Range Volume Profile (OHLCV-based)',INDIA_VIX:'India VIX — Yahoo reference'};
 type Kind=keyof typeof customNames;
 export const isCustom=(k:string):k is Kind=>k in customNames;

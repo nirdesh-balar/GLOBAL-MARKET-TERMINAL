@@ -98,5 +98,5 @@ async def build_context(service,registry,symbol,interval,periods,benchmark='',ad
         MarketDataRouter.validate(target)
         if route!=target['provider']:raise ProviderError('Benchmark provider must match the primary market; cross-provider comparison is disabled.','policy')
         h=await service.get(target,interval,adjusted=adjusted)
-        result['benchmarks'][benchmark]=dict(instrument=registry.resolve(benchmark) or target,candles=h['candles'],fetched_at=h['fetched_at'],last_available=h['last_available'],notice='Historical reference, not guaranteed live.')
+        result['benchmarks'][benchmark]=dict(instrument=registry.resolve(benchmark) or target,candles=h['candles'],fetched_at=h['fetched_at'],stream_received_at=h.get('stream_received_at'),last_available=h['last_available'],notice='Historical reference, not guaranteed live.')
     return result

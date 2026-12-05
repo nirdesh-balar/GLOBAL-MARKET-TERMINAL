@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-05 · Benchmark history reconciliation
+
+- Preserve revisions accepted while a history request is in flight, including the confirmed close immediately before a forming candle. Benchmark indicators and Main Charts share the renderer reconciliation rule. Fresh subsequent history can correct the same timestamps.
+- During a Hyperliquid history fetch, preserve rows revised in the same cache entry before writing the response. Chart Grid continues to use bounded history requests and replay retains its captured candle prefix.
+
 ## 2026-12-05 · Batched candle revisions
 
 - Preserve provider-time revisions across backend polling and the renderer’s 250 ms deliveries. Historical corrections invalidate tail-only chart and indicator updates.

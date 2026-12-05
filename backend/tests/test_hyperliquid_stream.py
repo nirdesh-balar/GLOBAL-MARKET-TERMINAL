@@ -301,3 +301,52 @@ def test_poll_revision_chain_keeps_receipt_time_and_accepts_delayed_final(tmp_pa
             await manager.close()
             await app.state.history.close()
     asyncio.run(run())
+
+
+def test_delayed_history_refresh_preserves_only_revisions_accepted_during_fetch(tmp_path, monkeypatch):
+    async def run():
+        now = [time.time()]
+        app, streams, _, _ = await setup(tmp_path, lambda: now[0])
+        history = app.state.history
+        try:
+            security = market()
+            original, _ = await history.daily(security, interval='1m')
+            feed = Feed(security, 'candle', '1m', candle=original.candles[-1])
+            key = feed_key(security, 'candle', '1m')
+            streams.feeds[key] = feed
+            stamp = feed.candle['time']
+            raw = raw_candles('BTC', '1m', now=stamp)[-1]
+            now[0] = stamp+55
+            def deliver(message):
+                streams.receive(dict(channel='candle', data=message))
+            deliver(dict(raw, c='201', v='1200', n=20))
+            snapshot = copy.deepcopy(original)
+            # The provider also changed an untouched historical row.
+            snapshot.candles[-2] = {**snapshot.candles[-2], 'close':snapshot.candles[-2]['high']}
+            started, release = asyncio.Event(), asyncio.Event()
+            async def delayed(*args, **kwargs):
+                started.set()
+                await release.wait()
+                return copy.deepcopy(snapshot)
+            monkeypatch.setattr(history.hyperliquid, 'fetch', delayed)
+            request = asyncio.create_task(history.incremental(security,'1m'))
+            await started.wait()
+            now[0] = stamp+60.2
+            deliver(dict(raw, c='202', v='1201', n=21))
+            now[0] += .3
+            deliver(dict(raw, t=raw['t']+60000, T=raw['T']+60000, c='201', v='1', n=1))
+            expected = copy.deepcopy(original.candles[-2:])
+            assert expected[0]['complete'] and expected[0]['close']==202
+            release.set()
+            result = await request
+            assert result['candles'][-2:] == expected
+            assert result['candles'][-3] == snapshot.candles[-2]
+            cached, hit = await history.daily(security,interval='1m')
+            assert hit and cached.candles == result['candles']
+            snapshot.candles[-1] = {**expected[0], 'close':203., 'high':max(203.,expected[0]['high'])}
+            authoritative = await history.incremental(security,'1m')
+            assert authoritative['candles'][-2]['close']==203
+        finally:
+            await streams.close()
+            await history.close()
+    asyncio.run(run())

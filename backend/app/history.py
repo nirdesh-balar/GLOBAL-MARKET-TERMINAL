@@ -167,8 +167,20 @@ class HistoryService:
                         await self.throttle()
                         self.metrics['quote_provider_requests' if (key[-1]=='quote' or key[-1].startswith('quote_')) else 'provider_requests']+=1
                     try:
+                        # Accepted stream updates replace the list and changed row objects.
+                        # Capture the baseline of this actual fetch, including coalesced callers.
+                        baseline=self.cache.peek_stale(key) if crypto and not key[-1].startswith('quote') else None
+                        before=baseline.candles if baseline else None
                         data=(await loader() if inspect.iscoroutinefunction(loader) else await asyncio.to_thread(loader)) if loader else await asyncio.to_thread(self.provider.fetch,security,key[-1]) if hasattr(self.provider,'fetch') else await asyncio.to_thread(self.provider.fetch_daily,security)
                         if not data.candles: raise ProviderError('Provider returned no candles.', 'missing')
+                        if (baseline and before is not baseline.candles and self.cache.peek_stale(key) is baseline
+                                and baseline.metadata.get('native_mapping')==data.metadata.get('native_mapping')):
+                            original={row['time']:row for row in before}
+                            merged={row['time']:row for row in data.candles}
+                            merged.update((row['time'],row) for row in baseline.candles if original.get(row['time']) is not row)
+                            data.candles=[merged[t] for t in sorted(merged)][-5000:]
+                            data.metadata['precision']=max(baseline.metadata.get('precision',0),data.metadata.get('precision',0))
+                            data.metadata['stream_received_at']=baseline.metadata.get('stream_received_at')
                         if generation==self.generation and not self.closed: (self.quote_cache if (key[-1]=='quote' or key[-1].startswith('quote_')) else self.cache).put(key,data)
                         self.last_error=None
                         if not (key[-1]=='quote' or key[-1].startswith('quote_')) and getattr(self,'registry',None) and not crypto and self.provider.name=='YAHOO FINANCE': self.registry.record(security,'verified',interval=key[-1],metadata=data.metadata)

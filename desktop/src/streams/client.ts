@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
-import {batchCandles,mergeCandleRows,onlyTailChanged} from './candleRevisions';
+import {batchCandles,onlyTailChanged} from './candleRevisions';
+import {applyCandleFrame,nextHistoryOrder} from './snapshotRevisions';
 import {api} from '../services/api';
 import type {Candle,HistoryResult,SymbolEntry} from '../types';
 import type {QuoteValue} from '../refresh/hooks';
@@ -88,10 +89,15 @@ export function streamView(range:{from:number;to:number}|null,oldRows:Candle[],r
  const oldLast=oldRows.at(-1)!.time,index=rows.findIndex(r=>r.time===oldLast);if(index<0)return range;
  const shift=index-(oldRows.length-1);return {from:range.from+shift,to:range.to+shift};
 }
-export function mergeLive(old:HistoryResult,frame:StreamFeed):HistoryResult{
+export function mergeLive(old:HistoryResult,frame:StreamFeed,order=nextHistoryOrder()):HistoryResult{
+ const mismatched=(old.canonical_id && frame.identity && old.canonical_id!==frame.identity) ||
+   (old.interval && frame.interval && old.interval!==frame.interval);
+ if(mismatched && !frame.history)return old;
  const base=frame.history||old;
- const candles=mergeCandleRows(base.candles,frame);
- return {...base,precision:Math.max(base.precision||0,frame.precision||0),candles,returned:candles.length,
+ const merged=applyCandleFrame(mismatched?base:old,base,frame,order);
+ if(merged===old)return old;
+ const candles=merged.candles;
+ return {...merged,precision:Math.max(base.precision||0,frame.precision||0),candles,returned:candles.length,
    stream_received_at:frame.received_at,stream_update_only:!frame.history&&onlyTailChanged(old.candles,candles),
    last_available:candles.length?new Date(candles.at(-1)!.time*1000).toISOString():base.last_available};
 }
