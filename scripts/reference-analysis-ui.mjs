@@ -63,6 +63,7 @@ try{
     'high-low',
     'heikin-ashi',
     'line-break',
+    'renko',
   ]);
   const studyBefore=await canvas().getAttribute('data-study-series');
   for(const name of types){

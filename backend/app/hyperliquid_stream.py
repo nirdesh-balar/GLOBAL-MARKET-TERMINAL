@@ -47,6 +47,9 @@ def trade_price(values,security,now):
     now_ms = int(now*1000)
     return sorted((normalize_trade(row,security['native_id'],now_ms) for row in values),key=lambda row:row['time'])
 
+CANDLE_REVISION_LIMIT = 64
+
+
 @dataclass
 class Feed:
     security:dict
@@ -71,6 +74,9 @@ class Feed:
     precision:int=0
     blocked:bool=False
     pending:dict|None=None
+    pending_received_at:float=0
+    previous_trades:int|None=None
+    candle_revisions:dict=field(default_factory=dict)  # time -> (published version, candle)
     last_commit:float=0
     seen:deque=field(default_factory=lambda:deque(maxlen=256))
     def sub(self):return subscription(self.feed,self.security,self.interval)
@@ -204,7 +210,7 @@ class HyperliquidStreamManager:
         if wait>0:await asyncio.sleep(.2)
         for key,f in list(self.feeds.items()):
             if f.pending:
-                raw=f.pending;f.pending=None;self.apply_candle(key,f,raw,flush=True)
+                raw=f.pending;f.pending=None;self.apply_candle(key,f,raw,flush=True,observed_at=f.pending_received_at)
         now=self.clock();now_ms=int(now*1000);feeds=[]
         for key,f in self.feeds.items():
             if f.tape is not None and f.tape.trim(now_ms):
@@ -215,7 +221,9 @@ class HyperliquidStreamManager:
             row=dict(key=key,identity=f.security['canonical_id'],feed=f.feed,interval=f.interval,state=state,error=f.error,received_at=f.received_at,market_time=f.market_time,precision=f.precision,refs=len(f.owners),version=f.version,generation=self.generation,native_mapping=f.security['native_mapping'])
             if f.quote:row['quote']=dict(f.quote)
             if f.reset and f.reset_version>cursor:row['history']=f.reset
-            if f.candle:row['candle']=f.candle
+            if f.candle:
+                row['candle']=f.candle
+                row['candle_revisions']=[bar for _,(version,bar) in sorted(f.candle_revisions.items()) if version>cursor]
             if f.book is not None:row['book']=f.book
             if f.tape is not None:row['tape']=f.tape.frame(cursor,now_ms)
             feeds.append(row)
@@ -248,6 +256,9 @@ class HyperliquidStreamManager:
                     old,_=await self.history.daily(f.security,force=True,interval=f.interval,loader=load)
                     self.metrics['reconciliations']+=1
                 if key not in self.feeds or self.feeds[key] is not f:return
+                f.candle_revisions.clear()
+                f.previous_trades=None
+                f.pending=None
                 f.candle=dict(old.candles[-1]);f.trades_count=None
                 f.reset=response(old,f.interval,security=f.security,cached=True);f.reconcile_at=self.clock();f.error=None
                 f.state='connecting' # A REST success alone is not proof of a live feed.
@@ -256,18 +267,47 @@ class HyperliquidStreamManager:
                 f.error=str(e);f.state='unavailable' if e.kind in ('access','missing','policy','identity') else 'stale';f.reconcile_at=self.clock()+max(60,e.retry_after);self.publish(f)
             finally:f.reconciling=False
         f.reconcile_task=asyncio.create_task(work());f.reconcile_task.add_done_callback(lambda t:t.exception() if not t.cancelled() else None)
-    def apply_candle(self,key,f,raw,flush=False):
-        rows,precision=normalize_candles(raw if isinstance(raw,list) else [raw],f.security,f.interval,self.clock())
+    def record_candle_revision(self,f,data,candle):
+        self.publish(f)
+        f.candle_revisions[candle['time']] = (f.version,candle)
+        if len(f.candle_revisions)>CANDLE_REVISION_LIMIT:
+            # Slow readers resume from the actual bounded in-memory history.
+            f.reset=response(data,f.interval,security=f.security,cached=True)
+            f.reset_version=f.version
+            f.candle_revisions.clear()
+
+    def apply_candle(self,key,f,raw,flush=False,observed_at=None):
+        if observed_at is None:observed_at=self.clock()
+        rows,precision=normalize_candles(raw if isinstance(raw,list) else [raw],f.security,f.interval,observed_at)
         for candle in rows:
             supplied=next(r for r in (raw if isinstance(raw,list) else [raw]) if r['t']//1000==candle['time']);n=supplied.get('n')
             if type(n) is not int or n<0:raise ProviderError('Invalid candle trade counter.','schema')
             if f.reconciling:return # REST baseline will be followed by another provider revision.
             old=f.candle
-            if f.pending and candle['time']>f.pending['t']//1000:
-                pending=f.pending;f.pending=None;self.apply_candle(key,f,pending,flush=True);old=f.candle
+            if f.pending and candle['time']!=f.pending['t']//1000:
+                pending=f.pending;f.pending=None;self.apply_candle(key,f,pending,flush=True,observed_at=f.pending_received_at);old=f.candle
             if f.pending and candle['time']==f.pending['t']//1000 and n<f.pending['n']:
                 self.metrics['out_of_order']+=1;continue
-            if old and candle['time']<old['time']:self.metrics['out_of_order']+=1;continue
+            if old and candle['time']<old['time']:
+                data=self.history.cache.get(self.history.key(f.security,interval=f.interval))
+                prior=data.candles[-2] if data and len(data.candles)>=2 else None
+                # Accept only a provable final revision of the immediately
+                # preceding tracked bar; an older/replayed trade cannot regress it.
+                if (not prior or prior['time']!=candle['time'] or not candle['complete']
+                        or f.previous_trades is None or n<f.previous_trades
+                        or candle['open']!=prior['open'] or candle['volume']<prior['volume']
+                        or candle['high']<prior['high'] or candle['low']>prior['low']
+                        or (n==f.previous_trades and any(candle[k]!=prior[k] for k in ('close','volume','high','low')))):
+                    self.metrics['out_of_order']+=1
+                    continue
+                if candle==prior:
+                    self.metrics['duplicates']+=1
+                    continue
+                data.candles=[*data.candles[:-2],candle,data.candles[-1]]
+                f.previous_trades=n
+                self.metrics['candle_updates']+=1
+                self.record_candle_revision(f,data,candle)
+                continue
             if old and candle==old:
                 self.metrics['duplicates']+=1;f.received_at=self.clock()
                 state='live' if candle['end_time']>=self.clock()-90 else 'stale'
@@ -284,6 +324,7 @@ class HyperliquidStreamManager:
                 elif f.state!='stale':f.state='stale';self.publish(f)
                 continue
             if not flush and self.clock()-f.last_commit<.25:
+                f.pending_received_at=observed_at
                 f.pending=supplied;self.metrics['coalesced']+=1;continue
             f.last_commit=self.clock()
             cache_key=self.history.key(f.security,interval=f.interval);data=self.history.cache.get(cache_key)
@@ -296,7 +337,8 @@ class HyperliquidStreamManager:
             f.precision=max(f.precision,precision);data.metadata['precision']=max(data.metadata.get('precision',0),f.precision)
             data.metadata['stream_received_at']=self.clock();self.history.cache.put(cache_key,data)
             self.metrics['candle_appends' if old and candle['time']>old['time'] else 'candle_updates']+=1
-            f.candle=candle;f.trades_count=n;f.received_at=self.clock();f.market_time=None;f.state='live' if candle['end_time']>=self.clock()-90 else 'stale';f.error=None;self.publish(f);self.observe(key,'candle',candle)
+            if old and old['time']!=candle['time']:f.previous_trades=f.trades_count
+            f.candle=candle;f.trades_count=n;f.received_at=self.clock();f.market_time=None;f.state='live' if candle['end_time']>=self.clock()-90 else 'stale';f.error=None;self.record_candle_revision(f,data,candle);self.observe(key,'candle',candle)
     def receive(self,message,generation=None):
         if generation is not None and generation != self.generation:
             return
@@ -381,6 +423,12 @@ class HyperliquidStreamManager:
                 else:
                     self.state='connected';self.last_message=self.clock();self.publish()
                     for key,f in self.feeds.items():
+                        if generation>1 and f.feed=='candle':
+                            f.pending=None
+                            f.candle=None
+                            f.reset=None
+                            f.candle_revisions.clear()
+                            f.previous_trades=None
                         f.state='connecting';self.publish(f)
                         if f.feed=='candle':self.queue_reconcile(key,f,force=generation>1)
                 async def writer():

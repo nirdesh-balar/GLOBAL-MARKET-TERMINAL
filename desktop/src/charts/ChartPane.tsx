@@ -5,6 +5,10 @@ import {RecipeSettingsDialog} from '../studies/RecipeSettingsDialog';
 import {pineSeries,type PineScript} from '../studies/pineScripts';
 import {chartDividends} from './dividends';
 import type {CandleInspection} from '../components/ChartDataWindow';
+import {applyChartSnapshot} from './chartSnapshot';
+import {nextHistoryOrder} from '../streams/snapshotRevisions';
+import {onlyTailChanged} from '../streams/candleRevisions';
+import {defaultRenkoSize, projectRenko} from './renkoProjection';
 import {chartPoint,chartPoints,createMainSeries,styleColors} from './chartStyles';
 import {chartFailure,failureTitle,type ChartFailure}from '../services/errors';
 import {marketIdentity} from '../providers/label';
@@ -16,7 +20,7 @@ import {legacyCrypto,legacyMessage} from '../providers/legacy';
 import {LiveIndicators} from '../streams/indicators';
 import {useStreamStatus,useStreamFeed,mergeLive,streamView,type StreamFeed} from '../streams/client';
 import {useRefreshTask} from '../refresh/hooks';
-import {updatedView,mergeCandles} from '../refresh/scheduler';
+import {updatedView} from '../refresh/scheduler';
 import { memo,useCallback,useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createChart, createSeriesMarkers, HistogramSeries, createTextWatermark, ColorType, CrosshairMode, TickMarkType, PriceScaleMode, type IChartApi, type IPriceScaleApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time } from 'lightweight-charts';
 import { getCandleColors, LIGHT_THEME, DARK_THEME } from './appearance';
@@ -135,10 +139,13 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   const streamTarget=useRef({identity:instrumentKey,interval:pane.timeframe});streamTarget.current={identity:instrumentKey,interval:pane.timeframe};
   useEffect(()=>setStreamFrame(null),[instrumentKey,pane.timeframe]);
   const receiveEnabled=useRef(streamEnabled);receiveEnabled.current=streamEnabled;
-  const receiveLive=useCallback((frame:StreamFeed)=>{if(!receiveEnabled.current||replayActive.current||frame.identity!==streamTarget.current.identity||frame.interval!==streamTarget.current.interval)return;setStreamFrame(frame);if(frame.history){dataFor.current=latestIdentity.current;setLoading(false);setError('');}if(frame.candle||frame.history)setData(old=>old?mergeLive(old,frame):frame.history?mergeLive(frame.history,frame):old);},[]);
+  const receiveLive=useCallback((frame:StreamFeed)=>{if(!receiveEnabled.current||replayActive.current||frame.identity!==streamTarget.current.identity||frame.interval!==streamTarget.current.interval)return;const order=nextHistoryOrder();setStreamFrame(frame);if(frame.history){dataFor.current=latestIdentity.current;setLoading(false);setError('');}if(frame.candle_gap||frame.history||frame.candle_revisions?.length||(!frame.candle_revisions&&frame.candle))setData(old=>old?mergeLive(old,frame,order):frame.history?mergeLive(frame.history,frame,order):old);},[]);
   useStreamFeed('chart:'+pane.id,pane,'candle',pane.timeframe,streamEnabled,receiveLive);
   const rows=useMemo(()=>replayPrefix(replay!==null?(replayRows.current||[]):data?.candles||[],replay),[data,replay]);
   useEffect(()=>{onVolume(pane.id,instrumentKey+'/'+pane.timeframe,!loading&&pane.kind!=='index'&&pane.kind!=='forex'&&rows.some(r=>r.volume!==null&&Number.isFinite(r.volume)&&r.volume>0));},[rows,loading,pane.id,instrumentKey,pane.timeframe,pane.kind,onVolume]);
+  const brickSize = pane.renko_brick_size ?? defaultRenkoSize;
+  const renko = useMemo(() => pane.chart_type === 'renko' ? projectRenko(rows, brickSize, data?.candle_clock, data?.fetched_at) : null,
+    [rows, pane.chart_type, brickSize, data?.candle_clock, data?.fetched_at]);
   // Custom-series price labels use per-point colors, including the last visible historical bar.
   const volumeCandleUp=pane.chart_type==='volume-candles'?pane.appearance.up_color:undefined;
   const volumeCandleDown=pane.chart_type==='volume-candles'?pane.appearance.down_color:undefined;
@@ -356,7 +363,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     if(requested.start)params.set('start',requested.start);if(requested.end)params.set('end',requested.end);
     if(force.current){params.set('refresh','true');force.current=false;}
     const path='/api/history?'+params.toString();
-    const unsubscribe=subscribeHistory(path,value=>{if(alive){dataFor.current=`${instrumentKey}/${pane.timeframe}/${requested.start}/${requested.end}/${source}/${adjusted}`;setData(value);setError('');setFailure(value.stale&&value.provider_error?chartFailure(value.provider_error):null);setLoading(false);loadBusy.current=false;}});
+    const unsubscribe=subscribeHistory(path,(value,order)=>{if(alive&&latestIdentity.current===liveIdentity){const same=dataFor.current===liveIdentity;dataFor.current=liveIdentity;setData(old=>applyChartSnapshot(same?old:null,value,order));setError('');setFailure(value.stale&&value.provider_error?chartFailure(value.provider_error):null);setLoading(false);loadBusy.current=false;}});
     const lease=acquireHistory(path),timer=setTimeout(()=>{if(alive)setWaiting(true);},1500);
     lease.promise.then(()=>clearTimeout(timer),e=>{clearTimeout(timer);if(alive){const problem=chartFailure(e);setFailure(problem);setError(problem.message);if(dataFor.current===liveIdentity)setData(old=>old?{...old,stale:true,provider_error:problem}:old);setLoading(false);loadBusy.current=false;}});
     return()=>{alive=false;clearTimeout(timer);loadBusy.current=false;unsubscribe();lease.release();};
@@ -459,13 +466,14 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       ? restoredRange??{from:Math.max(0,rows.length-150),to:rows.length+6}
       : data?.stream_received_at?streamView(previousRange,renderedRows.current,rows,pane.auto_follow):updatedView(previousRange,renderedLength.current,rows.length,pane.auto_follow);
     renderedLength.current=rows.length;pendingStudyView.current=replay!==null?{from:Math.max(0,rows.length-100),to:rows.length+6}:replayRestore.current??nextView;replayRestore.current=null;
-    const tail=rows.at(-1),oldTail=renderedRows.current.at(-1),incremental=!firstHistory&&!!data?.stream_update_only&&replay===null&&!!tail&&!!oldTail&&renderedRows.current[0]?.time===rows[0]?.time&&(tail.time===oldTail.time||rows.at(-2)?.time===oldTail.time);
+    const tail=rows.at(-1),incremental=!firstHistory&&!!data?.stream_update_only&&replay===null&&!!tail&&onlyTailChanged(renderedRows.current,rows);
     // Clear obsolete hover before the chart re-hit-tests a shorter replay prefix.
     if(rows.length<renderedRows.current.length)c.clearCrosshairPosition();
     const candleColors=getCandleColors(pane.appearance,theme);
     if(pane.chart_type==='baseline'&&rows.length)m.applyOptions({baseValue:{type:'price',price:rows[0].close}});
     const recolorVolumeCandles=pane.chart_type==='volume-candles'&&rows===renderedRows.current;
-    if(incremental&&!recolorVolumeCandles&&pane.chart_type!=='heikin-ashi'&&pane.chart_type!=='line-break')m.update(chartPoint(tail,pane.chart_type,candleColors));
+    if(pane.chart_type==='renko')m.setData(renko?.points ?? []);
+    else if(incremental&&!recolorVolumeCandles&&pane.chart_type!=='heikin-ashi'&&pane.chart_type!=='line-break')m.update(chartPoint(tail,pane.chart_type,candleColors));
     else m.setData(chartPoints(rows,pane.chart_type,candleColors));
     if(firstHistory)initialHistory.current='scaling';
     incrementalStudies.current=incremental;renderedRows.current=rows;
@@ -491,7 +499,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       second=requestAnimationFrame(()=>{pendingStudyView.current=null;});
     });
     return()=>{cancelAnimationFrame(frame);cancelAnimationFrame(second);};
-  },[rows,data,liveIdentity,pane.symbol,pane.timeframe,pane.chart_type,theme,pane.appearance.session_separators,volumeCandleUp,volumeCandleDown]);
+  },[rows,data,renko,liveIdentity,pane.symbol,pane.timeframe,pane.chart_type,theme,pane.appearance.session_separators,volumeCandleUp,volumeCandleDown]);
   // Replace only study series. Main candles, horizontal zoom and a manual
   // logarithmic/linear price range remain on the same chart instance.
   useEffect(()=>{
@@ -588,7 +596,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     try{
       const value=await lease.promise;
       if(generation!==refreshGeneration.current||latestIdentity.current!==identity||replayActive.current)return;
-      setData(old=>{if(!old||!value.incremental_only)return value;const candles=mergeCandles(old.candles,value.candles);return {...value,candles,returned:candles.length,first_available:old.first_available,last_available:value.last_available>old.last_available?value.last_available:old.last_available,actions:mergeCandles(old.actions,value.actions)};});setRefreshError('');setFailure(null);setError('');
+      setData(old=>applyChartSnapshot(old,value,lease.order));setRefreshError('');setFailure(null);setError('');
     }catch(e){if(generation===refreshGeneration.current&&!replayActive.current){const problem=chartFailure(e);setRefreshError(problem.message);setFailure(problem);}throw e;}
     finally{lease.release();if(refreshLease.current===lease){refreshLease.current=null;setRefreshing(false);}}
   };
@@ -673,7 +681,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       if(syncCrosshair&&active)window.dispatchEvent(new CustomEvent('terminal-sync',{detail:{id:pane.id,time:null}}));
       if(priceAlertButton.current)priceAlertButton.current.hidden=true;
     }}>
-    <div className="chart-legend"><div className="legend-title"><CandlestickChart className="legend-symbol" size={13}/><strong className="legend-symbol">{pane.kind==='index'?pane.name:symbolLabel(pane.symbol)}</strong><span><span className="legend-timeframe">{pane.timeframe} · </span>{marketIdentity(pane)} · {data?.currency||pane.currency||"Currency unconfirmed"}</span>{(pane.chart_type==='heikin-ashi'||pane.chart_type==='line-break')&&<span className="demo-mini" title="Chart shape is calculated. Header, drawings and indicators use provider candles.">Calculated chart</span>}{replay!==null&&<span className="demo-mini">Replay</span>}{(data?.stale||refreshError)&&<span className="chart-stale" title={refreshError||data?.provider_error?.message||data?.notice}>Stale</span>}{pane.kind==='future'&&<span className="demo-mini" title={data?.contract||pane.contract}>{(data?.contract||pane.contract||'').startsWith('continuous')?'CONTINUOUS · NOT AN EXPIRY':'EXPIRING FUTURE'}</span>}</div><div className="ohlc">{displayed?<>{['open','high','low','close'].map((key,i)=><span key={key}>{['O','H','L','C'][i]} <b className={displayed.close>=displayed.open?'positive':'negative'}>{formatActualPrice(displayed[key as 'open'])}</b></span>)}{ohlcChange&&<span className={`ohlc-change-metric ${ohlcChange.positive?'positive':ohlcChange.negative?'negative':'neutral'}`} data-testid={`ohlc-change-${pane.id}`}>{ohlcChange.text}</span>}</>:<span>{loading?'Fetching history…':'No candles'}</span>}</div><div className="studies-legend">
+    <div className="chart-legend"><div className="legend-title"><CandlestickChart className="legend-symbol" size={13}/><strong className="legend-symbol">{pane.kind==='index'?pane.name:symbolLabel(pane.symbol)}</strong><span><span className="legend-timeframe">{pane.timeframe} · </span>{marketIdentity(pane)} · {data?.currency||pane.currency||"Currency unconfirmed"}</span>{renko&&<span className="demo-mini" title="Calculated from completed provider closes. Bricks share the source candle’s time. OHLC, studies and drawings use provider prices.">Renko · Close · {brickSize} · Provider time</span>}{(pane.chart_type==='heikin-ashi'||pane.chart_type==='line-break')&&<span className="demo-mini" title="Chart shape is calculated. Header, drawings and indicators use provider candles.">Calculated chart</span>}{replay!==null&&<span className="demo-mini">Replay</span>}{(data?.stale||refreshError)&&<span className="chart-stale" title={refreshError||data?.provider_error?.message||data?.notice}>Stale</span>}{pane.kind==='future'&&<span className="demo-mini" title={data?.contract||pane.contract}>{(data?.contract||pane.contract||'').startsWith('continuous')?'CONTINUOUS · NOT AN EXPIRY':'EXPIRING FUTURE'}</span>}</div><div className="ohlc">{displayed?<>{['open','high','low','close'].map((key,i)=><span key={key}>{['O','H','L','C'][i]} <b className={displayed.close>=displayed.open?'positive':'negative'}>{formatActualPrice(displayed[key as 'open'])}</b></span>)}{ohlcChange&&<span className={`ohlc-change-metric ${ohlcChange.positive?'positive':ohlcChange.negative?'negative':'neutral'}`} data-testid={`ohlc-change-${pane.id}`}>{ohlcChange.text}</span>}</>:<span>{loading?'Fetching history…':'No candles'}</span>}</div><div className="studies-legend">
       <StudyLegend id={pane.id} indicators={pane.indicators} values={legendValues}
         volumeInfo={volumeInfo} referenceLabels={referenceLabels} globallyHidden={!!pane.indicators_hidden}
         paneStudyIds={workspace.headers.map(header=>header.id)} localStudies={pane.local_studies}
@@ -701,8 +709,8 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       const script=pane.local_studies?.find(item=>item.id===id);
       if(script)openLocalStudy(script);
       else setEditIndicator(pane.indicators.find(i=>i.id===id)??null);
-    }}/></div></div>{loading&&<div className="chart-overlay chart-loading" role="status" data-testid={`chart-loading-${pane.id}`}><RefreshCw size={14} className="spin"/> {waiting?'Waiting for provider…':'Loading chart…'}</div>}{error&&<div className={`chart-overlay error ${data?'chart-cached-error':''}`} role="status" data-testid={legacyCrypto(pane)?`legacy-migration-${pane.id}`:`chart-error-${pane.id}`}><strong>{legacyCrypto(pane)?'Migration required':data?'Showing cached data':failure?failureTitle(failure):'Unsupported instrument'}</strong><p>{legacyCrypto(pane)?legacyMessage:error}</p><div className="connection-actions">{legacyCrypto(pane)?<><button onClick={()=>onMigration(true)}>Choose Hyperliquid Market</button><button onClick={()=>onMigration(false)}>Open Migration</button></>:<>{(!failure||failure.retryable)&&<button disabled={loading||retryClock<retryUntil} onClick={doRefresh}>Retry{retryClock<retryUntil?` (${Math.ceil((retryUntil-retryClock)/1000)}s)`:null}</button>}<button onClick={onSearch}>Change Symbol</button></>}{pane.kind==='equity'&&pane.exchange==='NSE'&&<button onClick={importNSE}><Upload size={13}/> Select official NSE files</button>}</div></div>}
-    {stream.enabled&&pane.provider==='hyperliquid'&&<div className="stream-status" data-testid={`stream-status-${pane.id}`} data-state={replay!==null?'replay':!streamEnabled?'paused':streamFrame?.state||stream.state}>{replay!==null?'Live updates paused during replay':!streamEnabled?'Live updates paused':streamLabel(streamFrame?.state||stream.state)}{streamEnabled&&replay===null&&streamFrame?.received_at?` · ${new Date(streamFrame.received_at*1000).toLocaleTimeString()}`:''}</div>}
+    }}/></div></div>{renko?.error&&<div className="chart-overlay" role="alert">{renko.error}</div>}{renko?.awaitingClose&&<div className="chart-overlay chart-loading" role="status">Renko is waiting for a confirmed candle close.</div>}{renko&&!renko.awaitingClose&&!renko.error&&!renko.count&&rows.length>0&&<div className="chart-overlay chart-loading" role="status">Waiting for a completed close to cross a brick threshold.</div>}{loading&&<div className="chart-overlay chart-loading" role="status" data-testid={`chart-loading-${pane.id}`}><RefreshCw size={14} className="spin"/> {waiting?'Waiting for provider…':'Loading chart…'}</div>}{error&&<div className={`chart-overlay error ${data?'chart-cached-error':''}`} role="status" data-testid={legacyCrypto(pane)?`legacy-migration-${pane.id}`:`chart-error-${pane.id}`}><strong>{legacyCrypto(pane)?'Migration required':data?'Showing cached data':failure?failureTitle(failure):'Unsupported instrument'}</strong><p>{legacyCrypto(pane)?legacyMessage:error}</p><div className="connection-actions">{legacyCrypto(pane)?<><button onClick={()=>onMigration(true)}>Choose Hyperliquid Market</button><button onClick={()=>onMigration(false)}>Open Migration</button></>:<>{(!failure||failure.retryable)&&<button disabled={loading||retryClock<retryUntil} onClick={doRefresh}>Retry{retryClock<retryUntil?` (${Math.ceil((retryUntil-retryClock)/1000)}s)`:null}</button>}<button onClick={onSearch}>Change Symbol</button></>}{pane.kind==='equity'&&pane.exchange==='NSE'&&<button onClick={importNSE}><Upload size={13}/> Select official NSE files</button>}</div></div>}
+    {stream.enabled&&pane.provider==='hyperliquid'&&<div className="stream-status" data-testid={`stream-status-${pane.id}`} data-state={replay!==null?'replay':!streamEnabled?'paused':streamFrame?.state||stream.state}>{replay!==null?'Live updates paused during replay':!streamEnabled?'Live updates paused':(streamFrame?.candle_gap?streamFrame.error:streamLabel(streamFrame?.state||stream.state))}{streamEnabled&&replay===null&&streamFrame?.received_at?` · ${new Date(streamFrame.received_at*1000).toLocaleTimeString()}`:''}</div>}
     <div className="history-meta" style={{display:'none'}} aria-hidden="true" title={data?`${data.source} · ${data.first_available} to ${data.last_available} · ${data.returned} bars · ${data.notice}`:undefined}>{data?`${data.source} · ${data.first_available} → ${data.last_available} · ${data.returned.toLocaleString()} bars · ${data.stale?'Cached / stale · Showing cached data':data.cached?'memory cache':'retrieved'} · Updated at ${new Date(data.fetched_at*1000).toLocaleTimeString('en-IN',{timeZone:chartZone})} ${chartZone}${data.actions.length?' · '+data.actions.length+' corporate actions':''}`:'History stored in memory only'}{data&&!data.candles.length&&<b> · No candles in this range</b>}{data&&<span data-testid={`chart-update-status-${pane.id}`} className={refreshError?'chart-refresh-error':''}> · {replay!==null?'Refresh paused in replay':refreshPaused||!refreshVisible?'Refresh paused · last candle '+new Date((rows.at(-1)?.time||0)*1000).toLocaleString('en-IN',{timeZone:displayZone}):refreshError?'Stale · Showing cached data · '+refreshError:refreshing?`Checking ${data.source}…`:'Last candle '+new Date((rows.at(-1)?.time||0)*1000).toLocaleString('en-IN',{timeZone:displayZone})}</span>}{data&&(data.stale||refreshError)&&<button disabled={refreshing||retryClock<retryUntil} onClick={doRefresh}>Retry chart</button>}</div>
     {replay!==null&&data&&<ReplayControls timezone={calendarZone} rows={replayRows.current||[]} position={replay} playing={playing} speed={speed} onPosition={setReplay} onPlaying={setPlaying} onSpeed={setSpeed} onClose={exitReplay}/>}
     {singleChart ? bottomToolbar : sharedFooter && createPortal(bottomToolbar, sharedFooter)}
