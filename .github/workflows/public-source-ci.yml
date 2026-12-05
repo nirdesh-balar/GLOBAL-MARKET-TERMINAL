@@ -28,6 +28,7 @@ jobs:
           # Cached on macos-15-arm64 and published as a Darwin arm64 release asset.
           python-version: '3.11.9'
           architecture: arm64
+      - run: node --test scripts/order-flow-environment.test.mjs
       - run: npm ci
       - name: Install the locked Electron runtime
         run: npm exec --no -- install-electron
