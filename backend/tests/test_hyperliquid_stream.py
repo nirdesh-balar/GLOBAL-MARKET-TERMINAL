@@ -252,3 +252,52 @@ def test_initial_history_failure_is_reconciled_without_renderer_polling(tmp_path
   assert f.reset and f.reset['candles'] and app.state.history.provider.calls==0
   await m.close();await app.state.history.close()
  asyncio.run(run())
+
+
+def test_poll_revision_chain_keeps_receipt_time_and_accepts_delayed_final(tmp_path):
+    async def run():
+        now = [time.time()]
+        app, manager, _, transport = await setup(tmp_path, lambda: now[0])
+        try:
+            security = market()
+            history, _ = await app.state.history.daily(security, interval='1m')
+            key = feed_key(security, 'candle', '1m')
+            feed = Feed(security, 'candle', '1m', candle=history.candles[-1])
+            manager.feeds[key] = feed
+            stamp = feed.candle['time']
+            raw = raw_candles('BTC', '1m', now=stamp)[-1]
+            def send(bar):
+                manager.receive(dict(channel='candle', data=bar))
+            requests = len(transport.calls)
+            now[0] = stamp + 59.86
+            send(dict(raw, c='201', n=11, v='1100'))
+            cursor = manager.version
+            now[0] += .04
+            send(dict(raw, c='200', n=12, v='1101'))
+            now[0] = stamp + 60.3
+            nxt = dict(raw, t=raw['t']+60000, T=raw['T']+60000, c='201', n=1, v='1')
+            send(nxt)
+            batch = (await manager.events(cursor, 0))['feeds'][0]['candle_revisions']
+            assert [(r['time'],r['close'],r['complete']) for r in batch] == [
+                (stamp,200,False), (stamp+60,201,False)]
+            cursor = manager.version
+            send(dict(raw, c='202', n=13, v='1102'))
+            send(dict(raw, c='200', n=12, v='1101'))
+            late = (await manager.events(cursor,0))['feeds'][0]
+            assert late['candle']==history.candles[-1]
+            assert late['candle_revisions']==[history.candles[-2]]
+            assert history.candles[-2]['complete'] and history.candles[-2]['close']==202
+            assert manager.metrics['out_of_order']==1
+            for i in range(2,CANDLE_REVISION_LIMIT+3):
+                now[0] = stamp + i*60 + 1
+                send(dict(nxt,t=raw['t']+i*60000,T=raw['T']+i*60000))
+            slow = (await manager.events(cursor,0))['feeds'][0]
+            assert 'history' in slow and len(feed.candle_revisions)<=CANDLE_REVISION_LIMIT
+            combined = {r['time']:r for r in slow['history']['candles']}
+            combined.update({r['time']:r for r in slow['candle_revisions']})
+            assert list(combined.values())==history.candles
+            assert len(transport.calls)==requests
+        finally:
+            await manager.close()
+            await app.state.history.close()
+    asyncio.run(run())

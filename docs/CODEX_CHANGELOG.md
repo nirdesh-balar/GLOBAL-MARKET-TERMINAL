@@ -1,5 +1,10 @@
 # Codex development log
 
+## 2026-12-05 · Batched candle revisions
+
+- Preserve provider-time revisions across backend polling and the renderer’s 250 ms deliveries. Historical corrections invalidate tail-only chart and indicator updates.
+- Hold Renko confirmation at an explicitly unfinished close. A missing live interval or a renderer batch exceeding 128 distinct timestamps waits for an existing history snapshot. Slow backend pollers receive a bounded in-memory snapshot after 64 distinct timestamps.
+
 ## 2026-12-05 · Fixed-size Renko
 
 - Add provider-time Renko to the Calculated menu with a persisted per-pane brick size. Completed closes produce exact decimal thresholds and two-brick reversals.

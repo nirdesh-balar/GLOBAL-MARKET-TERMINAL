@@ -1,4 +1,5 @@
 import type {CustomContext} from './custom';
+import {mergeCandleRows} from '../streams/candleRevisions';
 import type {StreamFeed} from '../streams/client';
 export type BenchmarkHistory=NonNullable<CustomContext['benchmarks']>[string];
 /** Reconciliation replaces old corrections; newer forming data overlays REST. */
@@ -12,7 +13,6 @@ export function mergeBenchmarkSnapshot(previous:BenchmarkHistory|undefined,incom
  return {...incoming,candles,stream_received_at:previous.stream_received_at};
 }
 export function applyBenchmarkFrame(entry:BenchmarkHistory,frame:StreamFeed):BenchmarkHistory{
- let candles=frame.history?.candles??entry.candles;
- if(frame.candle){const last=candles.at(-1);if(!last||frame.candle.time>last.time)candles=[...candles,frame.candle].slice(-5000);else if(frame.candle.time===last.time)candles=[...candles.slice(0,-1),frame.candle];}
+ const candles=mergeCandleRows(frame.history?.candles??entry.candles,frame);
  return {...entry,candles,fetched_at:frame.history?.fetched_at??entry.fetched_at,stream_received_at:frame.received_at};
 }

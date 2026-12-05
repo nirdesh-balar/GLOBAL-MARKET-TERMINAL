@@ -8,7 +8,7 @@ export interface RenkoPoint extends Candle {
   time: UTCTimestamp;
   bricks: {open:number; close:number}[];
 }
-interface Projection {points: RenkoPoint[]; count: number; error?: string}
+interface Projection {points: RenkoPoint[]; count: number; awaitingClose?: boolean; error?: string}
 const reject = (error: string): Projection => ({points: [], count: 0, error});
 
 // Use the provider number's canonical decimal representation. Rounding the
@@ -29,6 +29,7 @@ export function projectRenko(rows: readonly Candle[], size: number, clock?: Cand
   let level: bigint | undefined;
   let direction = 0n;
   let count = 0;
+  let awaitingClose = false;
   const points: RenkoPoint[] = [];
   for (const [index, row] of rows.entries()) {
     const point: RenkoPoint = {...row, time: row.time as UTCTimestamp, bricks: []};
@@ -38,8 +39,10 @@ export function projectRenko(rows: readonly Candle[], size: number, clock?: Cand
     const successor = rows[index + 1];
     const end = row.end_time ?? (clock?.bar_time === row.time ? clock.close_time : undefined);
     const closedAtFetch = row.complete !== false && end !== undefined && fetchedAt !== undefined && fetchedAt >= end;
+    if (!row.partial && row.complete === false && successor) awaitingClose = true;
+    if (awaitingClose) continue;
     const closed = row.complete === true || closedAtFetch || (successor && successor.time > row.time &&
-      (row.end_time == null || successor.time >= row.end_time));
+      (end == null || successor.time >= end));
     if (row.partial || !closed) continue;
     if (!Number.isFinite(row.close)) return reject('Renko requires finite provider closing prices.');
     const observed = decimal(row.close);
@@ -73,5 +76,5 @@ export function projectRenko(rows: readonly Candle[], size: number, clock?: Cand
     direction = sign;
     count += bricks;
   }
-  return {points, count};
+  return {points, count, awaitingClose};
 }
