@@ -19,7 +19,23 @@ const breaks=lineBreakPoints([10,11,12,13,12,10,9,12,14].map((v,i)=>bar(i+1,v)))
 assert.deepEqual(breaks.map(x=>x.close??null),[null,11,12,13,null,null,9,null,14]);
 assert.equal(new Set(breaks.map(x=>x.time)).size,breaks.length);
 const keys=chartStyleGroups.flatMap(group=>group[1].map(entry=>entry[0]));
-assert.equal(new Set(keys).size,15);
+assert.deepEqual(keys, [
+  'bars',
+  'candles',
+  'hollow',
+  'volume-candles',
+  'hlc-bars',
+  'line',
+  'markers',
+  'steps',
+  'area',
+  'hlc-area',
+  'baseline',
+  'columns',
+  'high-low',
+  'heikin-ashi',
+  'line-break',
+]);
 
 const day=Date.UTC(2026,0,12)/1000;
 const action={date:'2026-01-12',dividend:1.33,split:0,time:day+50};
