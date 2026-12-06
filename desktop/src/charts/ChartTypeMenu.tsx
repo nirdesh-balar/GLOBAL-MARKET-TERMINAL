@@ -7,6 +7,7 @@ const menuWidth=210, menuHeight=352, edge=8, gap=4;
 const anotherMenu='gmt-open-chart-type-menu';
 const styles=chartStyleGroups.flatMap(([,group])=>[...group]);
 const localIcons={
+  'range-bars':'M4 2v12m-2-9h4v6H2zM11 7v13m-2-10h4v7H9zM18 3v11m-2-8h4v5h-4z',
   'point-and-figure':'M2 3l5 5m0-5L2 8m0 2l5 5m0-5l-5 5 M14 7a2.5 2.5 0 1 0 .01 0 M14 14a2.5 2.5 0 1 0 .01 0',
   kagi:'M2 16V7h5v6h5V3h2v10h4v5',
   renko:'M1 13h6v5H1zM7 8h6v5H7zM13 3h6v5h-6z',

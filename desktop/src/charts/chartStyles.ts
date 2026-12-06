@@ -1,6 +1,7 @@
 /** One rendered point per provider candle. Financial calculations use the original candles. */
 import {AreaSeries, BarSeries, BaselineSeries, CandlestickSeries, HistogramSeries, LineSeries, LineType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp} from 'lightweight-charts';
+import {RangeBars} from './RangeBars';
 import {PointAndFigure} from './PointAndFigure';
 import {Kagi} from './Kagi';
 import {Renko} from './Renko';
@@ -14,7 +15,7 @@ export const chartStyleGroups = [
   ['Line', [['line','Line'],['markers','Line with Markers'],['steps','Step Line']]],
   ['Area', [['area','Area'],['hlc-area','HLC Area'],['baseline','Baseline']]],
   ['Other prices', [['columns','Columns'],['high-low','High–Low']]],
-  ['Calculated', [['heikin-ashi','Heikin Ashi'],['line-break','Line Break'],['renko','Renko'],['kagi','Kagi'],['point-and-figure','Point & Figure']]],
+  ['Calculated', [['heikin-ashi','Heikin Ashi'],['line-break','Line Break'],['renko','Renko'],['kagi','Kagi'],['point-and-figure','Point & Figure'],['range-bars','Range Bars']]],
 ] as const;
 export type ChartStyle = (typeof chartStyleGroups)[number][1][number][0];
 
@@ -29,7 +30,7 @@ export function styleRows(rows:Candle[],style:ChartStyle):Candle[] {
   });
 }
 
-export function chartPoint(row:Candle,style:Exclude<ChartStyle,'renko'|'kagi'|'point-and-figure'>,colors:Colors) {
+export function chartPoint(row:Candle,style:Exclude<ChartStyle,'renko'|'kagi'|'point-and-figure'|'range-bars'>,colors:Colors) {
   const time=row.time as UTCTimestamp;
   const up=row.close>=row.open;
   const direction=up?colors.upColor:colors.downColor;
@@ -62,7 +63,7 @@ export function lineBreakPoints(rows:Candle[]){
   });
 }
 
-export function chartPoints(rows:Candle[],style:Exclude<ChartStyle,'renko'|'kagi'|'point-and-figure'>,colors:Colors){
+export function chartPoints(rows:Candle[],style:Exclude<ChartStyle,'renko'|'kagi'|'point-and-figure'|'range-bars'>,colors:Colors){
   return style==='line-break'?lineBreakPoints(rows):styleRows(rows,style).map(row=>chartPoint(row,style,colors));
 }
 
@@ -78,6 +79,7 @@ export function createMainSeries(chart:IChartApi,style:ChartStyle,colors:Colors,
     case 'heikin-ashi':
     case 'line-break':
       return chart.addSeries(CandlestickSeries,{...common,...styleColors(style,colors)});
+    case 'range-bars':return chart.addCustomSeries(new RangeBars(),{...common,palette:colors,color:colors.upColor});
     case 'point-and-figure':return chart.addCustomSeries(new PointAndFigure(),{...common,palette:colors,color:colors.upColor});
     case 'kagi':return chart.addCustomSeries(new Kagi(),{...common,palette:colors,color:colors.upColor});
     case 'renko':return chart.addCustomSeries(new Renko(),{...common,palette:colors,color:colors.upColor});
@@ -102,6 +104,7 @@ export function styleColors(style:ChartStyle,c:Colors){
         borderUpColor:c.borderUpColor,borderDownColor:c.borderDownColor,borderVisible:style==='hollow'||c.borders,wickVisible:style!=='high-low'};
     case 'bars':
     case 'hlc-bars':return {upColor:c.upColor,downColor:c.downColor};
+    case 'range-bars':
     case 'point-and-figure':
     case 'kagi':
     case 'renko':

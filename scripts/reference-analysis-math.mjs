@@ -38,6 +38,7 @@ assert.deepEqual(keys, [
   'renko',
   'kagi',
   'point-and-figure',
+  'range-bars',
 ]);
 
 const day=Date.UTC(2026,0,12)/1000;
@@ -53,7 +54,7 @@ assert.equal(values.ema[3],75);
 assert.ok(Math.abs(values.wma[3]-200/3)<1e-10);
 assert.ok(validRecipe(defaultRecipe));
 assert.equal(validRecipe({...defaultRecipe,ema:201}),false);
-console.log('PASS 18 chart styles, Heikin Ashi/three-line break, verified dividend dates and typed RSI/EMA/WMA arithmetic');
+console.log('PASS 19 chart styles, Heikin Ashi/three-line break, verified dividend dates and typed RSI/EMA/WMA arithmetic');
 
 // Exercise the same drawing commands as Canvas without relying on raster rounding or a display.
 const view=new HlcArea();

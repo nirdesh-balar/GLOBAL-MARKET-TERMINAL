@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-06 · Close-based Range Bars
+
+Add Range Bars after Point & Figure in the Calculated menu. Each pane stores its own fixed range. Filled bars and dashed working outlines share the confirming source timestamp. Regression coverage includes reversals within an unfinished range, decimal boundaries, multiple completions, revisions, replay and workspace restart.
+
 ## 2026-12-06 · Fixed-box Point & Figure
 
 Add the eighteenth chart style after Kagi. Completed closes add X or O marks on a decimal grid. Each pane saves its box size and reversal count. Numerical regressions cover same-column continuation, reversals, replay and revised candles. The chart menu and Stage 67F native checks cover settings, drawings, themes, restart and mixed layouts.

@@ -11,7 +11,7 @@ const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPER
 const styles=[
   ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['volume-candles','Custom'],['hlc-bars','Bar'],
   ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['hlc-area','Custom'],['baseline','Baseline'],
-  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],['kagi','Custom'],['point-and-figure','Custom'],
+  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],['kagi','Custom'],['point-and-figure','Custom'],['range-bars','Custom'],
 ];
 const errors=[];
 let app,page;
@@ -562,9 +562,99 @@ try{
   assert.deepEqual(await figureSettings(),expectedSettings);
   assert.deepEqual(await figureData(),figureRows);
   assert.deepEqual((await renkoPane()).drawing_sets,figureDrawings);
+
+  await canvas('0').click({position:{x:90,y:160}});
+  await button('Chart layout').click();
+  await button('Layout 1').click();
+  await selectChartStyle(page,'candles');
+  // Start the request measurement after restoring a saved single-pane layout.
+  // The preceding two-pane restart can still be completing deferred history reads.
+  await expect.poll(async()=>{const w=await call('/workspace');return [w.layout,w.panes[0].chart_type];}).toEqual([1,'candles']);
+  await app.close();await launch();
+  await expect.poll(()=>canvas().evaluate(n=>n.__mainSeries?.data().length)).toBe(rawOhlc.length);
+  await capture('a6-before-candles');
+  const rangeStart=await call('/api/history/status');
+  const rawStudies=await canvas().getAttribute('data-study-series');
+  const candleCreations=Number(await canvas().getAttribute('data-chart-creations'));
+  const readRanges=()=>canvas().evaluate(n=>n.__mainSeries.data());
+  const rangeSize=async value=>{
+    await button('Chart settings').click();
+    const dialog=page.getByRole('dialog',{name:'Chart settings'});
+    const input=dialog.getByRole('spinbutton',{name:'Range Bars size'});
+    for(const invalid of ['0','-1','1000000000001']){
+      await input.fill(invalid);
+      await expect(button('Apply range size',dialog)).toBeDisabled();
+    }
+    await input.fill(String(value));
+    await button('Apply range size',dialog).click();
+    await button('Done',dialog).click();
+  };
+  await selectChartStyle(page,'range-bars');
+  await expect(pane().locator('.legend-title')).toContainText('Range Bars · Close · 1 · Provider time');
+  await expect(canvas()).toHaveAttribute('data-chart-creations',String(candleCreations+1));
+  const rangeCreations=await canvas().getAttribute('data-chart-creations');
+  await rangeSize(0.5);
+  await expect(pane().locator('.legend-title')).toContainText('Range Bars · Close · 0.5 · Provider time');
+  const ranges=await readRanges();
+  assert.ok(ranges.some(p=>p.completedBars.length>1));
+  assert.ok(ranges.some(p=>p.workingBar&&p.workingBar.high>p.workingBar.low));
+  assert.deepEqual(ranges.map(p=>[p.time,p.open,p.high,p.low,p.close,p.volume]),
+    rawOhlc.map((p,i)=>[p.time,p.open,p.high,p.low,p.close,volumeRows[i].volume]));
+  assert.equal(await canvas().getAttribute('data-study-series'),rawStudies);
+  assert.equal(await canvas().getAttribute('data-chart-creations'),rangeCreations);
+  await capture('a6-range-bars-dark');
+  await button('Toggle theme').click();
+  await expect(page.locator('.theme-light')).toBeVisible();
+  await capture('a6-range-bars-light');
+  assert.deepEqual(await readRanges(),ranges);
+  await button('Data Window').click();
+  await canvas().hover({position:{x:260,y:170}});
+  const rangeInspector=page.getByTestId('chart-data-window');
+  await expect(rangeInspector).toContainText('Crosshair bar');
+  const sourceTime=Number(await rangeInspector.getAttribute('data-candle-time'));
+  const sourceBar=rawOhlc.find(p=>p.time===sourceTime);
+  for(const field of ['open','high','low','close']){
+    const reading=Number((await rangeInspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
+    assert.ok(Math.abs(reading-sourceBar[field])<=0.0051,field);
+  }
+  await button('Close Data Window').click();
+  await button('Historical replay').click();
+  await expect(canvas()).toHaveAttribute('data-replay','true');
+  const rangePrefix=await readRanges();
+  assert.ok(rangePrefix.length>1&&rangePrefix.length<ranges.length);
+  assert.deepEqual(rangePrefix.slice(0,-1),ranges.slice(0,rangePrefix.length-1));
+  await button('Exit replay').click();
+  await expect.poll(async()=>(await readRanges()).length).toBe(ranges.length);
+  await page.getByTestId('drawing-category-lines').click();
+  await page.getByTestId('drawing-tool-horizontal').click();
+  await canvas().click({position:{x:265,y:200}});
+  await page.getByLabel('Edit selected drawing pane 0',{exact:true}).click();
+  await page.getByLabel('Drawing line style',{exact:true}).selectOption('dash');
+  await button('Done',page.getByRole('dialog',{name:'Drawing settings'})).click();
+  const beforeRangeIds=new Set(Object.values(figureDrawings).flat().map(d=>d.id));
+  const rangeDrawing=sets=>Object.values(sets).flat().find(d=>!beforeRangeIds.has(d.id)&&d.dash==='dash');
+  await expect.poll(async()=>Boolean(rangeDrawing((await renkoPane()).drawing_sets))).toBe(true);
+  const rangeDrawings=(await renkoPane()).drawing_sets;
+  assert.ok(rawOhlc.some(p=>p.time===rangeDrawing(rangeDrawings).anchors[0].time));
+  const rangeEnd=await call('/api/history/status');
+  for(const key of ['history_requests','provider_requests'])assert.equal(rangeEnd[key],rangeStart[key],key+' after changing the range style and settings');
+  await button('Chart layout').click();
+  await button('Layout 2').click();
+  await canvas('1').click({position:{x:110,y:100}});
+  await selectChartStyle(page,'range-bars');
+  await rangeSize(4);
+  const rangeSettings=async()=>(await call('/workspace')).panes.slice(0,2).map(p=>[p.chart_type,p.range_bar_size]);
+  const expectedRanges=[['range-bars',0.5],['range-bars',4]];
+  await expect.poll(rangeSettings).toEqual(expectedRanges);
+  await app.close();await launch();
+  await expect(pane('1').locator('.legend-title')).toContainText('Range Bars · Close · 4 · Provider time');
+  await expect(pane().locator('.legend-title')).toContainText('Range Bars · Close · 0.5 · Provider time');
+  assert.deepEqual(await rangeSettings(),expectedRanges);
+  assert.deepEqual(await readRanges(),ranges);
+  assert.deepEqual((await renkoPane()).drawing_sets,rangeDrawings);
   assert.deepEqual(errors,[]);
   await writeFile(join(output,'native-check.json'),JSON.stringify({reports,collision,range:firstRange,styleRequests:0,errors},null,2));
-  console.log('PASS 18 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
+  console.log('PASS 19 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
 }finally{
   await app?.close();
 }

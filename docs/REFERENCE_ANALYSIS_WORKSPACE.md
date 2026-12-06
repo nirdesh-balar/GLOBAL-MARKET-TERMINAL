@@ -2,6 +2,18 @@
 
 The supplied recording runs from 00:00 to 07:20.66. The review follows that recording and its companion inventory. The baseline is `f443413b9f7741854b0eece57c7606dff1a11fc1`, the main revision that integrated the Watchlist refresh correction. Reference frames, local screenshots, and the disposable profile stay outside tracked source.
 
+## Range Bars on provider time
+
+Select **Calculated → Range Bars**. Set the range independently in each pane under Chart settings → Symbol. The default is one instrument price unit. The supported interval is greater than zero through one trillion.
+
+The first eligible completed provider close seeds the working bar. Each later eligible close extends its observed extremes. An upward completion occurs at the working low plus the configured range. A downward completion occurs at the working high minus the range. The threshold becomes the next open. Any remaining displacement can complete more bars or extend the unfinished bar. Calculations use integer arithmetic on canonical decimal prices. Every completed high–low span is exactly the configured range in decimal arithmetic. Rendering converts each endpoint once to the nearest binary64 chart price. The projection reports an error if both extremes round to the same chart price, or if history exceeds 100,000 observations or 50,000 completed bars.
+
+For a range of 4, closes of 100 and 103 leave a working bar. The next close of 99 completes OHLC (100, 103, 99, 99). A following close of 109 completes 99–103 and 103–107 and leaves a working bar from 107 to 109.
+
+Filled candles show completed calculated OHLC. Dashed outlines show the working bar after that source observation. A new flat working bar at an exact completion shares the completed bar’s endpoint. Multiple completions occupy small adjacent slots within the confirming candle’s time column. Zooming in helps distinguish dense groups. These synthetic levels approximate displacement between observed closes. They do not establish actual trades or an intrabar price path.
+
+The calculation carries across session boundaries and price gaps, using the next eligible close. An unresolved candle completion suspends updates until reconciliation. Choosing another source timeframe changes the observations. Changing the start of the loaded history can change the seed and all subsequent bars. Crosshair, Data Window, indicators, Volume, benchmarks, alerts and drawings continue to use provider OHLCV and timestamps. Synthetic bars have no allocated volume.
+
 ## Point & Figure on provider time
 
 Choose **Calculated → Point & Figure**. In Chart Settings → Symbol, each pane saves its box size in instrument price units (default 1, maximum 1 trillion) and its whole-number reversal count (default 3, range 1–50,000). The first eligible completed close anchors the grid. A full box starts a column. Subsequent closes extend that column by whole boxes. A move in the opposite direction must reach the reversal count to start the next column.
@@ -18,7 +30,7 @@ The projection uses decimal grid arithmetic and the existing in-memory candle hi
 | --- | --- | --- |
 | 00:04–00:17 | Symbol Search opens and shows NIFTY matches and market categories | The shared directory dialog uses a single scrolling category strip and preserves canonical identity and keyboard selection. |
 | 00:21–00:40 | Compare Symbol opens and a comparison line appears beside the candles | Removed from GMT in the 2026-11-27 correction. Native percentage mode for the primary instrument remains available. |
-| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Module A3 adds Renko as the sixteenth. Module A4 adds Kagi as the seventeenth. Module A5 adds Point & Figure as the eighteenth. Seeing a label in the recording did not verify its construction. |
+| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Module A3 adds Renko as the sixteenth. Module A4 adds Kagi as the seventeenth. Module A5 adds Point & Figure as the eighteenth. Module A6 adds Range Bars as the nineteenth. Seeing a label in the recording did not verify its construction. |
 | 01:17–01:29 | Indicator browser opens and applies a 52-week high/low tool | GMT keeps its existing indicators and adds search, category browsing, Favorites and Recently Used. |
 | 01:52–02:56 | Favorites, My Scripts, alert dialog and script category labels are visible | GMT adds a typed local library with Indicators, Analytical Rules and Libraries, plus the existing local alert workflow. |
 | 03:02–03:38 | The editor displays RSI and smoothing parameters and a study appears on the chart | GMT's original recipe supports RSI with EMA and WMA smoothing. The recording shows RSI 9, EMA 3 and WMA 21. The complete original source and its behavior were unavailable. |

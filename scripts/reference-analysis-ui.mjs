@@ -66,6 +66,7 @@ try{
     'renko',
     'kagi',
     'point-and-figure',
+    'range-bars',
   ]);
   const studyBefore=await canvas().getAttribute('data-study-series');
   for(const name of types){

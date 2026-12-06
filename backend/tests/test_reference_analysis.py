@@ -63,7 +63,7 @@ def test_study_alert_requires_completed_candles_and_uses_local_runtime():
     assert stale['runtime']['status']=='stale' and 'trigger' not in stale
 
 
-@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles", "renko", "kagi", "point-and-figure"])
+@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles", "renko", "kagi", "point-and-figure", "range-bars"])
 def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(style):
     panes=[dict(id=str(i),symbol='AAPL',token='0') for i in range(8)]
     legacy=Workspace.model_validate({'panes':panes})
@@ -95,7 +95,7 @@ def test_point_figure_bounds_and_pane_local_workspace_settings():
                 Workspace.model_validate({'panes': [{**panes[0], field: value}, *panes[1:]]})
 
 
-@pytest.mark.parametrize(('style', 'field'), [('renko', 'renko_brick_size'), ('kagi', 'kagi_reversal_amount')])
+@pytest.mark.parametrize(('style', 'field'), [('renko', 'renko_brick_size'), ('kagi', 'kagi_reversal_amount'), ('range-bars', 'range_bar_size')])
 def test_price_unit_setting_is_pane_local_and_old_workspaces_default_to_one(style, field):
     panes = [dict(id=str(i), symbol='AAPL', token='0') for i in range(8)]
     panes[0].update(chart_type=style, **{field: 0.03125})
