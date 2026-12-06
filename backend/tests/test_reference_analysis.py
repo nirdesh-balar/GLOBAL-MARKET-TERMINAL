@@ -63,7 +63,7 @@ def test_study_alert_requires_completed_candles_and_uses_local_runtime():
     assert stale['runtime']['status']=='stale' and 'trigger' not in stale
 
 
-@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles", "renko", "kagi"])
+@pytest.mark.parametrize("style", ["line-break", "hlc-area", "volume-candles", "renko", "kagi", "point-and-figure"])
 def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(style):
     panes=[dict(id=str(i),symbol='AAPL',token='0') for i in range(8)]
     legacy=Workspace.model_validate({'panes':panes})
@@ -79,6 +79,20 @@ def test_workspace_round_trip_preserves_study_and_style_and_legacy_defaults(styl
     assert result.study_library.recent==['EMA','RSI']
     assert result.panes[0].chart_type==style
     assert result.panes[0].local_studies[0].recipe==result.local_studies[0].revisions[0].recipe
+
+
+def test_point_figure_bounds_and_pane_local_workspace_settings():
+    panes = [dict(id=str(i), symbol='AAPL', token='0') for i in range(8)]
+    panes[0].update(chart_type='point-and-figure', point_figure_box_size=0.25, point_figure_reversal_boxes=2)
+    panes[1].update(chart_type='point-and-figure', point_figure_box_size=1e12, point_figure_reversal_boxes=50_000)
+    restored = Workspace.model_validate_json(Workspace.model_validate({'panes': panes}).model_dump_json())
+    assert [(p.point_figure_box_size, p.point_figure_reversal_boxes) for p in restored.panes] == [
+        (0.25, 2), (1e12, 50_000), *[(1.0, 3)] * 6]
+    for field, invalid in [('point_figure_box_size', [0, -1, True, '1', float('inf'), float('nan'), 1e12+1]),
+                           ('point_figure_reversal_boxes', [0, -1, True, '3', 1.5, 50_001])]:
+        for value in invalid:
+            with pytest.raises(ValidationError):
+                Workspace.model_validate({'panes': [{**panes[0], field: value}, *panes[1:]]})
 
 
 @pytest.mark.parametrize(('style', 'field'), [('renko', 'renko_brick_size'), ('kagi', 'kagi_reversal_amount')])

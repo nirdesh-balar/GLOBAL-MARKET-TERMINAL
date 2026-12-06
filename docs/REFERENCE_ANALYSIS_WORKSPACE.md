@@ -2,13 +2,23 @@
 
 The supplied recording runs from 00:00 to 07:20.66. The review follows that recording and its companion inventory. The baseline is `f443413b9f7741854b0eece57c7606dff1a11fc1`, the main revision that integrated the Watchlist refresh correction. Reference frames, local screenshots, and the disposable profile stay outside tracked source.
 
+## Point & Figure on provider time
+
+Choose **Calculated → Point & Figure**. In Chart Settings → Symbol, each pane saves its box size in instrument price units (default 1, maximum 1 trillion) and its whole-number reversal count (default 3, range 1–50,000). The first eligible completed close anchors the grid. A full box starts a column. Subsequent closes extend that column by whole boxes. A move in the opposite direction must reach the reversal count to start the next column.
+
+With seed 100 and settings 1 × 3, a close at 104 prints X at 101 through 104. A close at 102 adds nothing. At 101 a new O column prints 103, 102 and 101. At 100 it extends by one O. At 103 a third column prints X at 101, 102 and 103.
+
+Each group of new marks appears at the confirming candle’s timestamp. A logical column can span several timestamps, and several marks can share one timestamp. Horizontal spacing therefore follows the provider clock. Conventional charts with one uniformly spaced slot per logical column have a different horizontal geometry. Sub-box moves and unconfirmed closes produce no marks. An unresolved completion gap suspends subsequent confirmation until reconciliation.
+
+The projection uses decimal grid arithmetic and the existing in-memory candle history. A history above 100,000 observations, more than 50,000 confirmed boxes or a grid finer than distinguishable chart prices produces an explicit error. Study inputs, Volume, crosshair, Data Window, alerts, replay and drawing anchors continue to use the provider candles.
+
 ## Stage A · Video and layout review
 
 | Time | Verified observation | GMT implementation or data boundary |
 | --- | --- | --- |
 | 00:04–00:17 | Symbol Search opens and shows NIFTY matches and market categories | The shared directory dialog uses a single scrolling category strip and preserves canonical identity and keyboard selection. |
 | 00:21–00:40 | Compare Symbol opens and a comparison line appears beside the candles | Removed from GMT in the 2026-11-27 correction. Native percentage mode for the primary instrument remains available. |
-| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Module A3 adds Renko as the sixteenth. Module A4 adds Kagi as the seventeenth. Seeing a label in the recording did not verify its construction. |
+| 00:50–01:08 | Month button hover and a menu of chart styles | The main toolbar uses the ten existing timeframe shortcuts. The original style selector enabled 13 presentations. Module A1 adds HLC Area as the fourteenth. Module A2 adds Volume Candles as the fifteenth. Module A3 adds Renko as the sixteenth. Module A4 adds Kagi as the seventeenth. Module A5 adds Point & Figure as the eighteenth. Seeing a label in the recording did not verify its construction. |
 | 01:17–01:29 | Indicator browser opens and applies a 52-week high/low tool | GMT keeps its existing indicators and adds search, category browsing, Favorites and Recently Used. |
 | 01:52–02:56 | Favorites, My Scripts, alert dialog and script category labels are visible | GMT adds a typed local library with Indicators, Analytical Rules and Libraries, plus the existing local alert workflow. |
 | 03:02–03:38 | The editor displays RSI and smoothing parameters and a study appears on the chart | GMT's original recipe supports RSI with EMA and WMA smoothing. The recording shows RSI 9, EMA 3 and WMA 21. The complete original source and its behavior were unavailable. |

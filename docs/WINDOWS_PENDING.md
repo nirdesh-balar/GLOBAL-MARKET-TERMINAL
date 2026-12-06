@@ -4,6 +4,7 @@ Use the official GitHub `main` as the shared source on native Windows 10/11 x64.
 
 | ID | Source and affected modules | State and impact | Remaining native work |
 | --- | --- | --- | --- |
+| WIN-POINT-FIGURE | Module A5 · provider-time Point & Figure | Native Windows x64 pending. | Check X/O geometry at multiple DPI settings, zoom, scales, both themes, workspace settings and fullscreen/Escape. |
 | WIN-KAGI | Module A4 · provider-time Kagi | Native Windows x64 pending. | Verify thin/thick transitions and joins at 100–200% DPI, zoom/pan and price scales, themes, chart settings, saved drawings, workspace restart and fullscreen/Escape. |
 | WIN-RENKO | Module A3 · provider-time Renko | Native Windows x64 pending. | Check brick boundaries at 100–200% DPI, both themes, settings, replay, drawing anchors, Data Window, fullscreen/Escape and workspace restore. |
 | WIN-VOLUME-CANDLES | Module A2 · Volume Candles | Native Windows x64 pending. | Check widths and OHLC fallback at 100–200% DPI, zoom and pan, both themes, historical crosshair, drawings, replay, workspace restore and native fullscreen/Escape. |

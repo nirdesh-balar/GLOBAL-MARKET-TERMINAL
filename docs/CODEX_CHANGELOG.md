@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-06 · Fixed-box Point & Figure
+
+Add the eighteenth chart style after Kagi. Completed closes add X or O marks on a decimal grid. Each pane saves its box size and reversal count. Numerical regressions cover same-column continuation, reversals, replay and revised candles. The chart menu and Stage 67F native checks cover settings, drawings, themes, restart and mixed layouts.
+
 ## 2026-12-05 · Fixed-reversal Kagi
 
 Add Kagi after Renko in the Calculated menu. Each pane saves its own reversal amount. The provider-time series splits thickness at confirmed shoulder and waist crossings, drawing from reconciled candle closes. The chart-menu and Stage 67F checks exercise the new style alongside the existing inventory.
