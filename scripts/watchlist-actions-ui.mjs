@@ -40,6 +40,12 @@ try {
     w.watchlists.push(fav);
   }
   fav.items = sampleItems;
+  const chart = w.panes[0];
+  assert.ok(chart.indicators.length > 0);
+  chart.drawing_sets[chart.canonical_id + '/' + chart.timeframe] = [{
+    id: 'watchlist-recovery-line', kind: 'horizontal', version: 2,
+    anchors: [{time: 1704067200, price: 100}], color: '#f4bd61', width: 1, params: {},
+  }];
   w.active_watchlist = 'favourites';
   w.sidebar.sort = 'manual';
   await request('/workspace', 'PUT', w);
@@ -284,11 +290,17 @@ try {
   await sidebar.getByRole('button',{name:'Indices & ETFs'}).click();
   await expect(rowFor(index.canonical_id).getByRole('button',{name:/Move (up|down)/})).toHaveCount(2);
   for (const direction of ['up','down']) await expect(rowFor(index.canonical_id).getByRole('button',{name:new RegExp('Move '+direction)})).toBeDisabled();
-  // Real concurrent writer advances the backend revision while the UI is sorted.
+  // The two unavailable GMTTEST listings tie on LAST, so their saved order
+  // breaks the tie inside the Stocks group. Other slots stay filtered or hidden.
+  await query.fill('GMTTEST');
+  const activePane = page.locator('.chart-pane.active:visible');
+  const activePaneId = await activePane.getAttribute('data-testid');
   await page.getByLabel('Sort by Last Price',{exact:true}).click();
   await settled();
   const prior=await request('/workspace');
-  const beforeFailure=await order();
+  assert.equal(prior.sidebar.sort, 'price_desc');
+  const beforeFailure = [twin2.canonical_id, twin1.canonical_id];
+  await expect.poll(order).toEqual(beforeFailure);
   await app.evaluate(()=>{
     const fetchBefore=globalThis.fetch;
     globalThis.fetch=async(input,options)=>{
@@ -308,15 +320,51 @@ try {
   assert.deepEqual(await storedOrder(mixed),mixedExpected);
   assert.equal((await request('/workspace')).sidebar.sort,prior.sidebar.sort);
   await settled();
-  const external=[...mixedExpected].reverse();
-  await request('/api/watchlists/mutate','POST',{action:'reorder',id:mixed,order:external,revision:prior.watchlist_revision});
+  await expect(page.getByLabel('Sort by Last Price', {exact:true}).locator('.sort-arrow')).toHaveText('▼');
+  assert.equal((await request('/workspace')).watchlist_revision, prior.watchlist_revision);
+  console.log('PASS watchlist write failure: saved and visible canonical order, revision and LAST sort preserved.');
+
+  // A second writer removes a stock and reverses the surviving membership.
+  const removal = await request('/api/watchlists/mutate','POST',{
+    action:'remove', id:mixed, instrument:c.canonical_id, revision:prior.watchlist_revision,
+  });
+  const external = [twin1, twin2, b, index, a].map(row => row.canonical_id);
+  const writer = await request('/api/watchlists/mutate','POST',{
+    action:'reorder', id:mixed, order:external, revision:removal.watchlist_revision,
+  });
   const stockRow=rowFor(twin1.canonical_id);
   await stockRow.hover();
   await stockRow.locator('.watch-row-actions button[aria-label^="Move "]:enabled').first().click();
   await expect(sidebar.locator('.status-text')).toContainText(/changed|reload|conflict/i);
   assert.deepEqual(await storedOrder(mixed),external);
   await expect(sidebar.locator('.sort-arrow')).toHaveCount(1);
+  await expect.poll(order).toEqual([twin1.canonical_id, twin2.canonical_id]);
+  await expect(page.getByLabel('Sort by Last Price', {exact:true}).locator('.sort-arrow')).toHaveText('▼');
   await settled();
+  const reconciled = await request('/workspace');
+  assert.equal(reconciled.watchlist_revision, writer.watchlist_revision);
+  assert.equal(reconciled.sidebar.sort, prior.sidebar.sort);
+  await query.fill('');
+  await expect.poll(async () => (await order()).sort()).toEqual(
+    [a, index, twin1, twin2].map(row => row.canonical_id).sort());
+  assert.equal((await order())[0], index.canonical_id);
+  console.log('PASS watchlist revision conflict: external membership and order persisted; UI reconciled under LAST sort and grouping.');
+
+  await query.fill('GMTTEST');
+  await expect.poll(order).toEqual([twin1.canonical_id, twin2.canonical_id]);
+  await clickArrow(twin1.canonical_id, 'down');
+  const recovered = [twin2, twin1, b, index, a].map(row => row.canonical_id);
+  await expect.poll(() => storedOrder(mixed)).toEqual(recovered);
+  await expect.poll(order).toEqual([twin2.canonical_id, twin1.canonical_id]);
+  await expect(sidebar.locator('.sort-arrow')).toHaveCount(0);
+  await settled();
+  const afterRecovery = await request('/workspace');
+  assert.equal(afterRecovery.watchlist_revision, writer.watchlist_revision + 1);
+  assert.equal(afterRecovery.sidebar.sort, 'manual');
+  assert.deepEqual(afterRecovery.panes, originalPanes);
+  await expect(activePane).toHaveAttribute('data-testid', activePaneId);
+  console.log('PASS watchlist next reorder: refreshed revision committed once; active chart, indicators and drawing preserved.');
+  await query.fill('');
   await chooseWatchlist(page,'scroll-check');
   await expect(rows).toHaveCount(longItems.length);
   const scrollArea=page.getByTestId('watchlist-rows');
