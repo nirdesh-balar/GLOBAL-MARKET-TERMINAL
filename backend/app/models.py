@@ -426,7 +426,8 @@ class Pane(SymbolEntry):
     auto_follow:bool=True
     id:str=Field(max_length=40)
     timeframe:Timeframe='1d'
-    chart_type:Literal['candles','line','area','hlc-area','bars','hlc-bars','hollow','volume-candles','high-low','markers','steps','baseline','columns','heikin-ashi','line-break','renko','kagi','point-and-figure']='candles'
+    chart_type:Literal['candles','line','area','hlc-area','bars','hlc-bars','hollow','volume-candles','high-low','markers','steps','baseline','columns','heikin-ashi','line-break','renko','kagi','point-and-figure','range-bars']='candles'
+    range_bar_size:float=Field(default=1.0, gt=0, le=1e12, allow_inf_nan=False, strict=True)
     point_figure_box_size:float=Field(default=1.0, gt=0, le=1e12, allow_inf_nan=False, strict=True)
     point_figure_reversal_boxes:int=Field(default=3, ge=1, le=50_000, strict=True)
     kagi_reversal_amount:float=Field(default=1.0, gt=0, allow_inf_nan=False, strict=True)
