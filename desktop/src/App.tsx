@@ -147,7 +147,19 @@ export default function App(){
   const changeWatchlists=(path:string,op:WatchlistMutation|ImportCommit)=>{
     if(savePending.current)flushWorkspace();
     return enqueue(async()=>{
-      const result=await api<WatchlistResult>(path,'POST',{...op,revision:watchlistState.current?.watchlist_revision||0});
+      const result=await api<WatchlistResult>(path,'POST',{...op,revision:watchlistState.current?.watchlist_revision||0}).catch(async error=>{
+        if ('action' in op && op.action==='reorder') {
+          const latest=await api<Workspace>('/workspace');
+          const lists={watchlists:latest.watchlists,watchlist_revision:latest.watchlist_revision};
+          watchlistState.current=lists;
+          setWorkspace(w=>{
+            if (!w) return w;
+            const sameList=w.active_watchlist===op.id && latest.active_watchlist===op.id;
+            return {...w,...lists,sidebar:sameList ? {...w.sidebar,sort:latest.sidebar.sort} : w.sidebar};
+          });
+        }
+        throw error;
+      });
       watchlistState.current={watchlists:result.watchlists,watchlist_revision:result.watchlist_revision};
       setWorkspace(w=>{
         if(!w)return w;
@@ -166,7 +178,7 @@ export default function App(){
           (op.action==='delete'&&w.active_watchlist===op.id);
         return {...w,watchlists:result.watchlists,watchlist_revision:result.watchlist_revision,
           active_watchlist:selectResult?result.active_watchlist:w.active_watchlist,
-          sidebar:{...w.sidebar,groups},hidden_symbols};
+          sidebar:{...w.sidebar,groups,sort:'action' in op && op.action==='reorder' && op.manual_order && w.active_watchlist===op.id ? 'manual' : w.sidebar.sort},hidden_symbols};
       });
       return result;
     });
