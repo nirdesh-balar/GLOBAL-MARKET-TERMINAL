@@ -82,7 +82,7 @@ export function IntervalToolbar({value, favorites = frames, onSelect, onFavorite
               onClick={() => onFavorites(frames.filter(item => item === frame ? !favorite : favorites.includes(item)))}>
               <Star size={15} fill={favorite ? 'currentColor' : 'none'}/>
             </button>
-          </>;
+          </div>;
         })}
       </section>)}
     </div>
