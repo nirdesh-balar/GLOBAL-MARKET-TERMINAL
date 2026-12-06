@@ -219,9 +219,23 @@ try {
 
   await idle();
   const beforeAdd = await history();
+  // The global manager targets the selected chart. Both charts have restored history,
+  // but only the index should retain its Volume instance after restart.
+  await expect(legend('0')).toHaveCount(0);
+  await canvas('1').click({ position: { x: 180, y: 125 } });
+  await expect(page.getByTestId('pane-1')).toHaveClass(/\bactive\b/);
+  await showManager();
+  const addVolume = button('Add Volume', manager());
+  await expect(addVolume).toBeDisabled();
+  await expect(addVolume).toHaveAttribute('title', 'Volume is already on this chart');
+  await button('Close indicators').click();
+  await canvas('0').click({ position: { x: 180, y: 125 } });
+  await expect(page.getByTestId('pane-0')).toHaveClass(/\bactive\b/);
   await showManager();
   await manager().getByRole('textbox', { name: 'Search indicators' }).fill('Volume');
-  await button('Add Volume', manager()).click();
+  await expect(addVolume).toHaveAttribute('title', 'Add Volume to chart 1');
+  await expect(addVolume).toBeEnabled();
+  await addVolume.click();
   await expect(button('Add Volume', manager())).toBeDisabled();
   await button('Recently Used', manager()).click();
   await expect(button('Add Volume', manager())).toBeDisabled();
