@@ -1,5 +1,5 @@
 from .study_recipes import LocalStudy, PineScript, StudyRecipe
-from typing import Literal
+from typing import Literal, get_args
 from pydantic import BaseModel,Field,model_validator,field_validator,ConfigDict,ValidationError
 Timeframe=Literal['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y']
 IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX']
@@ -534,6 +534,15 @@ class StudyLibrary(BaseModel):
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
+    favorite_intervals: list[Timeframe] = Field(default_factory=lambda: list(get_args(Timeframe)), max_length=len(get_args(Timeframe)))
+
+    @field_validator('favorite_intervals')
+    @classmethod
+    def unique_favorite_intervals(cls, values: list[Timeframe]) -> list[Timeframe]:
+        if len(values) != len(set(values)):
+            raise ValueError('Favorite intervals must be unique')
+        return values
+
     local_studies:list[LocalStudy]=Field(default_factory=list,max_length=20)
     pine_scripts: list[PineScript] = Field(default_factory=list, max_length=20)
     study_library:StudyLibrary=Field(default_factory=StudyLibrary)

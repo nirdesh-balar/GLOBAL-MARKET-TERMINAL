@@ -1,0 +1,43 @@
+.terminal-header .interval-trigger {
+  anchor-name: --gmt-interval-trigger;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 24px;
+  justify-content: center;
+}
+.terminal-header .interval-popover {
+  position: fixed;
+  position-anchor: --gmt-interval-trigger;
+  inset: auto;
+  top: calc(anchor(bottom) + 4px);
+  left: clamp(8px, anchor(left), calc(100vw - 216px));
+  width: min(208px, calc(100vw - 16px));
+  max-height: min(460px, calc(100dvh - 72px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 6px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  box-shadow: 0 6px 20px #0003;
+}
+.interval-popover h3 {
+  margin: 4px 6px 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.interval-row { display: flex; align-items: center; }
+.terminal-header .interval-row button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 7px;
+}
+.interval-row [data-column="interval"] { flex: 1; }
+.terminal-header .interval-row [aria-pressed="true"] { color: var(--accent, #ffa653); }
+.interval-row button:focus-visible { outline: 2px solid var(--accent, #ffa653); outline-offset: -2px; }

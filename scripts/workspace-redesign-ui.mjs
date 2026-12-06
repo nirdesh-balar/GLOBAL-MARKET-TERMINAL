@@ -43,7 +43,7 @@ try {
   const historyStatus = () => page.evaluate(() => window.terminal.request('/api/history/status'));
   await ready();
   const toolbar = page.locator('.terminal-header');
-  await expect(toolbar.getByLabel('Active timeframe menu')).toHaveCount(0);
+  await expect(toolbar.getByRole('button', {name:'Active timeframe menu', exact:true})).toBeVisible();
   await expect(toolbar.getByLabel('Create alert from active chart')).toHaveCount(0);
   const indicatorsButton = toolbar.getByRole('button', { name: 'Indicators', exact: true });
   await expect(indicatorsButton).toHaveAttribute('title', 'Indicators');

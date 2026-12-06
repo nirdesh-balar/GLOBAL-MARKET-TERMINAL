@@ -8,7 +8,7 @@ import type { Pane, Workspace } from '../types';
 import { useFlags } from '../flags/useFlags';
 import { FlagIcon } from './FlagIcon';
 import { ColorFlagPicker } from './ColorFlagPicker';
-import { frames, timeframeLabel } from '../charts/TimeframeSelector';
+import { IntervalToolbar } from '../charts/IntervalToolbar';
 
 export function command(id: string, action: string, value?: unknown) {
   window.dispatchEvent(new CustomEvent('terminal-command', { detail: { id, action, value } }));
@@ -21,6 +21,7 @@ interface HeaderProps {
   onSearch: () => void;
   onDiagnostics: () => void;
   onChange: (value: Partial<Pane>) => void;
+  onFavoriteIntervals: (values: NonNullable<Workspace['favorite_intervals']>) => void;
   onIndicators: () => void;
   onLayoutMenu: () => void;
   onLayout: (n: Workspace['layout']) => void;
@@ -38,7 +39,7 @@ interface HeaderProps {
 }
 
 export function TerminalHeader({
-  workspace, pane, layoutMenu, onSearch, onDiagnostics, onChange, onIndicators, onLayoutMenu,
+  workspace, pane, layoutMenu, onSearch, onDiagnostics, onChange, onFavoriteIntervals, onIndicators, onLayoutMenu,
   onLayout, onTheme, onSettings, onChartSettings, onSync, focused,
   nativeState, onNativeFullscreen, onFocus, onSave, saveStatus, onData,
 }: HeaderProps) {
@@ -85,11 +86,8 @@ export function TerminalHeader({
       {headerPicker && <ColorFlagPicker symbolName={pane.symbol} currentColor={flagColor} position={headerPicker}
         onSelectColor={col => void assignFlag(pane, col)} onRemoveFlag={() => void removeFlag(cid)} onClose={() => setHeaderPicker(null)} />}
       <div className="toolbar-divider" />
-      <div className="timeframe-toolbar">
-        {frames.map(interval => <button key={interval} aria-label={`Active timeframe ${interval}`}
-          aria-pressed={pane.timeframe === interval} className={pane.timeframe === interval ? 'selected' : ''}
-          onClick={() => onChange({ timeframe: interval })}>{timeframeLabel(interval)}</button>)}
-      </div>
+      <IntervalToolbar key={pane.id} value={pane.timeframe} favorites={workspace.favorite_intervals}
+        onSelect={timeframe => onChange({timeframe})} onFavorites={onFavoriteIntervals} />
       <ChartTypeMenu label="Active chart type" scope={pane.id} value={pane.chart_type} onChange={chart_type=>onChange({chart_type})}/>
       <button className="header-indicators" aria-label="Indicators" title="Indicators" onClick={onIndicators}>
         <SlidersHorizontal size={15} />

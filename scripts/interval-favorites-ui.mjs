@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import {mkdir, mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
+
+const frames = ['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y'];
+const profile = await mkdtemp(join(tmpdir(), 'gmt-interval-favorites-'));
+const shots = 'test-results/interval-favorites';
+const errors = [];
+let app, page;
+const button = name => page.getByRole('button', {name, exact:true});
+const menu = () => page.getByRole('dialog', {name:'Chart intervals'});
+const trigger = () => button('Active timeframe menu');
+const star = frame => button('Favorite interval ' + frame);
+const pick = frame => button('Select ' + frame + ' interval');
+const quick = frame => button('Active timeframe ' + frame);
+const canvas = id => page.getByTestId('pane-' + id).locator('.chart-canvas');
+const request = path => page.evaluate(path => window.terminal.request(path), path);
+const workspace = () => request('/workspace');
+const savedFavorites = async () => (await workspace()).favorite_intervals;
+async function launch() {
+  app = await _electron.launch({executablePath:sourceElectron,args:['.'],env:{
+    ...process.env, IMT_TEST_DATA_DIR:profile, IMT_UI_FIXTURE:'1', IMT_OFFLINE:'1',
+  }});
+  page = await app.firstWindow();
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setViewportSize({width:1440,height:850});
+  await expect(canvas('0')).toHaveAttribute('data-rendered-bars', /^[1-9]/, {timeout:45000});
+}
+try {
+  await mkdir(shots, {recursive:true});
+  await launch();
+  await expect.poll(savedFavorites).toEqual(frames);
+  for (const frame of frames) await expect(quick(frame)).toBeVisible();
+  await button('Chart layout').click();
+  await button('Layout 2').click();
+  await expect(canvas('1')).toHaveAttribute('data-rendered-bars', /^[1-9]/, {timeout:45000});
+  await canvas('1').click({position:{x:110,y:100}});
+  await expect(page.getByTestId('pane-1')).toHaveClass(/\bactive\b/);
+  const before = await workspace();
+  const requests = (await request('/api/history/status')).provider_requests;
+  const creations = await page.locator('.chart-canvas').evaluateAll(nodes => nodes.map(n => n.dataset.chartCreations));
+  await trigger().focus();
+  await trigger().press('ArrowDown');
+  await expect(pick(before.panes[1].timeframe)).toBeFocused();
+  assert.deepEqual(await menu().getByRole('heading').allTextContents(), ['Minutes','Hours','Days','Weeks','Months','Years']);
+  assert.deepEqual(await menu().locator('[data-column="interval"]').allTextContents(), ['1m','5m','15m','30m','1h','4h','1D','1W','1M','1Y']);
+  await pick(before.panes[1].timeframe).press('Home');
+  await expect(pick('1m')).toBeFocused();
+  await pick('1m').press('Tab');
+  await expect(star('1m')).toBeFocused();
+  await star('1m').press('Space');
+  await expect(star('1m')).toHaveAttribute('aria-pressed', 'false');
+  await page.screenshot({path:join(shots,'dark-menu.png')});
+  await star('1m').press('Escape');
+  await expect(trigger()).toBeFocused();
+  await expect(menu()).toHaveCount(0);
+  await expect(quick('1m')).toHaveCount(0);
+  await trigger().click();
+  for (const frame of frames.slice(1)) await star(frame).click();
+  await expect.poll(savedFavorites).toEqual([]);
+  await expect(page.locator('.timeframe-toolbar [aria-label^="Active timeframe "][aria-pressed]')).toHaveCount(0);
+  assert.deepEqual((await workspace()).panes, before.panes);
+  assert.deepEqual((await workspace()).watchlists, before.watchlists);
+  assert.equal((await request('/api/history/status')).provider_requests, requests);
+  assert.deepEqual(await page.locator('.chart-canvas').evaluateAll(nodes => nodes.map(n => n.dataset.chartCreations)), creations);
+  // An unpinned interval is still selectable. The other chart keeps its original interval.
+  await pick('5m').click();
+  await expect.poll(async () => (await workspace()).panes[1].timeframe).toBe('5m');
+  await expect(trigger()).toHaveText('5m');
+  const after = await workspace();
+  assert.deepEqual(after.panes, before.panes.map((p,i) => i === 1 ? {...p,timeframe:'5m'} : p));
+  await expect.poll(savedFavorites).toEqual([]);
+  await app.close();
+  await launch();
+  await expect.poll(savedFavorites).toEqual([]);
+  assert.equal((await workspace()).panes[1].timeframe, '5m');
+  await button('Toggle theme').click();
+  await trigger().click();
+  await star('1M').click();
+  await star('1m').click();
+  await expect.poll(savedFavorites).toEqual(['1m','1M']);
+  await page.screenshot({path:join(shots,'light-menu.png')});
+  await canvas('0').click({position:{x:130,y:120}});
+  await expect(menu()).toHaveCount(0);
+  await quick('1M').click();
+  await expect.poll(async () => (await workspace()).panes[0].timeframe).toBe('1M');
+  assert.equal((await workspace()).panes[1].timeframe, '5m');
+  await app.close();
+  await launch();
+  await expect(quick('1m')).toBeVisible();
+  await expect(quick('1M')).toBeVisible();
+  await expect(quick('1d')).toHaveCount(0);
+  await expect.poll(savedFavorites).toEqual(['1m','1M']);
+  assert.deepEqual(errors, []);
+  console.log('PASS grouped intervals, keyboard, focused pane, independent favorites, empty and custom favorites after restart, zero extra provider requests or chart creations when editing favorites.');
+} finally {
+  await app?.close();
+  await rm(profile, {recursive:true,force:true});
+}

@@ -153,3 +153,20 @@ def test_volume_rejects_invalid_pane_positions(position):
     with pytest.raises(ValidationError, match='Volume pane position'):
         Pane.model_validate({'id': '0', 'symbol': 'TCS-EQ', 'token': '0',
                              'volume_settings': {'version': 2, 'position': position}})
+
+
+def test_workspace_interval_favorites_preserve_legacy_and_empty():
+    legacy = Workspace.model_validate({'panes': []})
+    assert legacy.favorite_intervals == ['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y']
+    for favorites in ([], ['5m', '1M']):
+        edited = Workspace.model_validate({**legacy.model_dump(), 'favorite_intervals': favorites})
+        assert Workspace.model_validate_json(edited.model_dump_json()).favorite_intervals == favorites
+        assert edited.panes == legacy.panes
+
+
+@pytest.mark.parametrize('favorites', [['1m', '1m'], ['2h'], ['1s']])
+def test_workspace_rejects_invalid_interval_favorites(favorites):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match='favorite_intervals'):
+        Workspace.model_validate({'panes': [], 'favorite_intervals': favorites})

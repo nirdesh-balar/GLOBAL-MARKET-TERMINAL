@@ -64,7 +64,7 @@ try {
   const stored = await workspace();
   assert.ok(!('comparisons' in stored.panes[0]));
   await expect(button('Compare Symbol')).toHaveCount(0);
-  await expect(page.getByLabel('Grouped intervals')).toHaveCount(0);
+  await expect(button('Active timeframe menu')).toBeVisible();
   await expect(page.locator('.timeframe-toolbar button')).toHaveCount(10);
 
   await searchIndex('IN Indices', 'NIFTY 50', '^NSEI', nifty, 'Meta+k');
