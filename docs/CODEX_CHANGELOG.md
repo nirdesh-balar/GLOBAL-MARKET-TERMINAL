@@ -301,3 +301,7 @@ In prior matched Apple Silicon tests, Phase 0 measured 760, 782 and 800 ms, and 
 - Simplified Symbol Search to compact rows with favorites and searchable market tabs. Index Details remains available from Search indices. Colored flags continue through the chart header and Watchlists.
 - Rebuilt Indicator Library navigation with Technicals, Favorites, Recently Used and My Scripts. Existing study settings and presets are available under Active indicators.
 - Added the bounded Pine-compatible source editor, chart plots and conditional fills, with local source revisions and legacy typed study recovery. See [supported syntax and native verification](PINE_COMPATIBLE_EDITOR.md).
+
+### A7.2 chart toolbar
+
+The existing header exposes Indicators and analytical price alerts by name. At narrow widths, PNG export moves to More chart options. The same overflow includes a keyboard-accessible shortcut reference for macOS and Windows. The regression covers pane routing, header geometry, focus restoration and presentation-only history and chart creation counts.

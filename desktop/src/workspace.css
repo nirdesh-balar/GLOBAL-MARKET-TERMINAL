@@ -600,3 +600,30 @@
 .volume-legend-readout { display: inline-flex; flex: 1; min-width: 0; align-items: baseline; gap: 5px; }
 .volume-legend-readout [data-study-output] { overflow: hidden; text-overflow: ellipsis; }
 .volume-legend-readout .study-legend-name { flex-shrink: 0; }
+
+.terminal-shell .terminal-header .header-indicators,
+.terminal-shell .terminal-header .header-alert { display: inline-flex; align-items: center; gap: 5px; }
+.terminal-shell .tool-more-panel { max-height: calc(100dvh - 85px); overflow-y: auto; }
+.chart-shortcuts {
+  width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
+  padding: 0; margin: auto; white-space: normal; color: var(--text); background: var(--panel);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 48px #0005;
+}
+.chart-shortcuts[open] { display: flex; flex-direction: column; }
+.chart-shortcuts::backdrop { background: #070b1380; }
+.chart-shortcuts > header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.chart-shortcuts h2 { margin: 0; font-size: 16px; }
+.shortcut-list { overflow-y: auto; padding: 4px 16px 16px; }
+.shortcut-list table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12px; }
+.shortcut-list th, .shortcut-list td { padding: 4px; }
+.shortcut-list [scope=row] { font-weight: normal; }
+.shortcut-list [scope=rowgroup] { color: var(--workspace-accent); border-top: 1px solid var(--border); padding-top: 11px; }
+.shortcut-list thead { color: var(--muted); }
+.shortcut-list kbd { font: inherit; white-space: nowrap; }
+@media (max-width: 960px) {
+  .terminal-shell .header-indicators span, .terminal-shell .header-alert span { display: none; }
+}
+@media (max-width: 780px) {
+  .terminal-shell .timeframe-toolbar { display: none; }
+  .terminal-shell .terminal-header { overflow: visible; }
+}

@@ -7,7 +7,7 @@ const calculations=['release-unit.mjs','alerts-stage6-notifications.mjs','macos-
 const interactions=['release-ui.mjs','replay-series-lifecycle-ui.mjs','providers-stage67-ui.mjs','refresh-stage66-ui.mjs','smoke.mjs','watchlist-ui.mjs','global-ui.mjs','terminal-ui.mjs','drawing-stage1-ui.mjs','drawing-stage2-ui.mjs','drawing-stage3-ui.mjs','drawing-stage4-ui.mjs','drawing-stage4-future-ui.mjs','screener-stage5-ui.mjs','alerts-stage6-ui.mjs','watchlists-stage65-files.mjs','watchlists-stage65-ui.mjs','refresh-stage66-viewport.mjs','hyperliquid-stage67b-ui.mjs','streams-stage67c-ui.mjs','analysis-stage67d-ui.mjs','analysis-stage67d-navigation.mjs','trend-stage67e1-ui.mjs','momentum-stage67e2-settings.mjs','momentum-stage67e2-ui.mjs','volume-stage67e3a-ui.mjs','custom-stage67e3b-ui.mjs','layout-stage67f-ui.mjs','cleanup-stage67e11-ui.mjs','drawing-stage7-live-gesture.mjs','lifecycle-stage7-ui.mjs','chart-grid-ui.mjs','order-flow-ui.mjs','study-pane-resize-ui.mjs','study-legend-ui.mjs','watchlist-panel-ui.mjs','watchlist-management-ui.mjs','symbol-search-ui.mjs'];
 interactions.push('watchlist-refresh-race-ui.mjs');
 interactions.push('watchlist-actions-ui.mjs');
-interactions.push('interval-favorites-ui.mjs');
+interactions.push('interval-favorites-ui.mjs', 'toolbar-polish-ui.mjs');
 calculations.push('reference-analysis-math.mjs', 'volume-candles-math.mjs', 'renko-math.mjs', 'kagi-math.mjs', 'point-and-figure-math.mjs', 'range-bars-math.mjs', 'candle-revision-unit.mjs', 'benchmark-revision-unit.mjs');
 interactions.push('reference-analysis-ui.mjs');
 interactions.push('index-chart-ui.mjs');

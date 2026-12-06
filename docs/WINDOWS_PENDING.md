@@ -48,3 +48,5 @@ Stage 2A adds read-only Performance diagnostics in Settings and reuses the chart
 Native Windows x64 verification for A7.1 is pending. In a disposable watchlist, switch from LAST to Manual with a row arrow, repeat with Ctrl+Shift+Arrow, check hit targets at native DPI, and reopen the app to verify order and active chart.
 
 Grouped interval menu and favorites await native Windows x64 verification. Check keyboard focus, menu positioning at display scaling, independent chart intervals and persistence after restart in a disposable profile.
+
+A7.2 requires native Windows x64 verification of single-row hit targets with display scaling, narrow-window PNG overflow, keyboard navigation and focus restoration, the Windows shortcut column, and F11 entry and exit.
