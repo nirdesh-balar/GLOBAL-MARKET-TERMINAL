@@ -11,7 +11,7 @@ const env={...process.env,IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_HYPER
 const styles=[
   ['bars','Bar'],['candles','Candlestick'],['hollow','Candlestick'],['volume-candles','Custom'],['hlc-bars','Bar'],
   ['line','Line'],['markers','Line'],['steps','Line'],['area','Area'],['hlc-area','Custom'],['baseline','Baseline'],
-  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],['kagi','Custom'],
+  ['columns','Histogram'],['high-low','Candlestick'],['heikin-ashi','Candlestick'],['line-break','Candlestick'],['renko','Custom'],['kagi','Custom'],['point-and-figure','Custom'],
 ];
 const errors=[];
 let app,page;
@@ -485,9 +485,86 @@ try{
   assert.equal((await renkoPane()).kagi_reversal_amount,0.5);
   assert.deepEqual((await renkoPane()).drawing_sets,kagiDrawings);
   assert.deepEqual(await kagiRows(),confirmed);
+
+  await selectChartStyle(page,'candles');
+  await capture('a5-before-candles');
+  const initialStatus=await call('/api/history/status');
+  await selectChartStyle(page,'point-and-figure');
+  const figureData=()=>canvas().evaluate(n=>n.__mainSeries.data());
+  const setFigure=async(size,count)=>{
+    await button('Chart settings').click();
+    const dialog=page.getByRole('dialog',{name:'Chart settings'});
+    for(const [field,value,bad] of [['box size',size,'0'],['reversal boxes',count,'1.5']]){
+      const input=dialog.getByRole('spinbutton',{name:'Point & Figure '+field,exact:true});
+      await input.fill(bad);
+      await expect(button('Apply '+field,dialog)).toBeDisabled();
+      await input.fill(String(value));
+      await button('Apply '+field,dialog).click();
+    }
+    await button('Done',dialog).click();
+  };
+  const figureCreations=await canvas().getAttribute('data-chart-creations');
+  await setFigure(0.5,2);
+  await expect(pane().locator('.legend-title')).toContainText('Point & Figure · Close · 0.5 × 2 · Provider time');
+  const figureRows=await figureData();
+  for(const mark of ['X','O'])assert.ok(figureRows.some(p=>p.mark===mark&&p.boxes.length>0));
+  assert.deepEqual(figureRows.map(p=>[p.time,p.open,p.high,p.low,p.close,p.volume]),
+    rawOhlc.map((p,i)=>[p.time,p.open,p.high,p.low,p.close,volumeRows[i].volume]));
+  assert.equal(await canvas().getAttribute('data-chart-creations'),figureCreations);
+  await capture('a5-point-figure-light');
+  await button('Toggle theme').click();
+  await expect(page.locator('.theme-dark')).toBeVisible();
+  await capture('a5-point-figure-dark');
+  assert.deepEqual(await figureData(),figureRows);
+  await button('Data Window').click();
+  await canvas().hover({position:{x:260,y:170}});
+  const figureInspector=page.getByTestId('chart-data-window');
+  await expect(figureInspector).toContainText('Crosshair bar');
+  const figureTime=Number(await figureInspector.getAttribute('data-candle-time'));
+  const inspected=rawOhlc.find(p=>p.time===figureTime);
+  for(const field of ['open','high','low','close']){
+    const value=Number((await figureInspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
+    assert.ok(Math.abs(value-inspected[field])<=0.0051,field);
+  }
+  await button('Close Data Window').click();
+  await button('Historical replay').click();
+  await expect(canvas()).toHaveAttribute('data-replay','true');
+  const figurePrefix=await figureData();
+  assert.ok(figurePrefix.length>1&&figurePrefix.length<figureRows.length);
+  assert.deepEqual(figurePrefix.slice(0,-1),figureRows.slice(0,figurePrefix.length-1));
+  await button('Exit replay').click();
+  await expect.poll(async()=>(await figureData()).length).toBe(figureRows.length);
+  await page.getByTestId('drawing-category-lines').click();
+  await page.getByTestId('drawing-tool-horizontal').click();
+  await canvas().click({position:{x:350,y:180}});
+  await page.getByLabel('Edit selected drawing pane 0',{exact:true}).click();
+  await page.getByLabel('Drawing line style',{exact:true}).selectOption('dash');
+  await button('Done',page.getByRole('dialog',{name:'Drawing settings'})).click();
+  const priorDrawingIds=new Set(Object.values(kagiDrawings).flat().map(d=>d.id));
+  const newDrawing=sets=>Object.values(sets).flat().find(d=>!priorDrawingIds.has(d.id)&&d.dash==='dash');
+  await expect.poll(async()=>Boolean(newDrawing((await renkoPane()).drawing_sets))).toBe(true);
+  const figureDrawings=(await renkoPane()).drawing_sets;
+  assert.ok(rawOhlc.some(p=>p.time===newDrawing(figureDrawings).anchors[0].time));
+  const figureStatus=await call('/api/history/status');
+  for(const key of ['history_requests','provider_requests'])assert.equal(figureStatus[key],initialStatus[key]);
+  await button('Chart layout').click();
+  await button('Layout 2').click();
+  await expect(pane('1')).toBeVisible();
+  await canvas('1').click({position:{x:110,y:100}});
+  await selectChartStyle(page,'point-and-figure');
+  await setFigure(2,4);
+  const figureSettings=async()=>(await call('/workspace')).panes.slice(0,2).map(p=>[p.chart_type,p.point_figure_box_size,p.point_figure_reversal_boxes]);
+  const expectedSettings=[['point-and-figure',0.5,2],['point-and-figure',2,4]];
+  await expect.poll(figureSettings).toEqual(expectedSettings);
+  await app.close();await launch();
+  await expect(pane('1').locator('.legend-title')).toContainText('Point & Figure · Close · 2 × 4');
+  await expect(pane().locator('.legend-title')).toContainText('Point & Figure · Close · 0.5 × 2');
+  assert.deepEqual(await figureSettings(),expectedSettings);
+  assert.deepEqual(await figureData(),figureRows);
+  assert.deepEqual((await renkoPane()).drawing_sets,figureDrawings);
   assert.deepEqual(errors,[]);
   await writeFile(join(output,'native-check.json'),JSON.stringify({reports,collision,range:firstRange,styleRequests:0,errors},null,2));
-  console.log('PASS 17 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
+  console.log('PASS 18 real styles, anchored/scrollable menu, keyboard and outside dismissal, pane independence, replay, exact restart, source, stale and offline visibility, zero extra histories.');
 }finally{
   await app?.close();
 }
