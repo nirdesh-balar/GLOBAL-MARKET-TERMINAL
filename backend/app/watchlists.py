@@ -32,6 +32,7 @@ class Mutation(BaseModel):
     instrument:str=Field(default='',max_length=180)
     destination:str=Field(default='',max_length=80)
     move:bool=False
+    manual_order:bool=False
     order:list[str]=Field(default_factory=list,max_length=100)
     confirm:bool=False
 class Commit(CSVInput):
@@ -237,9 +238,13 @@ class Watchlists:
                 if w['active_watchlist'] == op.id:
                     w['active_watchlist'] = next((row['id'] for row in lists if row['id'] == 'stocks'), lists[0]['id'] if lists else '')
             elif op.action=='reorder':
+                if current['id'] != 'favourites' and reserved_watchlist(current):
+                    raise HTTPException(422, 'This watchlist cannot be reordered')
                 items={key(r):r for r in current['items']}
                 if len(op.order)!=len(items) or set(op.order)!=set(items):raise HTTPException(422,'Provide every current instrument exactly once')
                 current['items']=[items[k] for k in op.order]
+                if op.manual_order and w['active_watchlist'] == current['id']:
+                    sidebar['sort'] = 'manual'
             elif op.action=='remove':current['items']=[r for r in current['items'] if key(r)!=op.instrument]
             elif op.action in ('add','transfer'):
                 source=next((r for r in current['items'] if key(r)==op.instrument),None)

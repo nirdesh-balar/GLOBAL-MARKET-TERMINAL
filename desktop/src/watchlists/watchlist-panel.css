@@ -80,7 +80,22 @@
   width: var(--watch-actions-width);
   gap: 0;
 }
-.terminal-shell .professional-watchlist .watch-row-actions button { width: 12px; }
+.terminal-shell .professional-watchlist .watch-row-actions button { width: 20px; height: 24px; }
+.terminal-shell .professional-watchlist .watch-rows[data-editable="true"] {
+  --watch-actions-width: 64px;
+  --watch-columns: minmax(68px,1.3fr) minmax(54px,1.02fr) minmax(40px,.73fr) minmax(50px,.81fr);
+}
+.terminal-shell .professional-watchlist .watch-rows[data-editable="true"] .watch-row-actions { gap: 2px; }
+.terminal-shell .professional-watchlist .watch-rows:has(.migrate-btn) {
+  --watch-actions-width: 112px;
+  --watch-table-minimum: 374px;
+}
+.terminal-shell .professional-watchlist .watch-rows[data-volume="true"]:has(.migrate-btn) { --watch-table-minimum: 420px; }
+.terminal-shell .professional-watchlist .watch-row-actions .migrate-btn { width: auto; }
+.terminal-shell .professional-watchlist .watch-row-actions button:focus-visible {
+  outline: 2px solid var(--workspace-accent);
+  outline-offset: -2px;
+}
 .terminal-shell .professional-watchlist .watch-row .symbol-flag-btn,
 .terminal-shell .professional-watchlist .grid-source-choice { width: var(--watch-flag-width); height: 19px; margin: 0; }
 .terminal-shell .professional-watchlist .watch-row .unflagged { opacity: .33; }

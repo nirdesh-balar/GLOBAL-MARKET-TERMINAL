@@ -182,6 +182,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
  const triggerResort = useCallback(() => setResortEpoch(e => e + 1), []);
 
  const scrollPosRef = useRef<number>(0);
+ const reorderScroll = useRef<{ list: string; top: number; order: string[] } | null>(null);
  const anchorRef = useRef<{ id: string; offset: number } | null>(null);
 
  const lastSortRef = useRef<string>(workspace.sidebar.sort);
@@ -213,10 +214,24 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
     const hasHidden = hiddenSymbols.length > 0;
 
     const lastFetched = Math.max(0, ...Object.values(snapshots?.rows || {}).map(r => r.value?.fetched_at || 0));
-    const run = async (op: WatchlistMutation) => { if (busy) return; setBusy(true); setError(''); setNotice(''); try { await onMutate(op); setManage(false); setRemoveList(null); setMenu(null); setAutoDismissNotice('Watchlist saved', 'notice', 3000); } catch (e) { setAutoDismissError((e as Error).message); } finally { setBusy(false); } };
-    const move = (from: number, to: number) => { if (isColored || workspace.sidebar.sort !== 'manual' || to < 0 || to >= current.items.length || from === to) return; const order = current.items.map(identity); order.splice(to, 0, order.splice(from, 1)[0]); void run({ action: 'reorder', id: current.id, order }); };
+    const run = async (op: WatchlistMutation, message = 'Watchlist saved') => {
+        if (busy) return;
+        setBusy(true);
+        dismissStatus();
+        try {
+            await onMutate(op);
+            setManage(false);
+            setRemoveList(null);
+            setMenu(null);
+            if (lastWatchlistRef.current === current.id) setAutoDismissNotice(message, 'notice', 3000);
+        } catch (e) {
+            setAutoDismissError((e as Error).message);
+        } finally {
+            setBusy(false);
+        }
+    };
 
-    const baseItems = current.items.map((row, n) => ({ row, n }))
+    const baseItems = current.items.map(row => ({ row }))
         .filter(({ row }) => showHidden || !hiddenSymbols.includes(identity(row)))
         .filter(({ row }) => `${row.symbol} ${row.name} ${row.exchange} ${row.kind}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
 
@@ -261,11 +276,11 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         lastItemsKeyRef.current = itemsKey;
     }
 
-    const baseMap = new Map<string, { row: SymbolEntry; n: number }>();
+    const baseMap = new Map<string, { row: SymbolEntry }>();
     for (const item of baseItems) {
         baseMap.set(identity(item.row), item);
     }
-    const items: Array<{ row: SymbolEntry; n: number }> = [];
+    const items: typeof baseItems = [];
     for (const id of displayOrderRef.current) {
         const item = baseMap.get(id);
         if (item) {
@@ -281,6 +296,16 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         const container = rows.current;
         if (!container) return;
 
+        const pendingScroll = reorderScroll.current;
+        if (pendingScroll && pendingScroll.list === current.id && isManual &&
+            current.items.every((row, i) => identity(row) === pendingScroll.order[i])) {
+            container.scrollTop = pendingScroll.top;
+            scrollPosRef.current = container.scrollTop;
+            reorderScroll.current = null;
+            anchorRef.current = null;
+            return;
+        }
+        if (!busy) reorderScroll.current = null;
         if (anchorRef.current) {
             const anchor = anchorRef.current;
             anchorRef.current = null;
@@ -306,6 +331,54 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         ? MARKET_SECTIONS.flatMap(([id]) => collapsedGroups.includes(id) ? [] : groups.get(id)!)
         : items;
     const visiblePositions = groups ? new Map(visibleItems.map((item,index)=>[item,index])) : null;
+    // Each visible section fills only its own original slots. Hidden, filtered
+    // and collapsed rows keep their exact positions in the persisted list.
+    const memberIds = current.items.map(identity);
+    const editable = !isColored && !isMarket && new Set(memberIds).size === memberIds.length;
+    const sections = grouped && groups
+        ? MARKET_SECTIONS.filter(([key]) => !collapsedGroups.includes(key)).map(([key]) => groups.get(key)!)
+        : [items];
+    const slots = new Map<string, {section: string[]; position: number}>();
+    for (const entries of sections) {
+        const section = entries.flatMap(({row}) => {
+            const id = row.canonical_id || row.instrument_id;
+            return id && !hiddenSymbols.includes(id) ? [id] : [];
+        });
+        section.forEach((id, position) => slots.set(id, {section, position}));
+    }
+    const move = (from: string, to?: string) => {
+        const source = slots.get(from);
+        const target = to ? slots.get(to) : undefined;
+        if (!editable || busy || !source || !target || from === to || source.section !== target.section) return;
+        const moved = source.section.slice();
+        moved.splice(source.position, 1);
+        moved.splice(target.position, 0, from);
+        const order = memberIds.slice();
+        // Materialize the on-screen sort in every expanded section, then move
+        // just the requested instrument within its section.
+        const cursors = new Map<string[], number>();
+        for (const [i, id] of order.entries()) {
+            const slot = slots.get(id);
+            if (!slot) continue;
+            const sequence = slot.section === source.section ? moved : slot.section;
+            const cursor = cursors.get(sequence) ?? 0;
+            order[i] = sequence[cursor];
+            cursors.set(sequence, cursor + 1);
+        }
+        reorderScroll.current = {list:current.id, top:rows.current?.scrollTop ?? 0, order};
+        const button = document.activeElement;
+        void run({action:'reorder', id:current.id, order, manual_order:!isManual},
+            isManual ? 'Watchlist saved' : 'Moved one position · Switched to Manual order').then(() => {
+            if (lastWatchlistRef.current === current.id && document.activeElement === document.body &&
+                button instanceof HTMLElement && button.closest('[data-identity]')) {
+                rows.current?.querySelector<HTMLElement>(`[data-identity="${CSS.escape(from)}"] .watch-select`)?.focus({preventScroll:true});
+            }
+        });
+    };
+    const neighbor = (id: string, delta: number) => {
+        const slot = slots.get(id);
+        return slot?.section[slot.position + delta];
+    };
     const gridItems = groups ? MARKET_SECTIONS.flatMap(([id]) => groups.get(id)!) : items;
     const updateGroups = (collapsed?: MarketSection[]) => {
         const groups = { ...workspace.sidebar.groups };
@@ -343,7 +416,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
     const activePaneSymbol = identity(workspace.panes.find(p => p.id === active) || workspace.panes[0]);
     const openRow = (row: SymbolEntry) => onOpen(row, target === 'active' ? active : target);
 
-    const removeRow = async (row: SymbolEntry, n: number) => {
+    const removeRow = async (row: SymbolEntry) => {
         const id = identity(row);
         const isSelected = activePaneSymbol === id;
         if (isSelected) {
@@ -426,13 +499,14 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
     };
     const isModalOpen = () => Boolean(document.querySelector('[role="dialog"],[role="alertdialog"]'));
 
-    const handleKeyDown = (e: React.KeyboardEvent, rowPosition?: number, rowN?: number) => {
-        if (isFormInput(e.target) || isModalOpen()) return;
+    const handleKeyDown = (e: React.KeyboardEvent, rowPosition?: number, rowId?: string) => {
+        if (e.defaultPrevented || isFormInput(e.target) || isModalOpen()) return;
 
-        // Meta/Ctrl + Shift + ArrowUp/Down for manual custom list reordering
-        if (!isColored && !isMarket && workspace.sidebar.sort === 'manual' && rowN !== undefined && (e.metaKey || e.ctrlKey) && e.shiftKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+        // The shortcut follows the same visible neighbor as the arrow button.
+        if (editable && rowId !== undefined && (e.metaKey || e.ctrlKey) && e.shiftKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
             e.preventDefault();
-            move(rowN, rowN + (e.key === 'ArrowDown' ? 1 : -1));
+            e.stopPropagation();
+            move(rowId, neighbor(rowId, e.key === 'ArrowDown' ? 1 : -1));
             return;
         }
 
@@ -614,12 +688,12 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         .filter(Boolean).join(' · ');
  };
   const staleBefore = Date.now()/1000 - Math.max(120,(refreshPreferences?.watchlist_interval||300)*2);
- const renderRow = ({row,n}: typeof items[number], position: number) => {
+ const renderRow = ({row}: typeof items[number], position: number) => {
    const id=identity(row),quoteRow=snapshots?.rows[id];
    const rowFlagColor=flags[id]?.color;
    const rowFlagHex=rowFlagColor?FLAG_COLORS[rowFlagColor]?.hex:undefined;
    const isHidden=hiddenSymbols.includes(id);
-   return <div data-volume={workspace.sidebar.volume} data-stream-state={snapshots?.rows[id]?.stream_state} data-quote-state={snapshots?.rows[id]?.state||'idle'} data-identity={id} data-hidden={isHidden} data-flag-color={rowFlagColor||undefined} style={rowFlagHex?({'--row-flag-color':rowFlagHex} as React.CSSProperties):undefined} className={`watch-row ${activePaneSymbol===id?'selected-symbol':''}`} key={id} draggable={!isColored&&!busy&&workspace.sidebar.sort==='manual'} onClick={e=>{if((e.target as HTMLElement).closest('.symbol-flag-btn, .watch-row-actions, button, a, input'))return;openRow(row);e.currentTarget.querySelector<HTMLButtonElement>('.watch-select')?.focus({preventScroll:true});}} onContextMenu={e=>{e.preventDefault();context(row,e.clientX,e.clientY);}} onDragStart={e=>{if(isColored)return;setDrag(id);e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';}} onDragEnd={()=>setDrag(null)} onDragOver={e=>{if(!isColored&&drag&&workspace.sidebar.sort==='manual')e.preventDefault();}} onDrop={e=>{e.preventDefault();if(!isColored&&drag&&workspace.sidebar.sort==='manual'&&(!grouped||marketSection(row)===marketSection(current.items.find(r=>identity(r)===drag)||row)))move(current.items.findIndex(r=>identity(r)===drag),n);setDrag(null);}}>
+   return <div data-volume={workspace.sidebar.volume} data-stream-state={snapshots?.rows[id]?.stream_state} data-quote-state={snapshots?.rows[id]?.state||'idle'} data-identity={id} data-hidden={isHidden} data-flag-color={rowFlagColor||undefined} style={rowFlagHex?({'--row-flag-color':rowFlagHex} as React.CSSProperties):undefined} className={`watch-row ${activePaneSymbol===id?'selected-symbol':''}`} key={id} draggable={editable&&!busy&&isManual&&slots.has(id)} onClick={e=>{if((e.target as HTMLElement).closest('.symbol-flag-btn, .watch-row-actions, button, a, input'))return;openRow(row);e.currentTarget.querySelector<HTMLButtonElement>('.watch-select')?.focus({preventScroll:true});}} onContextMenu={e=>{e.preventDefault();context(row,e.clientX,e.clientY);}} onDragStart={e=>{if(!editable||!isManual||!slots.has(id))return;setDrag(id);e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';}} onDragEnd={()=>setDrag(null)} onDragOver={e=>{if(editable&&drag&&isManual&&slots.has(id))e.preventDefault();}} onDrop={e=>{e.preventDefault();if(drag&&isManual)move(drag,id);setDrag(null);}}>
     {choosingGrid?<input className="grid-source-choice" type="checkbox" aria-label={'Select '+row.symbol+' for Chart Grid'}
       checked={gridSelection.ids.has(id)} onChange={e=>{
         const ids=new Set(gridSelection.ids);
@@ -628,7 +702,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
       }} />:<button data-testid={`watchlist-flag-${row.symbol}`} aria-label={rowFlagColor?`${rowFlagColor.toUpperCase()} flag for ${row.symbol}`:`Add color flag for ${row.symbol}`} className={`symbol-flag-btn ${rowFlagColor?'flagged':'unflagged'}`} title={rowFlagColor?`${rowFlagColor.toUpperCase()} flag (Click to change)`:'Add color flag'} onClick={e=>{e.stopPropagation();e.preventDefault();const b=e.currentTarget.getBoundingClientRect();setRowPicker({row,x:b.left,y:b.bottom+4,trigger:e.currentTarget});}}>
      <FlagIcon color={rowFlagColor} filled={Boolean(rowFlagColor)} size={14}/>
     </button>}
-    <button data-testid={`watchlist-symbol-${row.symbol}`} className="watch-select" title={`Click opens chart. ArrowUp / ArrowDown navigates and updates chart immediately. Shift+F10 opens actions.`} onClick={()=>openRow(row)} onKeyDown={e=>handleKeyDown(e,position,n)}>
+    <button data-testid={`watchlist-symbol-${row.symbol}`} className="watch-select" title={`Click opens chart. ArrowUp / ArrowDown navigates and updates chart immediately. Shift+F10 opens actions.`} onClick={()=>openRow(row)} onKeyDown={e=>handleKeyDown(e,position,id)}>
      <span title={instrumentDetails(row)}>
       <strong>{row.kind==='index'?row.name:symbolLabel(row.symbol)}</strong>
       {row.kind==='crypto'&&row.market_type&&<small>{marketIdentity(row)}</small>}     </span>
@@ -637,12 +711,12 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
     </button>
     <div className="watch-row-actions">
      {legacyCrypto(row)&&<button className="migrate-btn" aria-label={`Migrate ${row.symbol}`} onClick={()=>onMigration(row)}>Migrate</button>}
-     {!isColored&&!isMarket&&<button aria-label={`Move up ${row.symbol}`} title="Move up" disabled={busy||workspace.sidebar.sort!=='manual'||n===0} onClick={e=>{e.stopPropagation();move(n,n-1);}}><ArrowUp size={11}/></button>}
-     {!isColored&&!isMarket&&<button aria-label={`Move down ${row.symbol}`} title="Move down" disabled={busy||workspace.sidebar.sort!=='manual'||n===current.items.length-1} onClick={e=>{e.stopPropagation();move(n,n+1);}}><ArrowDown size={11}/></button>}
+     {!isColored&&!isMarket&&<button aria-label={`Move up ${row.symbol}`} title={isManual ? 'Move up' : 'Move up and switch to Manual order'} disabled={busy||!editable||!neighbor(id,-1)} onClick={e=>{e.stopPropagation();move(id,neighbor(id,-1));}}><ArrowUp size={11}/></button>}
+     {!isColored&&!isMarket&&<button aria-label={`Move down ${row.symbol}`} title={isManual ? 'Move down' : 'Move down and switch to Manual order'} disabled={busy||!editable||!neighbor(id,1)} onClick={e=>{e.stopPropagation();move(id,neighbor(id,1));}}><ArrowDown size={11}/></button>}
      {isHidden?(
       <button aria-label={`Restore ${row.symbol}`} title="Restore hidden ticker" disabled={busy} onClick={e=>{e.stopPropagation();restoreRow(id);}}><RefreshCw size={11}/></button>
      ):(
-      <button aria-label={`Remove ${row.symbol}`} title={isColored?'Remove flag':isMarket?'Hide ticker':'Remove from watchlist'} disabled={busy} onClick={e=>{e.stopPropagation();void removeRow(row,n);}}><X size={11}/></button>
+      <button aria-label={`Remove ${row.symbol}`} title={isColored?'Remove flag':isMarket?'Hide ticker':'Remove from watchlist'} disabled={busy} onClick={e=>{e.stopPropagation();void removeRow(row);}}><X size={11}/></button>
      )}
     </div>
    </div>;
@@ -719,7 +793,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
    </div>}
    <div className="watchlist-popover-label"><ListFilter size={12}/><span>Display</span><span data-testid="watchlist-active-timeframe" title="Comparison timeframe follows the active chart">{timeframeDisplay(activeTimeframe)}</span></div>
    <label>Open in<select aria-label="Open symbol in pane" value={target} onChange={e=>setTarget(e.target.value)}><option value="active">Active chart</option>{Array.from({length:8},(_,i)=><option key={i} value={i}>Chart {i+1}</option>)}</select></label>
-   <label>Order<select aria-label="Watchlist sort" data-testid="watchlist-sort-select" value={currentSort} onChange={e=>{const sort=e.target.value as WatchlistSortOption;onChange({...workspace,sidebar:{...workspace.sidebar,sort}});triggerResort();}}>
+   <label>Order<select disabled={busy} aria-label="Watchlist sort" data-testid="watchlist-sort-select" value={currentSort} onChange={e=>{const sort=e.target.value as WatchlistSortOption;onChange({...workspace,sidebar:{...workspace.sidebar,sort}});triggerResort();}}>
     <option value="manual">Manual order</option><option value="symbol">Symbol (A to Z)</option><option value="symbol_desc">Symbol (Z to A)</option>
     <option value="price_desc">Last Price (High to Low)</option><option value="price">Last Price (Low to High)</option>
     <option value="change_abs_desc">Change (High to Low)</option><option value="change_abs">Change (Low to High)</option>
@@ -753,19 +827,19 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
    {(error||notice)&&!exporting&&!busy&&<button aria-label="Dismiss watchlist notification" className="watchlist-status-dismiss" onClick={dismissStatus}><X size={11}/></button>}
   </div>
  )}
- <div ref={rows} data-testid="watchlist-rows" className="watch-rows" data-volume={workspace.sidebar.volume} tabIndex={0} onKeyDown={e=>handleKeyDown(e)} onScroll={e=>{scrollPosRef.current=e.currentTarget.scrollTop;}}>
+ <div ref={rows} data-testid="watchlist-rows" className="watch-rows" data-editable={editable} data-volume={workspace.sidebar.volume} tabIndex={0} onKeyDown={e=>handleKeyDown(e)} onScroll={e=>{scrollPosRef.current=e.currentTarget.scrollTop;}}>
  <div className="watch-columns" data-volume={workspace.sidebar.volume}>
   <span className="watch-col-flag" aria-hidden="true"/>
-  <button type="button" className={`watch-col-btn watch-col-symbol ${isSymbol?'active':''}`} onClick={()=>handleColumnSort('symbol')} title={isSymbol?(currentSort==='symbol'?'Symbol (A to Z) · Click to sort Z to A':'Symbol (Z to A) · Click to sort A to Z'):'Click to sort by Symbol'} aria-label="Sort by Symbol">
+  <button type="button" disabled={busy} className={`watch-col-btn watch-col-symbol ${isSymbol?'active':''}`} onClick={()=>handleColumnSort('symbol')} title={isSymbol?(currentSort==='symbol'?'Symbol (A to Z) · Click to sort Z to A':'Symbol (Z to A) · Click to sort A to Z'):'Click to sort by Symbol'} aria-label="Sort by Symbol">
    Symbol{isSymbol&&<span className="sort-arrow">{currentSort==='symbol'?' ▲':' ▼'}</span>}
   </button>
-  <button type="button" className={`watch-col-btn watch-col-price ${isPrice?'active':''}`} onClick={()=>handleColumnSort('price')} title={isPrice?(currentSort==='price_desc'?'Last Price (High to Low) · Click to sort Low to High':'Last Price (Low to High) · Click to sort High to Low'):'Click to sort by Last Price'} aria-label="Sort by Last Price">
+  <button type="button" disabled={busy} className={`watch-col-btn watch-col-price ${isPrice?'active':''}`} onClick={()=>handleColumnSort('price')} title={isPrice?(currentSort==='price_desc'?'Last Price (High to Low) · Click to sort Low to High':'Last Price (Low to High) · Click to sort High to Low'):'Click to sort by Last Price'} aria-label="Sort by Last Price">
    LAST{isPrice&&<span className="sort-arrow">{currentSort==='price_desc'?' ▼':' ▲'}</span>}
   </button>
-  <button type="button" className={`watch-col-btn watch-col-change-abs ${isChangeAbs?'active':''}`} onClick={()=>handleColumnSort('change_abs')} title={isChangeAbs?(currentSort==='change_abs_desc'?'Change (High to Low) · Click to sort Low to High':'Change (Low to High) · Click to sort High to Low'):'Click to sort by Change'} aria-label="Sort by Change">
+  <button type="button" disabled={busy} className={`watch-col-btn watch-col-change-abs ${isChangeAbs?'active':''}`} onClick={()=>handleColumnSort('change_abs')} title={isChangeAbs?(currentSort==='change_abs_desc'?'Change (High to Low) · Click to sort Low to High':'Change (Low to High) · Click to sort High to Low'):'Click to sort by Change'} aria-label="Sort by Change">
    CHG{isChangeAbs&&<span className="sort-arrow">{currentSort==='change_abs_desc'?' ▼':' ▲'}</span>}
   </button>
-  <button type="button" className={`watch-col-btn watch-col-change-pct ${isChangePct?'active':''}`} onClick={()=>handleColumnSort('change')} title={isChangePct?(currentSort==='change_asc'?'Change % (Low to High) · Click to sort High to Low':'Change % (High to Low) · Click to sort Low to High'):'Click to sort by Change %'} aria-label="Sort by Change %">
+  <button type="button" disabled={busy} className={`watch-col-btn watch-col-change-pct ${isChangePct?'active':''}`} onClick={()=>handleColumnSort('change')} title={isChangePct?(currentSort==='change_asc'?'Change % (Low to High) · Click to sort High to Low':'Change % (High to Low) · Click to sort Low to High'):'Click to sort by Change %'} aria-label="Sort by Change %">
    CHG %{isChangePct&&<span className="sort-arrow">{currentSort==='change_asc'?' ▲':' ▼'}</span>}
   </button>
   {workspace.sidebar.volume && <span className="watch-col-volume">Vol</span>}
@@ -855,7 +929,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
                 hiddenSymbols.includes(identity(menu.row)) ? (
                     <button role="menuitem" disabled={busy} onClick={() => { restoreRow(identity(menu.row)); setMenu(null); }}>Restore ticker to watchlist</button>
                 ) : (
-                    <button role="menuitem" disabled={busy} onClick={() => { void removeRow(menu.row, 0); setMenu(null); }}>Hide ticker from watchlist</button>
+                    <button role="menuitem" disabled={busy} onClick={() => { void removeRow(menu.row); setMenu(null); }}>Hide ticker from watchlist</button>
                 )
             ) : hiddenSymbols.includes(identity(menu.row)) ? (
                 <button role="menuitem" disabled={busy} onClick={()=>{restoreRow(identity(menu.row));setMenu(null);}}>Restore ticker to watchlist</button>

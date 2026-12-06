@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-06 · Watchlist row reordering
+
+Editable lists now let the first arrow click or reorder shortcut switch an automatic sort to Manual. The reorder transaction saves the displayed order and moves one eligible neighbor within the same expanded market section. Filtered, hidden and collapsed members retain their stored slots. Quote refresh preserves manual order. An unsuccessful mutation reloads the saved list before reporting the error.
+
 ## 2026-12-06 · Close-based Range Bars
 
 Add Range Bars after Point & Figure in the Calculated menu. Each pane stores its own fixed range. Filled bars and dashed working outlines share the confirming source timestamp. Regression coverage includes reversals within an unfinished range, decimal boundaries, multiple completions, revisions, replay and workspace restart.

@@ -92,6 +92,27 @@ def test_mapping_preview_and_invalid_columns(client):
 @pytest.mark.parametrize('content',['','symbol\n"unterminated','symbol\nAAPL\0','symbol\n'+'A'*4001,'symbol\n'+'AAPL\n'*1001,'symbol\n'+'a'*1_000_001],ids=['empty','unterminated-quote','nul-byte','oversized-field','too-many-rows','oversized-file'])
 def test_bounded_csv_parser(client,content):assert preview(client,content).status_code==422
 
+
+def test_sorted_reorder_saves_manual_order_atomically(client):
+    list_id = op(client, 'create', name='Research').json()['active_watchlist']
+    for symbol in ['MSFT', 'AAPL']:
+        instrument = client.get('/api/instruments/search?q=' + symbol).json()[0]['canonical_id']
+        assert op(client, 'add', id=list_id, instrument=instrument).status_code == 200
+    before = workspace(client)
+    before['sidebar']['sort'] = 'price_desc'
+    assert client.put('/workspace', json=before).status_code == 200
+    ids = [row['canonical_id'] for row in next(w for w in before['watchlists'] if w['id'] == list_id)['items']]
+    for invalid in [ids[:1], [ids[0], ids[0]]]:
+        assert op(client, 'reorder', id=list_id, order=invalid, manual_order=True).status_code == 422
+        assert workspace(client) == before
+    assert op(client, 'reorder', id=list_id, order=ids[::-1], manual_order=True).status_code == 200
+    after = workspace(client)
+    assert after['sidebar']['sort'] == 'manual'
+    assert [row['canonical_id'] for row in next(w for w in after['watchlists'] if w['id'] == list_id)['items']] == ids[::-1]
+    assert after['watchlist_revision'] == before['watchlist_revision'] + 1
+    assert op(client, 'reorder', id='stocks', order=[], manual_order=True).status_code == 422
+    assert workspace(client) == after
+
 def test_row_errors_duplicate_counts_and_explicit_skips(client):
  content='symbol,exchange\nAAPL,NASDAQ\nAAPL,NASDAQ\nNO-SUCH-THING,NYSE\n,NSE\nAAPL,NASDAQ,extra\n'
  p=preview(client,content).json();assert p['counts']==dict(valid=1,duplicate=1,failed=3,ambiguous=0)
