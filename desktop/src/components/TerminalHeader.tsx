@@ -1,14 +1,22 @@
 import {ChartTypeMenu} from '../charts/ChartTypeMenu';
 import { Activity, Search, Settings2, LayoutGrid, ChevronDown, Check, Sun, Moon, Undo2, Redo2,
   Play, Expand, Shrink, Camera, SlidersHorizontal,
-  Scan, ScanLine, Ellipsis, Database, BellPlus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+  Scan, ScanLine, Ellipsis, Database, BellPlus, Keyboard } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { OS_NAME, PRIMARY_KEY, FULLSCREEN_HINT, UNDO_HINT, REDO_HINT } from '../platform';
 import type { Pane, Workspace } from '../types';
 import { useFlags } from '../flags/useFlags';
 import { FlagIcon } from './FlagIcon';
 import { ColorFlagPicker } from './ColorFlagPicker';
 import { IntervalToolbar } from '../charts/IntervalToolbar';
+import { KeyboardShortcuts } from './KeyboardShortcuts';
+
+const compactWidth = window.matchMedia('(max-width: 1120px)');
+function subscribeWidth(listener: () => void) {
+  compactWidth.addEventListener('change', listener);
+  return () => compactWidth.removeEventListener('change', listener);
+}
+const isCompact = () => compactWidth.matches;
 
 export function command(id: string, action: string, value?: unknown) {
   window.dispatchEvent(new CustomEvent('terminal-command', { detail: { id, action, value } }));
@@ -63,6 +71,17 @@ export function TerminalHeader({
     document.addEventListener('pointerdown', dismiss);
     return () => document.removeEventListener('pointerdown', dismiss);
   }, []);
+  const compact = useSyncExternalStore(subscribeWidth, isCompact);
+  const [shortcuts, setShortcuts] = useState(false);
+  function closeOverflow() {
+    if (!more.current) return;
+    more.current.open = false;
+    more.current.querySelector('summary')?.focus();
+  }
+  const exportChart = <button aria-label="Export active chart" title="Export chart PNG" onClick={() => {
+    if (compact) closeOverflow();
+    command(pane.id, 'screenshot');
+  }}><Camera size={17} />{compact && 'Export chart PNG'}</button>;
   const cid = pane.canonical_id || pane.instrument_id || pane.symbol;
   const flagColor = flags[cid]?.color;
 
@@ -89,10 +108,13 @@ export function TerminalHeader({
       <IntervalToolbar key={pane.id} value={pane.timeframe} favorites={workspace.favorite_intervals}
         onSelect={timeframe => onChange({timeframe})} onFavorites={onFavoriteIntervals} />
       <ChartTypeMenu label="Active chart type" scope={pane.id} value={pane.chart_type} onChange={chart_type=>onChange({chart_type})}/>
-      <button className="header-indicators" aria-label="Indicators" title="Indicators" onClick={onIndicators}>
-        <SlidersHorizontal size={15} />
+      <button className="header-indicators" aria-label="Indicators" title="Indicators · I" onClick={onIndicators}>
+        <SlidersHorizontal size={15} /><span>Indicators</span>
       </button>
       <div className="toolbar-divider" />
+      <button className="header-alert" aria-label="Create price alert" title="Create analytical price alert" onClick={() => command(pane.id, 'alert')}>
+        <BellPlus size={15}/><span>Alert</span>
+      </button>
       <button aria-label="Historical replay" title="Historical candle replay" onClick={() => command(pane.id, 'replay')}>
         <Play size={15} /><span className="replay-word">Replay</span>
       </button>
@@ -109,7 +131,7 @@ export function TerminalHeader({
           <LayoutGrid size={16} /><span>{workspace.layout}</span>
         </button>
         {layoutMenu && <div className="layout-menu">
-          {([1, 2, 4, 6, 8] as const).map(n => <button key={n} aria-label={`Layout ${n}`} onClick={() => onLayout(n)}>
+          {([1, 2, 4, 6, 8] as const).map(n => <button key={n} aria-label={`Layout ${n}`} aria-pressed={workspace.layout===n} onClick={() => { onLayout(n); layoutButton.current?.focus(); }}>
             <span className="layout-preview" style={{ gridTemplateColumns: `repeat(${n === 1 ? 1 : n <= 4 ? 2 : n === 6 ? 3 : 4},1fr)` }}>
               {Array.from({ length: n }, (_, i) => <i key={i} />)}
             </span>{n === 1 ? 'Single chart' : `${n} charts`}{workspace.layout === n && <Check size={14} />}
@@ -122,40 +144,50 @@ export function TerminalHeader({
       </div>
       <button aria-label="Chart settings" title="Chart appearance" onClick={onChartSettings}><Settings2 size={16} /></button>
       <button aria-label="Toggle theme" title="Dark / light appearance" onClick={onTheme}>{workspace.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
-      <button aria-label="Export active chart" title="Export chart PNG" onClick={() => command(pane.id, 'screenshot')}><Camera size={17} /></button>
+      {!compact && exportChart}
       <details className="tool-more" ref={more} onKeyDown={event => {
-        if (event.key !== 'Escape' || !event.currentTarget.open) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.currentTarget.open = false;
-        event.currentTarget.querySelector('summary')?.focus();
+        if (event.key === 'Escape' && event.currentTarget.open) {
+          event.preventDefault(); event.stopPropagation(); closeOverflow();
+          return;
+        }
+        if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+        if (!event.currentTarget.open && (event.key === 'Home' || event.key === 'End')) return;
+        event.preventDefault(); event.stopPropagation();
+        event.currentTarget.open = true;
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+          event.key === 'ArrowUp' ? (index <= 0 ? items.length - 1 : index - 1) : (index + 1) % items.length;
+        items[next]?.focus();
       }}>
         <summary aria-label="More chart options" title="More chart options"><Ellipsis size={17} /></summary>
         <div className="tool-more-panel">
           <button aria-description={saveStatus} onClick={() => {
-            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            closeOverflow();
             onSave();
           }}>Save workspace</button>
           <button aria-label="Settings" onClick={() => {
-            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            closeOverflow();
             onSettings();
           }}><Settings2 size={14} /> Application settings</button>
           <button aria-pressed={focused} onClick={() => {
-            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            closeOverflow();
             onFocus();
           }}><Scan size={14} /> {focused ? 'Exit focus mode' : 'Enter focus mode'}</button>
           <button onClick={() => {
-            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
+            closeOverflow();
             command(pane.id, 'fit');
           }}><ScanLine size={14} /> Fit chart to data</button>
-          {workspace.layout!==1&&<button onClick={() => {
-            if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); }
-            command(pane.id, 'alert');
-          }}><BellPlus size={14} /> Create price alert</button>}
-          <button onClick={() => { if (more.current) more.current.open = false; onData(); }}><Database size={14} /> Chart data and source</button>
-          <button data-testid="provider-status" onClick={() => { if (more.current) { more.current.open = false; more.current.querySelector('summary')?.focus(); } onDiagnostics(); }}><Database size={14} /> Market data diagnostics</button>
+          {compact && exportChart}
+          <button onClick={() => { closeOverflow(); setShortcuts(true); }}><Keyboard size={15}/> Keyboard Shortcuts</button>
+          <button onClick={() => { closeOverflow(); onData(); }}><Database size={14} /> Chart data and source</button>
+          <button data-testid="provider-status" onClick={() => { closeOverflow(); onDiagnostics(); }}><Database size={14} /> Market data diagnostics</button>
         </div>
       </details>
+      {shortcuts && <KeyboardShortcuts onClose={() => {
+        setShortcuts(false);
+        more.current?.querySelector('summary')?.focus();
+      }}/>}
       <button data-testid="macos-fullscreen" aria-label={nativeState.fullscreen ? `Exit ${OS_NAME} Fullscreen` : `Enter ${OS_NAME} Fullscreen`}
         aria-pressed={nativeState.fullscreen} title={`Native ${OS_NAME} fullscreen · ${FULLSCREEN_HINT}`}
         disabled={nativeState.transitioning} onClick={onNativeFullscreen}>{nativeState.fullscreen ? <Shrink size={16} /> : <Expand size={16} />}</button>
