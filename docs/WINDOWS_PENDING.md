@@ -46,3 +46,5 @@ For the Volume placement redesign, include the transparent legends, plot-colored
 Stage 2A adds read-only Performance diagnostics in Settings and reuses the chart indicator summary until study results change. Windows native verification is pending. Confirm main and renderer working set and CPU with a disposable x64 profile, the sampling lifecycle when Settings closes or the window is minimized, the Charts restore measurement, and the Grid counters. Backend process RSS and CPU are currently unavailable on Windows. The panel still shows backend history and streaming counters. WIN-CHARTGRID and WIN-ELECTRON44 remain pending.
 
 Native Windows x64 verification for A7.1 is pending. In a disposable watchlist, switch from LAST to Manual with a row arrow, repeat with Ctrl+Shift+Arrow, check hit targets at native DPI, and reopen the app to verify order and active chart.
+
+Grouped interval menu and favorites await native Windows x64 verification. Check keyboard focus, menu positioning at display scaling, independent chart intervals and persistence after restart in a disposable profile.

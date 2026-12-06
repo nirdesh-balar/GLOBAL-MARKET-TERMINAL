@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-06 · Grouped chart intervals and favorites
+
+The main chart header groups the ten supported candle intervals by time unit. Stars control workspace-wide shortcuts. Changing a favorite preserves the selected pane and its candle interval. Older workspaces start with the original ten shortcuts, and an empty favorites list remains usable through the chooser.
+
 ## 2026-12-06 · Watchlist row reordering
 
 Editable lists now let the first arrow click or reorder shortcut switch an automatic sort to Manual. The reorder transaction saves the displayed order and moves one eligible neighbor within the same expanded market section. Filtered, hidden and collapsed members retain their stored slots. Quote refresh preserves manual order. An unsuccessful mutation reloads the saved list before reporting the error.
