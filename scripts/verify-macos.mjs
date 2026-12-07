@@ -12,6 +12,7 @@ calculations.push('advanced-timeframes-math.mjs', 'reference-analysis-math.mjs',
 interactions.push('reference-analysis-ui.mjs');
 interactions.push('index-chart-ui.mjs');
 calculations.push('pine-study-math.mjs');
+calculations.push('b1-indicator-math.mjs');
 interactions.push('pine-workspace-ui.mjs');
 interactions.push('chart-menu-ui.mjs');
 interactions.push('chart-ui-cleanup.mjs');
