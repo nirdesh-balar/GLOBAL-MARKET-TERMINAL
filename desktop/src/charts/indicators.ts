@@ -1,7 +1,7 @@
 import type {Presentable} from './studyPresentation';
 import {rolling,smooth,rsi} from './math';
 export {rolling,smooth,sma,ema,rsi} from './math';
-import {isCustom,customNames,customDefaults,customStudies,customLineNames,validateCustom,type CustomContext} from './custom';
+import {isCustom,customNames,customDefaults,customStudies,customStyleOutputs,validateCustom,type CustomContext} from './custom';
 import {isVolume,volumeNames,volumeDefaults,volumeCalculate,volumeStudies,volumeWarning,volumeGood,type VolumeContext} from './volume';
 import {isMomentum,momentumNames,e2Defaults,e2Levels,momentumCalculate,momentumStudies} from './momentum';
 import {isTrend,trendNames,trendCalculate,type TrendField} from './trend';
@@ -114,12 +114,12 @@ export function trendStudies(rows:Candle[],c:IndicatorConfig,fields:TrendField[]
 const outputProbe = Array.from({length:2}, (_,i) => ({time:i+1,open:1,high:2,low:0,close:1,volume:1}));
 const lineOutputs = (names:string[]) => names.map(name => ({name,histogram:false}));
 
-export function studyStyleOutputs(c:IndicatorConfig): Pick<Study,'name'|'histogram'>[] {
+export function studyStyleOutputs(c:IndicatorConfig): Pick<Study,'name'|'histogram'|'dots'>[] {
  if(isMomentum(c.kind)) return momentumCalculate(outputProbe,c).fields;
  if(c.kind==='MACD') return [...lineOutputs(['MACD','Signal']),macdHistogram];
  if(c.kind==='VRVP') return lineOutputs(['POC','VAH','VAL']);
- if(isCustom(c.kind)) return lineOutputs(customLineNames(c));
- if(isTrend(c.kind)) return lineOutputs(trendCalculate(outputProbe,c).fields.map(f=>f.name));
+ if(isCustom(c.kind)) return customStyleOutputs(c).map(output=>({...output,histogram:false}));
+ if(isTrend(c.kind)) return trendCalculate(outputProbe,c).fields.map(({name,dots})=>({name,dots,histogram:false}));
  if(c.kind==='VWAP') return lineOutputs(['VWAP',...(c.vwap_bands??[]).flatMap((b,i)=>b.enabled?[`VWAP Upper ${i+1}`,`VWAP Lower ${i+1}`]:[])]);
  const fixed:Partial<Record<IndicatorKind,string[]>>={BB:['BB upper','BB middle','BB lower'],STOCHRSI:['Stoch RSI K','Stoch RSI D'],SUPERTREND:['Supertrend up','Supertrend down']};
  return lineOutputs(fixed[c.kind]??[c.kind]);

@@ -49,7 +49,9 @@ try{
     for(const label of plots.filter(Boolean)){
       const output=label.slice(5);
       const histogram=['Histogram','PPO histogram','Awesome Oscillator'].includes(output);
-      for(const property of ['width','style'])await expect(dialog().getByLabel(output+' '+property,{exact:true})).toHaveCount(histogram?0:1);
+      const marker=['SAR','Break above','Break below'].includes(output);
+      await expect(dialog().getByLabel(output+' width',{exact:true})).toHaveCount(histogram?0:1);
+      await expect(dialog().getByLabel(output+' style',{exact:true})).toHaveCount(histogram||marker?0:1);
     }
     if(name==='MACD'){
       const read=()=>canvas().evaluate(el=>el.__chart.panes().flatMap(p=>p.getSeries()).filter(s=>s.options().color?.startsWith('#3366cc')||s.options().color?.startsWith('#aabbcc')).map(s=>({
