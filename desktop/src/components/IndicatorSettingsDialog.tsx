@@ -7,14 +7,15 @@ import {useContext} from 'react';
 import {StudyDefaults} from './StudyDefaults';
 import {StudySettingsShell} from './StudySettingsShell';
 import type {IndicatorConfig,PriceSource} from '../types';
-import {indicatorLabel,validateIndicator,defaultIndicator,standardVwapBands,studyLineNames} from '../charts/indicators';
+import {indicatorLabel,validateIndicator,defaultIndicator,standardVwapBands,studyStyleOutputs} from '../charts/indicators';
 export function IndicatorSettingsDialog({value,onSave,onClose}:{value:IndicatorConfig;onSave:(value:IndicatorConfig)=>void;onClose:()=>void}){
  const [draft,setDraft]=useState({...defaultIndicator(value.kind,value.id),...value});
  const defaults=useContext(StudyDefaults);
  const set=(key:keyof IndicatorConfig,val:unknown)=>setDraft(d=>({...d,[key]:val}));
  const num=(key:keyof IndicatorConfig,label:string,min=1,max=500,step=1)=><label key={key}>{label}<input aria-label={label} type="number" value={Number.isFinite(draft[key])?String(draft[key]):''} min={min} max={max} step={step} onChange={e=>set(key,e.target.value===''?NaN:Number(e.target.value))}/></label>;
  const color=(key:keyof IndicatorConfig,label:string)=><label key={key}>{label}<input aria-label={label} type="color" value={String(draft[key])} onChange={e=>set(key,e.target.value)}/></label>;
- const kind=draft.kind;const lines=studyLineNames(draft);
+ const kind=draft.kind;const outputs=studyStyleOutputs(draft);
+ const hasLine=outputs.some(output=>!output.histogram);
  const setLine=(name:string,key:string,val:unknown)=>set('line_options',{...draft.line_options,[name]:{...draft.line_options?.[name],[key]:val}});
  const inputs=<>
 
@@ -47,12 +48,12 @@ export function IndicatorSettingsDialog({value,onSave,onClose}:{value:IndicatorC
  {['KC','DC'].includes(kind)&&<>{(['upper_color','lower_color'] as const).map((key,i)=><label key={key}>{i?'Lower':'Upper'} channel fill color<input type="color" aria-label={(i?'Lower':'Upper')+' channel fill color'} value={draft[key]} onChange={e=>set(key,e.target.value)}/></label>)}</>}
  {['KC','DC'].includes(kind)&&num('cloud_opacity','Channel fill opacity',0,1,.01)}
  {num('opacity','Line opacity',0,1,.01)}
- {lines.length>0&&<fieldset className="study-lines"><legend>Individual lines</legend>{lines.map(name=>{const o=draft.line_options?.[name]??{};return <div key={name}><label><input aria-label={`Show ${name}`} type="checkbox" checked={o.visible!==false} onChange={e=>setLine(name,'visible',e.target.checked)}/>{name}</label><input aria-label={`${name} color`} type="color" value={o.color??(name.includes('down')||['-DI','-VI','Senkou B','CKS short stop'].includes(name)?draft.down_color:
- name.includes('up')&&!name.endsWith('upper')||['+DI','+VI','Senkou A','Histogram','CKS long stop'].includes(name)||/histogram/i.test(name)?draft.up_color:
+ {outputs.length>0&&<fieldset className="study-lines"><legend>Individual lines</legend>{outputs.map(({name,histogram})=>{const o=draft.line_options?.[name]??{};return <div key={name}><label><input aria-label={`Show ${name}`} type="checkbox" checked={o.visible!==false} onChange={e=>setLine(name,'visible',e.target.checked)}/>{name}</label><input aria-label={`${name} color`} type="color" value={o.color??(name.includes('down')||['-DI','-VI','Senkou B','CKS short stop'].includes(name)?draft.down_color:
+ name.includes('up')&&!name.endsWith('upper')||['+DI','+VI','Senkou A','CKS long stop'].includes(name)||histogram?draft.up_color:
  name.endsWith('upper')||name.startsWith('VWAP Upper')||name==='Chikou'?draft.upper_color:
  name.endsWith('lower')||name.startsWith('VWAP Lower')?draft.lower_color:
- ['Kijun','Stoch RSI D','Signal'].includes(name)||/signal$|%D$|trigger$/.test(name)?draft.signal_color:draft.color)} onChange={e=>setLine(name,'color',e.target.value)}/><select aria-label={`${name} width`} value={o.width??draft.width} onChange={e=>setLine(name,'width',Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select><select aria-label={`${name} style`} value={o.style??(name==='Provisional leg'?2:draft.style)} onChange={e=>setLine(name,'style',Number(e.target.value))}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select><input aria-label={`${name} opacity`} type="number" min={0} max={1} step={.01} value={o.opacity??draft.opacity??1} onChange={e=>setLine(name,'opacity',Number(e.target.value))}/></div>;})}</fieldset>}
- {color('color',kind==='BB'?'Middle band color':'Line color')}<label>Line width<select aria-label="Line width" value={draft.width} onChange={e=>set('width',Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label><label>Line style<select aria-label="Line style" value={draft.style} onChange={e=>set('style',Number(e.target.value))}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></label><label className="checkbox-field"><input aria-label="Indicator visible" type="checkbox" checked={draft.visible} onChange={e=>set('visible',e.target.checked)}/> Visible</label>
+ ['Kijun','Stoch RSI D','Signal'].includes(name)||/signal$|%D$|trigger$/.test(name)?draft.signal_color:draft.color)} onChange={e=>setLine(name,'color',e.target.value)}/>{!histogram&&<><select aria-label={`${name} width`} value={o.width??draft.width} onChange={e=>setLine(name,'width',Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select><select aria-label={`${name} style`} value={o.style??(name==='Provisional leg'?2:draft.style)} onChange={e=>setLine(name,'style',Number(e.target.value))}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></>}<input aria-label={`${name} opacity`} type="number" min={0} max={1} step={.01} value={o.opacity??draft.opacity??1} onChange={e=>setLine(name,'opacity',Number(e.target.value))}/></div>;})}</fieldset>}
+ {hasLine&&<>{color('color',kind==='BB'?'Middle band color':'Line color')}<label>Line width<select aria-label="Line width" value={draft.width} onChange={e=>set('width',Number(e.target.value))}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label><label>Line style<select aria-label="Line style" value={draft.style} onChange={e=>set('style',Number(e.target.value))}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((v,i)=><option key={v} value={i}>{v}</option>)}</select></label></>}<label className="checkbox-field"><input aria-label="Indicator visible" type="checkbox" checked={draft.visible} onChange={e=>set('visible',e.target.checked)}/> Visible</label>
  </>;
  return <StudySettingsShell title={indicatorLabel(value)+' settings'} label="Indicator settings" closeLabel="Close indicator settings"
    value={draft.presentation} onPresentation={v=>set('presentation',v)} inputs={inputs} style={style}

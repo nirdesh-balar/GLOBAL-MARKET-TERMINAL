@@ -41,6 +41,7 @@ export function validateIndicator(c:IndicatorConfig){
  if(!['color','signal_color','upper_color','lower_color','up_color','down_color'].every(key=>/^#[0-9a-f]{6}$/i.test(String(c[key as keyof IndicatorConfig]))))return 'Choose valid six-digit hex colors.';
  return '';
 }
+const macdHistogram = {name:'Histogram',histogram:true} as const;
 function source(rows:Candle[],key:PriceSource){return rows.map(r=>key==='HL2'?(r.high+r.low)/2:key==='HLC3'?(r.high+r.low+r.close)/3:key==='OHLC4'?(r.open+r.high+r.low+r.close)/4:r[key]);}
 function atr(rows:Candle[],p:number){return smooth(rows.map((r,i)=>i?Math.max(r.high-r.low,Math.abs(r.high-rows[i-1].close),Math.abs(r.low-rows[i-1].close)):r.high-r.low),p,true);}
 function anchorKey(time:number,anchor:IndicatorConfig['anchor'],zone:string){const d=new Date(marketDay(time,zone)+'T00:00:00Z');if(anchor==='week')d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));if(anchor==='month')d.setUTCDate(1);return d.toISOString().slice(0,10);}
@@ -57,7 +58,7 @@ export function calculateIndicators(rows:Candle[],configs:IndicatorConfig[],inte
  if(['SMA','EMA','WMA'].includes(kind))add(`${kind} ${length}`,kind==='EMA'?smooth(values,length):rolling(values,length,kind==='WMA'));
  else if(kind==='VWMA'){const vols=rows.map(r=>r.volume),num=rolling(vols.map((v,i)=>v===null?null:v*values[i]),length),den=rolling(vols,length);add(`VWMA ${length}`,num.map((a,i)=>a!==null&&den[i]!==null&&den[i]!>0?a/den[i]!:null));if(vols.some(v=>v===null))warnings.push(`${id}: VWMA omitted where complete valid volume windows are unavailable.`);}
  else if(kind==='RSI')add(`RSI ${period}`,rsi(values,period),cfg.color,false,[cfg.oversold,cfg.overbought]);
- else if(kind==='MACD'){const fast=smooth(values,cfg.fast),slow=smooth(values,cfg.slow),macd=fast.map((a,i)=>a!==null&&slow[i]!==null?a-slow[i]!:null),signal=smooth(macd,cfg.signal),hist=macd.map((a,i)=>a!==null&&signal[i]!==null?a-signal[i]!:null);add('MACD',macd);add('Signal',signal,cfg.signal_color);add('Histogram',hist,cfg.up_color,true,[0]);series.at(-1)!.down_color=cfg.down_color;}
+ else if(kind==='MACD'){const fast=smooth(values,cfg.fast),slow=smooth(values,cfg.slow),macd=fast.map((a,i)=>a!==null&&slow[i]!==null?a-slow[i]!:null),signal=smooth(macd,cfg.signal),hist=macd.map((a,i)=>a!==null&&signal[i]!==null?a-signal[i]!:null);add('MACD',macd);add('Signal',signal,cfg.signal_color);add(macdHistogram.name,hist,cfg.up_color,macdHistogram.histogram,[0]);series.at(-1)!.down_color=cfg.down_color;}
  else if(kind==='STOCHRSI'){const rs=rsi(values,period),raw=rs.map((x,i)=>{const window=rs.slice(Math.max(0,i-cfg.stoch_period+1),i+1);if(window.length<cfg.stoch_period||window.some(v=>v===null))return null;const lo=Math.min(...window as number[]),hi=Math.max(...window as number[]);return hi===lo?0:100*(x!-lo)/(hi-lo);});const k=rolling(raw,cfg.k);add('Stoch RSI K',k,cfg.color,false,[cfg.oversold,cfg.overbought]);add('Stoch RSI D',rolling(k,cfg.d),cfg.signal_color);}
  else if(kind==='BB'){const middle=rolling(values,length),square=rolling(values.map(x=>x*x),length),dev=middle.map((m,i)=>m===null?null:Math.sqrt(Math.max(0,square[i]!-m*m))*cfg.deviation);add('BB upper',middle.map((m,i)=>m===null?null:m+dev[i]!),cfg.upper_color);add('BB middle',middle);add('BB lower',middle.map((m,i)=>m===null?null:m-dev[i]!),cfg.lower_color);}
  else if(kind==='ATR')add(`ATR ${period}`,atr(rows,period));
@@ -110,6 +111,18 @@ export function trendStudies(rows:Candle[],c:IndicatorConfig,fields:TrendField[]
  const a=result.find(s=>s.name==='Senkou A'),b=result.find(s=>s.name==='Senkou B');if(a&&b)a.cloud={peer:b.points,up:c.up_color,down:c.down_color,opacity:c.cloud_opacity??.16};
  return result;
 }
-export function studyLineNames(c:IndicatorConfig){if(c.kind==='VRVP')return ['POC','VAH','VAL'];if(isCustom(c.kind))return customLineNames(c);if(isVolume(c.kind))return [c.kind];if(isMomentum(c.kind))return momentumCalculate(Array.from({length:2},(_,i)=>({time:i+1,open:1,high:2,low:0,close:1,volume:1})),c).fields.map(f=>f.name);if(isTrend(c.kind))return trendCalculate(Array.from({length:2},(_,i)=>({time:i+1,open:1,high:2,low:0,close:1,volume:1})),c).fields.map(f=>f.name);const fixed:Partial<Record<IndicatorKind,string[]>>={MACD:['MACD','Signal','Histogram'],BB:['BB upper','BB middle','BB lower'],STOCHRSI:['Stoch RSI K','Stoch RSI D'],SUPERTREND:['Supertrend up','Supertrend down']};
- if(c.kind==='VWAP') return ['VWAP',...(c.vwap_bands??[]).flatMap((b,i)=>b.enabled?[`VWAP Upper ${i+1}`,`VWAP Lower ${i+1}`]:[])];
- return fixed[c.kind]??[c.kind];}
+const outputProbe = Array.from({length:2}, (_,i) => ({time:i+1,open:1,high:2,low:0,close:1,volume:1}));
+const lineOutputs = (names:string[]) => names.map(name => ({name,histogram:false}));
+
+export function studyStyleOutputs(c:IndicatorConfig): Pick<Study,'name'|'histogram'>[] {
+ if(isMomentum(c.kind)) return momentumCalculate(outputProbe,c).fields;
+ if(c.kind==='MACD') return [...lineOutputs(['MACD','Signal']),macdHistogram];
+ if(c.kind==='VRVP') return lineOutputs(['POC','VAH','VAL']);
+ if(isCustom(c.kind)) return lineOutputs(customLineNames(c));
+ if(isTrend(c.kind)) return lineOutputs(trendCalculate(outputProbe,c).fields.map(f=>f.name));
+ if(c.kind==='VWAP') return lineOutputs(['VWAP',...(c.vwap_bands??[]).flatMap((b,i)=>b.enabled?[`VWAP Upper ${i+1}`,`VWAP Lower ${i+1}`]:[])]);
+ const fixed:Partial<Record<IndicatorKind,string[]>>={BB:['BB upper','BB middle','BB lower'],STOCHRSI:['Stoch RSI K','Stoch RSI D'],SUPERTREND:['Supertrend up','Supertrend down']};
+ return lineOutputs(fixed[c.kind]??[c.kind]);
+}
+
+export function studyLineNames(c:IndicatorConfig){return studyStyleOutputs(c).map(output=>output.name);}

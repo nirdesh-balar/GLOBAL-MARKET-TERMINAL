@@ -21,8 +21,8 @@ export function RecipeSettingsDialog({item,outputs,onClose,onSave,onEditor}:{
       const update=(patch:typeof line)=>setDraft({...draft,line_options:{...draft.line_options,[key]:{...line,...patch}}});
       return <fieldset key={key}><legend>{output.name}</legend><label><input type="checkbox" checked={line.visible!==false} onChange={e=>update({visible:e.target.checked})}/>Show plot</label>
         <label>Color<input type="color" value={line.color??output.color} onChange={e=>update({color:e.target.value})}/></label>
-        <label>Width<select value={line.width??output.width} onChange={e=>update({width:Number(e.target.value) as Study['width']})}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label>
-        <label>Line style<select value={line.style??output.style} onChange={e=>update({style:Number(e.target.value) as Study['style']})}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label></fieldset>})}
+        {!output.histogram&&<><label>Width<select value={line.width??output.width} onChange={e=>update({width:Number(e.target.value) as Study['width']})}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label>
+        <label>Line style<select value={line.style??output.style} onChange={e=>update({style:Number(e.target.value) as Study['style']})}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label></>}</fieldset>})}
     value={draft.presentation} onPresentation={presentation=>setDraft({...draft,presentation})}
     validate={()=>recipe&&!validRecipe(recipe)?'Lengths must be whole numbers from 2 to 200.':''}
     onReset={()=>setDraft({...item,...('recipe' in item?{recipe:{...defaultRecipe}}:{}),presentation:undefined,line_options:{}})}

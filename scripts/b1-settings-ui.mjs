@@ -45,6 +45,33 @@ try{
     await tab('Style').click();
     const plots=await dialog().getByRole('checkbox',{name:/^Show /}).evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')));
     if(!volume)assert.ok(plots.length>0,name);
+    const controls=await dialog().getByRole('tabpanel').locator('input,select').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')??n.labels?.[0]?.textContent?.trim()));
+    for(const label of plots.filter(Boolean)){
+      const output=label.slice(5);
+      const histogram=['Histogram','PPO histogram','Awesome Oscillator'].includes(output);
+      for(const property of ['width','style'])await expect(dialog().getByLabel(output+' '+property,{exact:true})).toHaveCount(histogram?0:1);
+    }
+    if(name==='MACD'){
+      const read=()=>canvas().evaluate(el=>el.__chart.panes().flatMap(p=>p.getSeries()).filter(s=>s.options().color?.startsWith('#3366cc')||s.options().color?.startsWith('#aabbcc')).map(s=>({
+        type:s.seriesType(),width:s.options().lineWidth,style:s.options().lineStyle,
+        colors:[...new Set(s.data().filter(p=>p.value!=null).map(p=>p.color))],
+      })));
+      await dialog().getByLabel('Signal color',{exact:true}).fill('#3366cc');
+      await dialog().getByLabel('Signal width',{exact:true}).selectOption('4');
+      await dialog().getByLabel('Signal style',{exact:true}).selectOption('2');
+      await dialog().getByLabel('Positive histogram color',{exact:true}).fill('#aabbcc');
+      await dialog().getByLabel('Negative histogram color',{exact:true}).fill('#bb1133');
+      await dialog().getByLabel('Histogram opacity',{exact:true}).fill('0.5');
+      await button('Apply settings',dialog()).click();
+      await expect.poll(async()=>(await read()).length).toBe(2);
+      const rendered=await read();
+      const line=rendered.find(s=>s.type==='Line'),bars=rendered.find(s=>s.type==='Histogram');
+      assert.equal(line.width,4);assert.equal(line.style,2);
+      assert.deepEqual(new Set(bars.colors),new Set(['#aabbcc80','#bb113380']));
+      assert.equal(bars.width,undefined);assert.equal(bars.style,undefined);
+      await writeFile(join(output,'macd-renderer.json'),JSON.stringify(rendered,null,2));
+      await edit.click();await tab('Style').click();
+    }
     if(name==='SMA'||name==='MACD'||volume)await shot('style-'+name);
     const precision=dialog().getByLabel('Precision',{exact:true});
     const profileStudy=name.includes('Visible Range Volume Profile');
@@ -62,7 +89,7 @@ try{
       await precision.selectOption('3');await button('Defaults',dialog()).click();await button('Save as default',dialog()).click();
     }
     await button('Cancel',dialog()).click();await button('Delete '+id,row).click();
-    await manage().click();inventory.push({name,inputs,plots});
+    await manage().click();inventory.push({name,inputs,plots,controls});
   }
   await button('Add SMA').click();await manage().click();
   const row=page.locator('.active-indicators .indicator-row').last();
