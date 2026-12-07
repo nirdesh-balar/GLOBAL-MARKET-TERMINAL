@@ -7,6 +7,7 @@ import {RecipeSettingsDialog} from '../studies/RecipeSettingsDialog';
 import {pineSeries,type PineScript} from '../studies/pineScripts';
 import {chartDividends} from './dividends';
 import {ChartDataWindow} from '../components/ChartDataWindow';
+import {InspectionDock, type InspectionTab} from '../components/InspectionDock';
 import {ObjectTree} from '../components/ObjectTree';
 import {applyChartSnapshot} from './chartSnapshot';
 import {nextHistoryOrder} from '../streams/snapshotRevisions';
@@ -85,7 +86,7 @@ function streamLabel(state:string){
     connecting:'Connecting',pending:'Waiting for live data',disabled:'Live data unavailable',unavailable:'Live data unavailable'} as Record<string,string>)[state]??'Live data unavailable';
 }
 
-export const ChartPane=memo(function ChartPane({dock,panel,onClosePanel,singleChart,sharedFooter,refreshPaused=false,refreshSeconds=300,refreshVisible=true,hidden=false,pane,pineScripts,onScriptEdit,theme,active,expanded,onActive,onChange,onSearch,onMigration,onExpand,onData,onVolume,tool,onTool,magnet,syncTime,syncCrosshair,onAlert}:{dock:HTMLDivElement|null;panel:'tree'|'data'|null;onClosePanel:()=>void;singleChart:boolean;sharedFooter:HTMLDivElement|null;refreshPaused?:boolean;refreshSeconds?:number;refreshVisible?:boolean;hidden?:boolean;pane:Pane;pineScripts?:readonly PineScript[];onScriptEdit?:(id:string)=>void;theme:'dark'|'light';active:boolean;expanded:boolean;onActive:()=>void;onChange:(value:Partial<Pane>)=>void;onSearch:()=>void;onMigration:(choose:boolean)=>void;onExpand:()=>void;onData:(symbol:string,row:ChartQuote)=>void;onVolume:(id:string,key:string,available:boolean)=>void;tool:DrawingTool;onTool?:(tool:DrawingTool)=>void;magnet:boolean;syncTime:boolean;syncCrosshair:boolean;onAlert:(price?:number)=>void}){
+export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,singleChart,sharedFooter,refreshPaused=false,refreshSeconds=300,refreshVisible=true,hidden=false,pane,pineScripts,onScriptEdit,theme,active,expanded,onActive,onChange,onSearch,onMigration,onExpand,onData,onVolume,tool,onTool,magnet,syncTime,syncCrosshair,onAlert}:{dock:HTMLDivElement|null;panel:InspectionTab|null;onPanel:(tab:InspectionTab)=>void;onClosePanel:()=>void;singleChart:boolean;sharedFooter:HTMLDivElement|null;refreshPaused?:boolean;refreshSeconds?:number;refreshVisible?:boolean;hidden?:boolean;pane:Pane;pineScripts?:readonly PineScript[];onScriptEdit?:(id:string)=>void;theme:'dark'|'light';active:boolean;expanded:boolean;onActive:()=>void;onChange:(value:Partial<Pane>)=>void;onSearch:()=>void;onMigration:(choose:boolean)=>void;onExpand:()=>void;onData:(symbol:string,row:ChartQuote)=>void;onVolume:(id:string,key:string,available:boolean)=>void;tool:DrawingTool;onTool?:(tool:DrawingTool)=>void;magnet:boolean;syncTime:boolean;syncCrosshair:boolean;onAlert:(price?:number)=>void}){
   const instrumentZone=pane.timezone||'Asia/Kolkata';
   const precision=pane.precision??2;
   const instrumentKey=pane.canonical_id||pane.instrument_id||pane.symbol;
@@ -700,15 +701,16 @@ export const ChartPane=memo(function ChartPane({dock,panel,onClosePanel,singleCh
     onRemove:(id:string)=>onChange({indicators:pane.indicators.filter(i=>i.id!==id)}),
   };
   return <section className={`chart-pane ${active?'active':''}`} data-testid={`pane-${pane.id}`} data-drawing-active={active&&tool!=='cursor'} hidden={hidden} data-maximized={expanded} onPointerDown={onActive}>
-    {dock&&panel==='tree'&&createPortal(<ObjectTree pane={pane} selected={drawing.selected} onDrawing={drawing.objectAction}
-      {...studyActions} onClose={onClosePanel}/>,dock)}
-    {dock&&panel==='data'&&createPortal(<ChartDataWindow pane={pane} values={legendValues} volumeInfo={volumeInfo}
-      references={inspectionReferences} onClose={onClosePanel} current={{
+    {dock&&panel&&createPortal(<InspectionDock tab={panel} onTab={onPanel} onClose={onClosePanel}>
+      {panel==='tree'?<ObjectTree pane={pane} selected={drawing.selected} onDrawing={drawing.objectAction}
+      {...studyActions}/>:<ChartDataWindow pane={pane} values={legendValues} volumeInfo={volumeInfo}
+      references={inspectionReferences} current={{
         pane:pane.id,instrument:instrumentKey,interval:pane.timeframe,zone:displayZone,precision:data?.precision??precision,
         currency:data?.currency||pane.currency||'',candle:legendCandle,previous:prevCandle,source:data?.source||'',
         stale:!!data?.stale||!!refreshError,hovered:crosshairTime!==null,replay:replay!==null,
         dividend:legendCandle?dividends.filter(event=>event.time===legendCandle.time):[],
-      }}/>,dock)}
+      }}/>}
+    </InspectionDock>,dock)}
     <ChartToolbar singleChart={singleChart} pane={pane} expanded={expanded} onSearch={onSearch} onChange={onChange} onExpand={onExpand}/>
     <div className="chart-scroll" ref={viewport} tabIndex={0} aria-label={`Chart studies viewport ${pane.id}`}><div className="chart-surface" style={{height:workspace.height||'100%'}} onPointerLeave={()=>{
       cursorPrice.current=null;

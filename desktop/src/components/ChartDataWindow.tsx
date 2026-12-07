@@ -1,6 +1,5 @@
 import { studyLegendName, type LegendValue, type StudyReferenceLabels } from '../charts/StudyLegend';
 import { volumeUnits, isVolume, type VolumeContext } from '../charts/volume';
-import {X} from 'lucide-react';
 import type {Candle,Pane} from '../types';
 import {marketIdentity} from '../providers/label';
 import {price,symbolLabel} from '../services/api';
@@ -13,9 +12,9 @@ interface CandleInspection {
   dividend:{date:string;amount:number}[];
 }
 
-export function ChartDataWindow({pane,current,values,volumeInfo,references,onClose}:{
+export function ChartDataWindow({pane,current,values,volumeInfo,references}:{
   pane:Pane; current:CandleInspection; values:ReadonlyMap<string,LegendValue[]>; volumeInfo:VolumeContext;
-  references:StudyReferenceLabels; onClose:()=>void;
+  references:StudyReferenceLabels;
 }){
   const matches=current.pane===pane.id && current.interval===pane.timeframe &&
     current.instrument===(pane.canonical_id||pane.instrument_id||pane.symbol);
@@ -24,9 +23,7 @@ export function ChartDataWindow({pane,current,values,volumeInfo,references,onClo
   const format=(value:number|null|undefined)=>value!=null&&Number.isFinite(value)?price(value,precision):'—';
   const previous=current?.previous?.close;
   const change=candle&&previous!=null?candle.close-previous:null;
-  return <aside className="chart-data-window" aria-label="Data Window" data-pane={pane.id} data-instrument={current.instrument} data-interval={current.interval} data-testid="chart-data-window" data-candle-time={candle?.time}
-    onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
-    <header><h2>Data Window</h2><button aria-label="Close Data Window" onClick={onClose}><X size={16}/></button></header>
+  return <div data-pane={pane.id} data-instrument={current.instrument} data-interval={current.interval} data-testid="chart-data-window" data-candle-time={candle?.time}>
     <div className="data-window-body">
       <strong>{pane.kind==='index'?pane.name:symbolLabel(pane.symbol)}</strong>
       <p className="data-window-source">{[marketIdentity(pane),pane.timeframe,current?.source,current?.currency].filter(Boolean).join(' · ')}</p>
@@ -60,5 +57,5 @@ export function ChartDataWindow({pane,current,values,volumeInfo,references,onClo
         {current.dividend.length>0&&<ul className="data-window-events" aria-label="Provider dividends">{current.dividend.map(item=><li key={item.date}>Dividend · {item.date} · {format(item.amount)} {current.currency}</li>)}</ul>}
       </>:<p role="status">{current.hovered?'No source candle at this crosshair position.':'No candle data available.'}</p>}
     </div>
-  </aside>;
+  </div>;
 }

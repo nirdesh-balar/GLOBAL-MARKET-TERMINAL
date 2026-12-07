@@ -46,3 +46,9 @@ export async function openMarketDiagnostics(page){
   await page.getByLabel('More chart options',{exact:true}).click();
   await page.getByTestId('provider-status').click();
 }
+
+export async function openInspectionTab(page,name){
+  const rail=button(page,'Object Tree & Data Window');
+  if(await rail.getAttribute('aria-expanded')!=='true') await rail.click();
+  await page.getByRole('tab',{name,exact:true}).click();
+}

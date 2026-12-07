@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, Settings2, Trash2, Unlock, X } from 'lucide-react';
+import { Eye, EyeOff, Lock, Settings2, Trash2, Unlock } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import type { Pane } from '../types';
 import { StudyLegend, StudyLegendActions, studyLegendName } from '../charts/StudyLegend';
@@ -21,15 +21,12 @@ function Row({id,name,children}:{id:string;name:ReactNode;children:ReactNode}) {
   return <div className="object-row" data-object-id={id}><span>{name}</span><div className="object-actions">{children}</div></div>;
 }
 
-export function ObjectTree({pane,selected,onDrawing,onClose,...actions}:Actions & {
-  pane:Pane; selected:string|null; onDrawing:(id:string,action:DrawingAction)=>void; onClose:()=>void;
+export function ObjectTree({pane,selected,onDrawing,...actions}:Actions & {
+  pane:Pane; selected:string|null; onDrawing:(id:string,action:DrawingAction)=>void;
 }) {
   const studies=pane.local_studies??[];
   const drawings=pane.drawing_sets[drawingStorageKey(pane)]??[];
-  return <aside className="chart-data-window object-tree" aria-label="Object Tree"
-    onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();onClose();}}}>
-    <header><h2>Object Tree</h2><button aria-label="Close Object Tree" onClick={onClose}><X size={16}/></button></header>
-    <div className="data-window-body">
+  return <div className="object-tree data-window-body">
       <strong>Chart {Number(pane.id)+1} · {pane.kind==='index'?pane.name:symbolLabel(pane.symbol)} · {pane.timeframe}</strong>
       {pane.indicators_hidden&&<p>Study plots hidden globally</p>}
       {pane.drawings_hidden&&<p>Drawings hidden globally</p>}
@@ -56,6 +53,5 @@ export function ObjectTree({pane,selected,onDrawing,onClose,...actions}:Actions 
           <button title={'Delete '+name} disabled={pane.drawings_locked||d.locked} onClick={()=>onDrawing(d.id,'delete')}><Trash2/></button>
         </Row>;
       })}</Group>
-    </div>
-  </aside>;
+  </div>;
 }

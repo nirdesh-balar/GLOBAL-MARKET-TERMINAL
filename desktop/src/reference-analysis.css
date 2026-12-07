@@ -45,7 +45,7 @@
 .search-result .result-description small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .terminal-shell .search-result > button:last-child:not(.result-main) { width: 35px; height: 34px; align-self: center; margin-right: 4px; }
 .chart-data-window {
-  width: 300px; flex: 0 0 300px; min-width: 0; overflow: auto;
+  display: flex; flex-direction: column; width: 300px; flex: 0 0 300px; min-width: 0; overflow: hidden;
   border-left: 1px solid var(--border); background: var(--panel); color: var(--text);
 }
 .data-window-open > .professional-watchlist { display: none; }
@@ -130,6 +130,10 @@
 .pine-confirm { background: #282b35; }
 
 .inspection-dock { display: contents; }
+.inspection-tabs { display: flex; flex: none; gap: 4px; padding: 6px 8px; }
+.inspection-tabs [role="tab"] { flex: 1; min-height: 26px; border: 1px solid var(--border); border-radius: 5px; color: var(--muted); }
+.inspection-tabs [aria-selected="true"] { background: var(--hover); color: var(--text); font-weight: 600; }
+.inspection-content { min-height: 0; overflow: auto; }
 .workspace-shell:is(.data-window-open,.order-flow-open) > .pine-editor { display: none; }
 .object-tree details { border-bottom: 1px solid var(--border); padding: 6px 0; }
 .object-tree summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
