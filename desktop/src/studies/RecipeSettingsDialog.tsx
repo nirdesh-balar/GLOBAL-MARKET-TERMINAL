@@ -1,48 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
-import { recipeSources, validRecipe, type StudyRecipe } from './recipes';
+import {useState} from 'react';
+import {StudySettingsShell} from '../components/StudySettingsShell';
+import type {Study} from '../charts/indicators';
+import {defaultRecipe,recipeSources,validRecipe,type AppliedStudy,type StudyRecipe} from './recipes';
 
-export function RecipeSettingsDialog({ name, recipe, onClose, onSave }: {
-  name: string;
-  recipe: StudyRecipe;
-  onClose: () => void;
-  onSave: (recipe: StudyRecipe) => void;
-}) {
-  const [draft, setDraft] = useState(recipe);
-  const source = useRef<HTMLSelectElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    source.current?.focus();
-    return () => previous?.focus();
-  }, []);
-
-  return <div className="modal-backdrop" onClick={onClose}>
-    <form className="indicator-settings-dialog" role="dialog" aria-modal="true" aria-label="Legacy study settings"
-      onClick={event => event.stopPropagation()} onKeyDown={event => {
-        if (event.key !== 'Escape') return;
-        event.stopPropagation();
-        onClose();
-      }} onSubmit={event => {
-        event.preventDefault();
-        if (validRecipe(draft)) onSave(draft);
-      }}>
-      <header><h2>{name} settings</h2>
-        <button type="button" aria-label="Close legacy study settings" onClick={onClose}><X size={18} /></button>
-      </header>
-      <div className="indicator-fields">
-        <label>Source<select ref={source} value={draft.source}
-          onChange={event => setDraft({ ...draft, source: event.target.value as StudyRecipe['source'] })}>
-          {recipeSources.map(value => <option key={value}>{value}</option>)}
-        </select></label>
-        {(['rsi', 'ema', 'wma'] as const).map(field => <label key={field}>{field.toUpperCase()} length
-          <input required type="number" min="2" max="200" value={Number.isFinite(draft[field]) ? draft[field] : ''}
-            onChange={event => setDraft({ ...draft, [field]: event.target.valueAsNumber })} />
-        </label>)}
-      </div>
-      <footer>
-        <button type="button" onClick={onClose}>Cancel</button>
-        <button type="submit" className="secondary-button" disabled={!validRecipe(draft)}>Apply settings</button>
-      </footer>
-    </form>
-  </div>;
+export function RecipeSettingsDialog({item,outputs,onClose,onSave,onEditor}:{
+  item:AppliedStudy; outputs:Study[];onClose:()=>void;onSave:(item:AppliedStudy)=>void;onEditor?:()=>void;
+}){
+  const [draft,setDraft]=useState(item);
+  const recipe='recipe' in draft?draft.recipe:null;
+  const change=(patch:Partial<StudyRecipe>)=>{if('recipe' in draft)setDraft({...draft,recipe:{...draft.recipe,...patch}})};
+  return <StudySettingsShell title={item.name+' settings'} label={recipe?'Legacy study settings':'Pine study settings'}
+    closeLabel="Close study settings" parameters={false}
+    inputs={recipe?<><label>Source<select value={recipe.source} onChange={e=>change({source:e.target.value as StudyRecipe['source']})}>
+      {recipeSources.map(source=><option key={source}>{source}</option>)}</select></label>
+      {(['rsi','ema','wma'] as const).map(field=><label key={field}>{field.toUpperCase()} length
+        <input type="number" min={2} max={200} value={Number.isFinite(recipe[field])?recipe[field]:''} onChange={e=>change({[field]:e.target.valueAsNumber})}/></label>)}</>:
+      <><p>This script has no editable instance inputs.</p><button onClick={onEditor}>Open Pine Editor</button></>}
+    style={outputs.map((output,index)=>{
+      const key=recipe?output.name:String(index),line=draft.line_options?.[key]??{};
+      const update=(patch:typeof line)=>setDraft({...draft,line_options:{...draft.line_options,[key]:{...line,...patch}}});
+      return <fieldset key={key}><legend>{output.name}</legend><label><input type="checkbox" checked={line.visible!==false} onChange={e=>update({visible:e.target.checked})}/>Show plot</label>
+        <label>Color<input type="color" value={line.color??output.color} onChange={e=>update({color:e.target.value})}/></label>
+        <label>Width<select value={line.width??output.width} onChange={e=>update({width:Number(e.target.value) as Study['width']})}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label>
+        <label>Line style<select value={line.style??output.style} onChange={e=>update({style:Number(e.target.value) as Study['style']})}>{['Solid','Dotted','Dashed','Large dashed','Sparse dotted'].map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label></fieldset>})}
+    value={draft.presentation} onPresentation={presentation=>setDraft({...draft,presentation})}
+    validate={()=>recipe&&!validRecipe(recipe)?'Lengths must be whole numbers from 2 to 200.':''}
+    onReset={()=>setDraft({...item,...('recipe' in item?{recipe:{...defaultRecipe}}:{}),presentation:undefined,line_options:{}})}
+    onClose={onClose} onApply={()=>onSave(draft)}/>;
 }

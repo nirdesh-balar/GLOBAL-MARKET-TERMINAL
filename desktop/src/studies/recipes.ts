@@ -1,4 +1,5 @@
-import type {Candle,PriceSource} from '../types';
+import type {Presentable} from '../charts/studyPresentation';
+import type {Candle,PriceSource,IndicatorConfig} from '../types';
 import type {Study} from '../charts/indicators';
 import {rsi,rolling,smooth} from '../charts/math';
 
@@ -7,7 +8,7 @@ export type RecipeOutput='rsi'|'ema'|'wma';
 export interface RecipeRule {recipe:StudyRecipe;output:RecipeOutput;direction:'above'|'below';level:number}
 export interface StudyRevision extends RecipeRule {number:number}
 export interface LocalStudy {id:string;name:string;category:'indicator'|'rule'|'library';revisions:StudyRevision[]}
-interface StudyInstance {id:string;name:string;visible:boolean}
+interface StudyInstance extends Presentable {line_options?:IndicatorConfig["line_options"];id:string;name:string;visible:boolean}
 export type AppliedStudy=StudyInstance&({recipe:StudyRecipe}|{script_id:string});
 
 export const defaultRecipe:StudyRecipe={version:1,source:'close',rsi:9,ema:3,wma:21};

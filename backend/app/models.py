@@ -14,6 +14,47 @@ class StudyLineOptions(BaseModel):
     width:Literal[1,2,3,4]|None=None
     style:Literal[0,1,2,3,4]|None=None
     opacity:float|None=Field(default=None,ge=0,le=1,allow_inf_nan=False)
+class IntervalRule(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    enabled: bool
+    min: int = Field(ge=1)
+    max: int = Field(ge=1)
+
+
+class StudyPresentation(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    precision: int | None = Field(default=None, ge=0, le=8)
+    scale_label: bool | None = None
+    status_values: bool = True
+    status_inputs: bool = True
+    intervals: dict[str, IntervalRule] = Field(default_factory=dict, max_length=6)
+
+    @field_validator('intervals')
+    @classmethod
+    def bounds(cls, rules):
+        limits = {'m': 59, 'h': 23, 'd': 6, 'w': 4, 'M': 6, 'Y': 1}
+        for unit, rule in rules.items():
+            if unit not in limits or not rule.min <= rule.max <= limits[unit]:
+                raise ValueError('Invalid study visibility bounds')
+        return rules
+
+
+from .study_recipes import LocalStudy, PineScript, StudyRecipe
+from typing import Annotated, Literal
+from pydantic import BaseModel,Field,model_validator,field_validator,ConfigDict,ValidationError
+from .chart_intervals import ChartInterval, LEGACY
+
+Timeframe=Literal['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y']
+IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX']
+Source=Literal['close','open','high','low','HL2','HLC3','OHLC4']
+Color=str
+class StudyLineOptions(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    visible:bool=True
+    color:str|None=Field(default=None,pattern=r'^#[0-9a-fA-F]{6}$')
+    width:Literal[1,2,3,4]|None=None
+    style:Literal[0,1,2,3,4]|None=None
+    opacity:float|None=Field(default=None,ge=0,le=1,allow_inf_nan=False)
 class VwapBand(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled: bool = False
@@ -21,6 +62,7 @@ class VwapBand(BaseModel):
 
 
 class IndicatorConfig(BaseModel):
+    presentation: StudyPresentation | None = None
     vwap_bands: list[VwapBand] | None = Field(default=None, min_length=3, max_length=3)
     model_config=ConfigDict(extra='forbid')
     id:str=Field(min_length=1,max_length=80)
@@ -385,6 +427,8 @@ class StudyLayout(BaseModel):
     height:int=Field(default=104,ge=48,le=600)
     collapsed:bool=False
 class AppliedStudy(BaseModel):
+    line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64)
+    presentation: StudyPresentation | None = None
     model_config = ConfigDict(extra='forbid')
     id:str=Field(pattern=r'^[0-9a-f-]{36}$')
     name:str=Field(min_length=1,max_length=64)
@@ -392,6 +436,8 @@ class AppliedStudy(BaseModel):
     visible:bool=True
 
 class AppliedPineScript(BaseModel):
+    line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64)
+    presentation: StudyPresentation | None = None
     model_config = ConfigDict(extra='forbid', strict=True)
     id: str = Field(pattern=r'^[0-9a-f-]{36}$')
     name: str = Field(min_length=1, max_length=64)
@@ -399,6 +445,7 @@ class AppliedPineScript(BaseModel):
     visible: bool = True
 
 class VolumeSettings(BaseModel):
+    presentation: StudyPresentation | None = None
     model_config = ConfigDict(extra='forbid')
 
     @model_validator(mode='before')
@@ -544,6 +591,18 @@ class StudyLibrary(BaseModel):
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
+    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=69)
+    volume_defaults: VolumeSettings | None = None
+
+    @field_validator('indicator_defaults')
+    @classmethod
+    def valid_study_defaults(cls, defaults):
+        for kind, fields in defaults.items():
+            if 'id' in fields or 'kind' in fields:
+                raise ValueError('Saved defaults cannot include instance identity')
+            IndicatorConfig.model_validate(dict(id='default', kind=kind, **fields))
+        return defaults
+
     unavailable_interval_preferences: list[Annotated[str, Field(max_length=48)]] = Field(default_factory=list, max_length=32)
     custom_intervals: list[ChartInterval] = Field(default_factory=list, max_length=16)
     favorite_intervals: list[ChartInterval] = Field(default_factory=lambda: list(LEGACY), max_length=26)

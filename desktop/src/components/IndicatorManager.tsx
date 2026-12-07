@@ -1,3 +1,5 @@
+import {useContext} from 'react';
+import {StudyDefaults} from './StudyDefaults';
 import {LocalStudyLibrary} from '../studies/LocalStudyLibrary';
 import type {LocalStudy,RecipeRule,StudyRecipe} from '../studies/recipes';
 import type {PineScript} from '../studies/pineScripts';
@@ -28,6 +30,7 @@ export function IndicatorManager({
 }){
  const {id:paneId,indicators}=pane;
  const volume=volumeInstance(pane);
+ const defaults=useContext(StudyDefaults);
  const [editVolume,setEditVolume]=useState(false);
  const [query,setQuery]=useState(''),[edit,setEdit]=useState<IndicatorConfig|null>(null),[name,setName]=useState(''),
   [preset,setPreset]=useState(''),[targets,setTargets]=useState([paneId]),[message,setMessage]=useState(''),
@@ -38,8 +41,8 @@ export function IndicatorManager({
    library.favorites.filter(value=>value!==kind):[...library.favorites,kind]});
  const addIndicator=(kind:StudyLibraryKind)=>{
    onLibrary({...library,recent:[kind,...library.recent.filter(value=>value!==kind)].slice(0,20)});
-   if(kind==='VOLUME')onVolumeChange({...defaultVolumeSettings,visible:true});
-   else onChange([...indicators,defaultIndicator(kind)]);
+   if(kind==='VOLUME')onVolumeChange({...defaultVolumeSettings,...defaults.volume,visible:true});
+   else onChange([...indicators,{...defaultIndicator(kind),...defaults.indicators[kind]}]);
  };
  const lastSavedPreset=useRef<IndicatorPreset|null>(null);
  const results=useMemo(()=>{

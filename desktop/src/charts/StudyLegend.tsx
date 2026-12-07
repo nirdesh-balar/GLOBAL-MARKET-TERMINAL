@@ -1,3 +1,4 @@
+import type {StudyPresentation} from './studyPresentation';
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff, Settings2, X } from 'lucide-react';
 import { VolumeControls } from '../components/VolumeControls';
@@ -45,11 +46,13 @@ export function studyLegendValues(
 
 const number = new Intl.NumberFormat('en-IN', { useGrouping: false, maximumFractionDigits: 8, minimumFractionDigits: 2 });
 
-export function StudyValues({ values }: { values?: LegendValue[] }) {
+export function StudyValues({ values, presentation }: { values?: LegendValue[]; presentation?:StudyPresentation|null }) {
+  if(presentation?.status_values===false)return null;
+  const format=(value:number)=>presentation?.precision==null?number.format(value):value.toFixed(presentation.precision);
   return <span className="study-values">{values?.map(({ name, color, value }, i) =>
-    <span key={name + i} title={name} aria-label={`${name}: ${value === null ? 'Unavailable' : number.format(value)}`}
+    <span key={name + i} title={name} aria-label={`${name}: ${value === null ? 'Unavailable' : format(value)}`}
       data-study-output={name} data-value={value ?? undefined} style={value === null ? undefined : { color }}>
-      {value === null ? '—' : number.format(value)}
+      {value === null ? '—' : format(value)}
     </span>)}</span>;
 }
 
@@ -139,8 +142,8 @@ export function StudyLegend({ id, indicators, localStudies = [], paneStudyIds, v
     const { id: key, visible } = indicator;
     const name = studyLegendName(indicator);
     return <div className="study-legend-row" key={key} data-testid={`study-legend-${id}-${key}`} data-visible={visible}>
-      <StudyLegendLabel label={name} parameters />
-      {visible && <StudyValues values={values.get(key)} />}
+      <StudyLegendLabel label={indicator.presentation?.status_inputs===false?indicator.kind:name} parameters />
+      {visible && <StudyValues values={values.get(key)} presentation={indicator.presentation} />}
       {visible && <StudyLegendMetadata chartId={id} indicator={indicator} volumeInfo={volumeInfo} referenceLabels={referenceLabels} />}
       <StudyLegendActions visible={visible} label={name} onVisibility={() => onVisibility(key)}
         settingsId={`legend-settings-${key}`} onSettings={() => onSettings(indicator)} onRemove={() => onRemove(key)} />
@@ -153,7 +156,7 @@ export function StudyLegend({ id, indicators, localStudies = [], paneStudyIds, v
       data-testid={`study-legend-${id}-volume`} data-visible={instance.visible}>
       <span className="volume-legend-readout" data-testid={`volume-legend-${id}`}>
         <StudyLegendLabel label="Volume" />
-        {instance.visible && (value === null ? ' unavailable' : <> <StudyValues values={[{ name: 'Volume', color: color ?? 'var(--muted)', value }]} /></>)}
+        {instance.visible && instance.presentation?.status_values!==false && (value === null ? ' unavailable' : <> <StudyValues presentation={instance.presentation} values={[{ name: 'Volume', color: color ?? 'var(--muted)', value }]} /></>)}
       </span>
       {instance.visible && stale && <small title="Showing stored Volume history">Stale</small>}
       <span className="study-legend-actions"><VolumeControls volume={instance} onChange={onChange} onSettings={onSettings} /></span>
@@ -163,7 +166,7 @@ export function StudyLegend({ id, indicators, localStudies = [], paneStudyIds, v
     if (study.visible && paneStudyIds.includes(study.id)) continue;
     rows.push(<div className="study-legend-row" key={study.id} data-testid={`study-legend-${id}-${study.id}`} data-visible={study.visible}>
       <StudyLegendLabel label={study.name} />
-      {study.visible && <StudyValues values={values.get(study.id)} />}
+      {study.visible && <StudyValues presentation={study.presentation} values={values.get(study.id)} />}
       <StudyLegendActions visible={study.visible} label={study.name} onVisibility={() => onLocalVisibility(study.id)}
         onSettings={() => onLocalSettings(study)} onRemove={() => onLocalRemove(study.id)} removeLabel={`Remove local study ${study.name}`} />
     </div>);

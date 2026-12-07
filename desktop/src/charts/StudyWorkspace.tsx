@@ -231,9 +231,9 @@ export function StudyPaneControls({ rows, layer, pane, values, volumeInfo, refer
           className="study-pane-collapse" title="Collapse / expand this study pane" onClick={() => change(id, { collapsed: !collapsed })}>
           {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
         </button>
-        <StudyLegendLabel label={label} parameters={!!indicator} />
+        <StudyLegendLabel label={indicator?.presentation?.status_inputs===false?indicator.kind:label} parameters={!!indicator} />
         {!collapsed && <>
-          <StudyValues values={values.get(id)} />
+          <StudyValues presentation={(indicator??local)?.presentation} values={values.get(id)} />
           {indicator && <StudyLegendMetadata chartId={pane.id} indicator={indicator} volumeInfo={volumeInfo} referenceLabels={referenceLabels} />}
         </>}
         <StudyLegendActions visible label={label} visibilityLabel={local ? undefined : `Hide study ${id}`} settingsId={`legend-settings-${id}`} settingsLabel={`Pane settings ${id}`}
