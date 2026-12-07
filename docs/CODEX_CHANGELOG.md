@@ -1,5 +1,9 @@
 # Codex development log
 
+## 2026-12-07 · Object Tree over Public Order Flow
+
+On the original A10 tree, covering BTC Time & Sales released the Book and Trades feeds. Closing Object Tree restored the Order book tab and the default row limit of 50. The dock now keeps the requested Order Flow session mounted while Object Tree covers it. The covered panel renders no interactive content. Actual close and workspace exit still release the session. The mandatory object inspection regression covers the 250-row Tape view, stream ownership and disposal.
+
 ## 2026-12-07 · Active-chart Object Tree and Data Window
 
 The Object Tree shares the right dock with the Watchlist, Data Window and Public Order Flow. It uses the active pane’s study instances, Volume controls and drawing history. Drawing actions retain the saved symbol/timeframe key, lock state and anchors. Closing the tree restores the previous dock view.

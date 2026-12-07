@@ -18,8 +18,8 @@ const windowData=()=>page.getByTestId('chart-data-window');
 const api=(path,method='GET',body)=>page.evaluate(([p,m,b])=>window.terminal.request(p,m,b),[path,method,body]);
 const saved=()=>expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
 const shot=name=>page.screenshot({path:join(output,name+'.png')});
-async function launch(){
-  app=await _electron.launch({executablePath:sourceElectron,args:['.'],env:{...process.env,IMT_OFFLINE:'1',IMT_UI_FIXTURE:'1',IMT_TEST_DATA_DIR:profile,IMT_ADVANCED_INTERVAL_UI:'1'}});
+async function launch(dataDir=profile, fixture={}){
+  app=await _electron.launch({executablePath:sourceElectron,args:['.'],env:{...process.env,IMT_OFFLINE:'1',IMT_UI_FIXTURE:'1',IMT_TEST_DATA_DIR:dataDir,IMT_ADVANCED_INTERVAL_UI:'1',...fixture}});
   page=await app.firstWindow();
   page.on('pageerror',err=>errors.push(err.message));
   await page.setViewportSize({width:1440,height:850});
@@ -34,9 +34,88 @@ async function counters(){
   return {history:s.history_requests,provider:s.provider_requests,consumers:stream.consumers,subscriptions:stream.subscriptions,
     charts:await page.locator('.chart-canvas').evaluateAll(nodes=>nodes.map(n=>[n.dataset.chartInstance,n.dataset.chartCreations,n.dataset.studyMs]))};
 }
+async function verifyOrderFlowCover(){
+  const flowProfile=await mkdtemp(join(tmpdir(),'gmt-inspection-flow-'));
+  const stream=()=>api('/api/streams/status');
+  const frames=async()=>(await api('/api/streams/events?cursor=0&wait=0')).feeds;
+  async function selectInstrument(category,query,result){
+    await button('Search stocks and indices').click();
+    await page.locator('[data-market-category="'+category+'"]').click();
+    await page.getByPlaceholder('Search symbol, company, index or ISIN').fill(query);
+    await page.getByTestId('search-result-'+result).click();
+  }
+  try {
+    await launch(flowProfile,{IMT_HYPERLIQUID_UI:'1',IMT_STREAM_UI:'1'});
+    await api('/api/hyperliquid/catalogue');
+    const markets=await api('/api/instruments/discover?q=BTC&category=crypto_perpetual');
+    const btc=markets.results.find(m=>m.native_id==='BTC'&&m.native_mapping).canonical_id;
+    await selectInstrument('crypto','BTC',btc);
+    await expect(canvas('0')).toHaveAttribute('data-history-symbol',btc);
+    await button('Order Flow').click();
+    const flow=page.getByTestId('order-flow-panel');
+    await expect(flow).toHaveAttribute('data-book-state','Live',{timeout:30000});
+    await button('Time & Sales',flow).click();
+    await expect(flow).toHaveAttribute('data-tape-state','Live',{timeout:30000});
+    await flow.getByRole('combobox').selectOption('250');
+
+    async function resources(){
+      const status=await stream(),history=await api('/api/history/status');
+      return {identity:status.order_flow.identity,state:status.order_flow.state,
+        feeds:(await frames()).filter(f=>f.identity===btc).map(f=>[f.feed,f.refs]).sort(),
+        generation:status.generation,connections:status.connection_count,opens:status.metrics.connections,
+        subscribe:status.metrics.sent_subscribe,unsubscribe:status.metrics.sent_unsubscribe,
+        history:[history.provider_requests,history.hyperliquid.rest.candle_requests],
+        chart:[await canvas('0').getAttribute('data-chart-instance'),await canvas('0').getAttribute('data-chart-creations')]};
+    }
+    const before=await resources();
+    assert.deepEqual(before.feeds,[['candle',1],['l2Book',1],['trades',1]]);
+    assert.equal(before.connections,1);
+    assert.equal(before.identity,btc);
+    for(const view of ['Time & Sales','Time & Sales','Order book']){
+      await button(view,flow).click();
+      await button('Object Tree').click();
+      await expect(tree()).toBeVisible();
+      await expect(flow).toBeHidden();
+      await expect(button('Time & Sales')).toHaveCount(0);
+      // Observe across an actual fixture update while the dock is covered.
+      const previousTick=(await stream()).metrics.trade_updates;
+      await expect.poll(async()=>(await stream()).metrics.trade_updates).toBeGreaterThan(previousTick);
+      assert.deepEqual(await resources(),before,'Cover preserves active feed ownership and request budgets');
+      await button('Close Object Tree').click();
+      await expect(button(view,flow)).toHaveAttribute('aria-pressed','true');
+      if(view==='Time & Sales')await expect(flow.getByRole('combobox')).toHaveValue('250');
+      assert.deepEqual(await resources(),before,'Uncover reuses subscriptions and chart');
+    }
+    await button('Close Order Flow').click();
+    await expect.poll(async()=>(await stream()).order_flow.state).toBe('inactive');
+    await expect.poll(async()=>(await frames()).filter(f=>f.identity===btc).map(f=>f.feed)).toEqual(['candle']);
+    await button('Order Flow').click();
+    await expect(flow).toHaveAttribute('data-book-state','Live',{timeout:30000});
+    await button('Object Tree').click();
+    await selectInstrument('stocks','RELIANCE','RELIANCE.NS');
+    await expect.poll(async()=>(await frames()).filter(f=>f.identity===btc)).toEqual([]);
+    await button('Close Object Tree').click();
+    await expect(flow).toHaveAttribute('data-book-state','Unsupported');
+    await expect.poll(async()=>(await stream()).order_flow.state).toBe('inactive');
+
+    await selectInstrument('crypto','BTC',btc);
+    await expect(flow).toHaveAttribute('data-tape-state','Live',{timeout:30000});
+    await button('Object Tree').click();
+    await button('Screener workspace').click();
+    await expect.poll(async()=>(await stream()).order_flow.state).toBe('inactive');
+    await expect.poll(async()=>(await frames()).some(f=>f.feed==='l2Book')).toBe(false);
+    await button('Return to charts').click();
+    await expect(tree()).toBeVisible();
+    await expect.poll(async()=>(await stream()).order_flow.state).toBe('active');
+    // The native runner must dispose even this covered, subscribed session at exit.
+    console.log('PASS BTC covered dock, two Tape cycles at 250 rows, Book, explicit close, instrument and workspace change',JSON.stringify(before));
+  } finally {
+    try {await app?.close();app=null;} finally {await rm(flowProfile,{recursive:true,force:true});}
+  }
+}
 const recipe=randomUUID(),pine=randomUUID(),script=randomUUID();
 try {
-  await mkdir(output,{recursive:true});await launch();
+  await mkdir(output,{recursive:true});await verifyOrderFlowCover();await launch();
   await expect(page.getByTestId('watchlist-sidebar')).toBeVisible();
   await button('Object Tree').click();await expect(page.getByTestId('watchlist-sidebar')).toBeHidden();await button('Close Object Tree').click();
   await expect(page.getByTestId('watchlist-sidebar')).toBeVisible();

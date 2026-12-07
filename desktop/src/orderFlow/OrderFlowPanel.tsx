@@ -54,7 +54,7 @@ function DepthChart({ book, currency }: { book: BookSnapshot; currency: string }
   );
 }
 
-export function OrderFlowPanel({ instrument, onClose }: { instrument: SymbolEntry; onClose: () => void }) {
+export function OrderFlowPanel({ instrument, covered, onClose }: { instrument: SymbolEntry; covered: boolean; onClose: () => void }) {
   const status = useStreamStatus();
   const [bookFrame, setBookFrame] = useState<StreamFeed>();
   const [tapeFrame, setTapeFrame] = useState<StreamFeed>();
@@ -79,6 +79,9 @@ export function OrderFlowPanel({ instrument, onClose }: { instrument: SymbolEntr
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [supported]);
+
+  // The Object Tree temporarily owns the dock. Keep this active session and its feed leases.
+  if (covered) return null;
 
   const book = bookFrame?.book;
   const tape = tapeFrame?.tape;
