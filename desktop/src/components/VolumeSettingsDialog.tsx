@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useContext, useState } from 'react';
+import {StudySettingsShell} from './StudySettingsShell';
+import {StudyDefaults} from './StudyDefaults';
+import {defaultVolumeSettings} from '../charts/volumeIndicator';
 import type { VolumeSettings } from '../types';
 import { getVolumeColors } from '../charts/appearance';
 
@@ -10,42 +12,18 @@ export function VolumeSettingsDialog({ value, theme, onSave, onClose }: {
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(value);
-  const dialog = useRef<HTMLElement>(null);
   const defaults = getVolumeColors(theme);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    dialog.current?.querySelector('button')?.focus();
-    return () => previous?.focus();
-  }, []);
-
-  return <div className="modal-backdrop nested-modal" onClick={onClose}>
-    <section ref={dialog} className="indicator-settings-dialog" role="dialog" aria-label="Volume settings"
-      aria-modal="true" onClick={event=>event.stopPropagation()} onKeyDown={event=>{
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          onClose();
-        }
-        if (event.key === 'Tab') {
-          const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input')];
-          const target = event.shiftKey ? controls.at(-1) : controls[0];
-          const boundary = event.shiftKey ? controls[0] : controls.at(-1);
-          if (document.activeElement === boundary) {
-            event.preventDefault();
-            target?.focus();
-          }
-        }
-      }}>
-      <header><h2>Volume settings</h2><button aria-label="Close Volume settings" onClick={onClose}><X size={18}/></button></header>
-      <div className="indicator-fields">
+  const saved=useContext(StudyDefaults);
+  return <StudySettingsShell title="Volume settings" label="Volume settings" closeLabel="Close Volume settings" initialTab="Style" parameters={false}
+    inputs={<p>Volume from chart candles · Main chart overlay</p>}
+    value={draft.presentation} onPresentation={presentation=>setDraft({...draft,presentation})}
+    onReset={()=>setDraft({...value,presentation:undefined,up_color:null,down_color:null})}
+    onDefault={()=>saved.saveVolume({...defaultVolumeSettings,up_color:draft.up_color,down_color:draft.down_color,presentation:draft.presentation})}
+    onClose={onClose} onApply={()=>{onSave(draft);onClose()}} style={<>
         <label>Up bar color<input type="color" value={draft.up_color ?? defaults.bullish.slice(0, 7)}
           onChange={event=>setDraft({ ...draft, up_color: event.target.value })}/></label>
         <label>Down bar color<input type="color" value={draft.down_color ?? defaults.bearish.slice(0, 7)}
           onChange={event=>setDraft({ ...draft, down_color: event.target.value })}/></label>
         <button className="text-link" onClick={()=>setDraft({ ...draft, up_color: null, down_color: null })}>Use theme colors</button>
-      </div>
-      <footer><button onClick={onClose}>Cancel</button>
-        <button className="secondary-button" onClick={()=>{ onSave(draft); onClose(); }}>Apply settings</button></footer>
-    </section>
-  </div>;
+    </>}/>;
 }

@@ -52,7 +52,8 @@ export class LiveIndicators {
  }
  evaluate(rows:Candle[],configs:IndicatorConfig[],interval:Timeframe,zone:string,incremental:boolean,volumeContext:VolumeContext={},referenceContext:CustomContext=EMPTY_CONTEXT){
   const cumulative=configs.some(c=>c.visible&&['OBV','ADL','NVI','PVI','PVT'].includes(c.kind));if(!cumulative)this.volumeOriginNotice='';else if(this.rows[0]&&rows[0]&&this.rows[0].time!==rows[0].time)this.volumeOriginNotice=`Cumulative volume rebased: loaded history now starts ${new Date(rows[0].time*1000).toISOString()}. Session boundaries do not reset values.`;
-  const signature=JSON.stringify([configs,interval,zone,volumeContext]),last=this.rows.at(-1),next=rows.at(-1),tail=!!last&&!!next&&(last.time===next.time||rows.at(-2)?.time===last.time);
+  const signature=JSON.stringify([configs.map(({presentation,...calculation})=>calculation),interval,zone,volumeContext]),last=this.rows.at(-1),next=rows.at(-1),tail=!!last&&!!next&&(last.time===next.time||rows.at(-2)?.time===last.time);
+  if(this.result && this.rows===rows && this.signature===signature && this.referenceContext===referenceContext)return this.result;
   const stablePrefix=tail&&rows.length>=this.rows.length&&rows.every((r,i)=>i===rows.length-1||r===this.rows[i]);
   if(!incremental||!tail||!stablePrefix||!this.result||signature!==this.signature||referenceContext!==this.referenceContext){this.trendCache.clear();this.momentumCache.clear();this.volumeCache.clear();this.result=this.calculate(rows,configs,interval,zone,false,volumeContext,referenceContext);}
   else {

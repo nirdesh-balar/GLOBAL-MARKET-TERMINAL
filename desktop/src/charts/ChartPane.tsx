@@ -1,3 +1,4 @@
+import {visibleOnInterval} from './studyPresentation';
 import {frames} from './TimeframeSelector';
 import {hasChartPopup, isEditingText} from './keyboardTarget';
 import {VolumeSettingsDialog} from '../components/VolumeSettingsDialog';
@@ -178,11 +179,9 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
     setEditIndicator(null);setRecipeId(null);setEditVolume(false);
   },[instrumentKey,pane.timeframe,active]);
   const pendingRecipe=pane.local_studies?.find(item=>item.id===recipeId);
-  const openLocalStudy=(item:AppliedStudy)=>{
-    if('script_id' in item)onScriptEdit?.(item.script_id);
-    else setRecipeId(item.id);
-  };
+  const openLocalStudy=(item:AppliedStudy)=>setRecipeId(item.id);
   const volumeConfig=volumeSettings(pane);
+  const showVolume=pane.volume && visibleOnInterval(volumeConfig,pane.timeframe);
   const {up_color:volumeUpColor,down_color:volumeDownColor}=volumeConfig;
   const volumeStyle=useMemo(()=>volumeColors(theme,{up_color:volumeUpColor,down_color:volumeDownColor}),[theme,volumeUpColor,volumeDownColor]);
   const volumeInfo=useMemo(()=>volumeContext(pane),[pane.provider,pane.base_asset,pane.kind]);
@@ -191,7 +190,7 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
   const referenceContext=useReferences(pane,pane.indicators_hidden?[]:pane.indicators,adjusted,`${refresh}/${data?.fetched_at??0}`,replay===null,!advancedInterval&&replay===null&&refreshVisible&&!refreshPaused&&pane.auto_refresh);
   const studies=useRef(new LiveIndicators());
   const studyTiming=useRef(0);
-  const computed=useMemo(()=>{
+  const calculated=useMemo(()=>{
     const start=performance.now();
     const value=studies.current.evaluate(rows,pane.indicators_hidden?[]:pane.indicators,pane.timeframe,chartZone,
       !!data?.stream_update_only&&replay===null,volumeInfo,referenceContext);
@@ -201,6 +200,27 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
     studyTiming.current=performance.now()-start;
     return result;
   },[rows,pane.indicators,pane.local_studies,pineScripts,pane.indicators_hidden,pane.timeframe,chartZone,volumeInfo,referenceContext]);
+  const computed=useMemo(()=>{
+    const instances=new Map([...pane.indicators,...(pane.local_studies??[])].map(item=>[item.id,item]));
+    const plotIndices=new Map<string,number>();
+    const series=calculated.series.flatMap(study=>{
+      const instance=instances.get(study.id);
+      if(!instance || !visibleOnInterval(instance,pane.timeframe)) return [];
+      const index=plotIndices.get(study.id)??0;
+      plotIndices.set(study.id,index+1);
+      const key='script_id' in instance?String(index):'kind' in instance && ['SMA','EMA','WMA','VWMA','ATR','RSI'].includes(instance.kind)?instance.kind:study.name;
+      const line=instance.line_options?.[key];
+      if(line?.visible===false) return [];
+      const edited={...study,presentation:instance.presentation,color:line?.color??study.color,width:line?.width??study.width,
+        style:line?.style??study.style,opacity:line?.opacity??study.opacity??('kind' in instance?instance.opacity:undefined)};
+      if(study.scripted && line?.color){
+        // Only an explicit zero alpha hides a point. An RGB blue channel of 00 is opaque.
+        edited.points=study.points.map(p=>({...p,color:p.color && /^#[0-9a-f]{6}00$/i.test(p.color)?p.color:edited.color}));
+      }
+      return [edited];
+    });
+    return {...calculated,series};
+  },[calculated,pane.indicators,pane.local_studies,pane.timeframe]);
   const studySeriesSummary=useMemo(()=>JSON.stringify(computed.series.map(s=>{
     let valid=0;
     for(const point of s.points)if(point.value!==null)valid++;
@@ -556,13 +576,13 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
     let histogram=volumeSeries.current;
     const range=c.timeScale().getVisibleLogicalRange();
     let topologyChanged=false;
-    if(histogram&&!pane.volume){
+    if(histogram&&!showVolume){
       c.removeSeries(histogram);
       histogram=null;
       renderedVolume.current=null;
       topologyChanged=true;
     }
-    if(pane.volume&&!histogram){
+    if(showVolume&&!histogram){
       histogram=c.addSeries(HistogramSeries,{
         priceScaleId:VOLUME_SCALE_ID,
         priceFormat:{type:'volume'},priceLineVisible:false,lastValueVisible:false,
@@ -576,6 +596,8 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
       if(renderedVolume.current)histogram.setData([]);
       renderedVolume.current=null;
     }else if(histogram){
+      histogram.applyOptions({lastValueVisible:volumeConfig.presentation?.scale_label??false,
+        priceFormat:volumeConfig.presentation?.precision==null?{type:'volume'}:{type:'price',precision:volumeConfig.presentation.precision,minMove:10**-volumeConfig.presentation.precision}});
       const rendered=renderedVolume.current;
       const sameStyle=rendered?.colors===volumeStyle&&rendered.zeroIsMissing===volumeZeroIsMissing;
       if(rendered?.rows!==rows||!sameStyle){
@@ -593,7 +615,7 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
       if(range)c.timeScale().setVisibleLogicalRange(range);
       setStudyEpoch(v=>v+1);
     }
-  },[chartEpoch,computed,rows,liveIdentity,pane.volume,volumeStyle,volumeZeroIsMissing]);
+  },[chartEpoch,computed,rows,liveIdentity,showVolume,volumeConfig.presentation,volumeStyle,volumeZeroIsMissing]);
   useLayoutEffect(()=>{
     const c=chart.current;if(!c)return;const range=c.timeScale().getVisibleLogicalRange(),price=c.priceScale('right').getVisibleRange(),wasHidden=previousHidden.current;previousHidden.current=hidden;layoutResizing.current=true;
     if(hidden){layoutSnapshot.current={range,price};return;}
@@ -719,10 +741,10 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
       if(priceAlertButton.current)priceAlertButton.current.hidden=true;
     }}>
     <div className="chart-legend"><div className="legend-title"><CandlestickChart className="legend-symbol" size={13}/><strong className="legend-symbol">{pane.kind==='index'?pane.name:symbolLabel(pane.symbol)}</strong><span><span className="legend-timeframe">{pane.timeframe} · </span>{marketIdentity(pane)} · {data?.currency||pane.currency||"Currency unconfirmed"}</span>{pane.recovered_interval&&<span className="demo-mini">Saved interval {pane.recovered_interval} unavailable · select an interval</span>}{advancedInterval&&data?.interval===pane.timeframe&&<span className="demo-mini" title={data.notice}>{data.interval_mode} · {data.source_interval} source · Historical only{displayed?.partial?' · Partial':''}</span>}{rangeBars&&<span className="demo-mini" title="Calculated from completed provider closes. Filled bars are complete. Dashed outlines show unfinished ranges. Each group shares one provider timestamp.">Range Bars · Close · {rangeSize} · Provider time{rangeBars.awaitingClose?' · Awaiting close':''}</span>}{pointFigure&&<span className="demo-mini" title="Completed provider closes add X or O boxes at their source timestamps. A logical column can span several candles.">Point &amp; Figure · Close · {boxSize} × {reversalBoxes} · Provider time{pointFigure.awaitingClose?' · Awaiting close':''}</span>}{kagi&&<span className="demo-mini" title="Calculated from completed candle closes on the provider time axis. Thick and thin lines track crossings of previous shoulders and waists.">Kagi · Close · {reversal} · Provider time{kagi.awaitingClose?' · Awaiting close':''}</span>}{renko&&<span className="demo-mini" title="Calculated from completed provider closes. Bricks share the source candle’s time. OHLC, studies and drawings use provider prices.">Renko · Close · {brickSize} · Provider time</span>}{(pane.chart_type==='heikin-ashi'||pane.chart_type==='line-break')&&<span className="demo-mini" title="Chart shape is calculated. Header, drawings and indicators use provider candles.">Calculated chart</span>}{replay!==null&&<span className="demo-mini">Replay</span>}{(data?.stale||refreshError)&&<span className="chart-stale" title={refreshError||data?.provider_error?.message||data?.notice}>Stale</span>}{pane.kind==='future'&&<span className="demo-mini" title={data?.contract||pane.contract}>{(data?.contract||pane.contract||'').startsWith('continuous')?'CONTINUOUS · NOT AN EXPIRY':'EXPIRING FUTURE'}</span>}</div><div className="ohlc">{displayed?<>{['open','high','low','close'].map((key,i)=><span key={key}>{['O','H','L','C'][i]} <b className={displayed.close>=displayed.open?'positive':'negative'}>{formatActualPrice(displayed[key as 'open'])}</b></span>)}{ohlcChange&&<span className={`ohlc-change-metric ${ohlcChange.positive?'positive':ohlcChange.negative?'negative':'neutral'}`} data-testid={`ohlc-change-${pane.id}`}>{ohlcChange.text}</span>}</>:<span>{loading?'Fetching history…':'No candles'}</span>}</div><div className="studies-legend">
-      <StudyLegend id={pane.id} indicators={pane.indicators} values={legendValues}
+      <StudyLegend id={pane.id} indicators={pane.indicators.filter(i=>visibleOnInterval(i,pane.timeframe))} values={legendValues}
         volumeInfo={volumeInfo} referenceLabels={referenceLabels} globallyHidden={!!pane.indicators_hidden}
-        paneStudyIds={workspace.headers.map(header=>header.id)} localStudies={pane.local_studies}
-        {...studyActions}/>
+        paneStudyIds={workspace.headers.map(header=>header.id)} localStudies={pane.local_studies?.filter(i=>visibleOnInterval(i,pane.timeframe))}
+        {...studyActions} volume={visibleOnInterval(volumeConfig,pane.timeframe)?studyActions.volume:undefined}/>
       <div className="study-legend-meta">
         {pane.indicators.some(i=>i.visible&&isVolume(i.kind))&&!pane.indicators_hidden&&
           <small data-testid={`volume-source-units-${pane.id}`}>Volume input · {volumeInfo.volume_unit}</small>}
@@ -766,9 +788,12 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
         setTimeZoneOpen(false);
       }}/>}
     {appearanceOpen&&<ChartSettings pane={pane} theme={theme} onChange={onChange} onClose={()=>setAppearanceOpen(false)}/>}
-    {pendingRecipe&&'recipe' in pendingRecipe&&<RecipeSettingsDialog name={pendingRecipe.name} recipe={pendingRecipe.recipe}
-      onClose={()=>setRecipeId(null)} onSave={recipe=>{
-        onChange({local_studies:pane.local_studies?.map(item=>item.id===pendingRecipe.id?{...pendingRecipe,recipe}:item)});
+    {pendingRecipe&&<RecipeSettingsDialog item={pendingRecipe}
+      outputs={pendingRecipe.visible&&!pane.indicators_hidden?calculated.series.filter(s=>s.id===pendingRecipe.id):
+        'recipe' in pendingRecipe?recipeSeries([],[{...pendingRecipe,visible:true}]):pineSeries([],[{...pendingRecipe,visible:true}],pineScripts??[])}
+      onEditor={()=>{if('script_id' in pendingRecipe){setRecipeId(null);onScriptEdit?.(pendingRecipe.script_id)}}}
+      onClose={()=>setRecipeId(null)} onSave={updated=>{
+        onChange({local_studies:pane.local_studies?.map(item=>item.id===updated.id?updated:item)});
         setRecipeId(null);
       }}/>}
     {editVolume&&<VolumeSettingsDialog value={volumeConfig} theme={theme}

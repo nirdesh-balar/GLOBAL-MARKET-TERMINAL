@@ -86,6 +86,9 @@ try{
   const oldStamp=await refresh().innerText();
   const oldStatus=await request('/api/quotes/status?watchlist=stocks');
   const oldHistory=await history();
+  // The footer displays whole seconds. Ensure the next retrieval can be distinguished there.
+  const previousRetrieval=Math.max(...Object.values(oldStatus.rows).map(row=>row.value?.fetched_at||0));
+  await expect.poll(()=>Math.floor(Date.now()/1000)).toBeGreaterThan(Math.floor(previousRetrieval));
   await clickWatchlistAction(page,'Refresh watchlist prices');
   let nextStatus;
   await expect.poll(async()=>{

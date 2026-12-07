@@ -292,9 +292,9 @@ try {
   await expect(row('ema-one').getByRole('button',{name:/^Hide /})).toBeVisible();
   for(const [id,dialog] of [['volume','Volume settings'],['ema-two','Indicator settings'],[recipe,'Legacy study settings']]){
     await row(id).getByRole('button',{name:/^Edit /}).click();const modal=page.getByRole('dialog',{name:dialog,exact:true});
-    await expect(modal).toBeVisible();await button('Cancel',modal).click();
+    await expect(modal).toBeVisible();if(id===recipe){await modal.getByRole('tab',{name:'Style'}).click();await page.screenshot({path:'test-results/b1-recipe-style.png'});}await button('Cancel',modal).click();
   }
-  await row(pine).getByRole('button',{name:/^Edit /}).click();await expect(page.getByLabel('Pine-compatible Editor',{exact:true})).toBeVisible();
+  await row(pine).getByRole('button',{name:/^Edit /}).click();const pineSettings=page.getByRole('dialog',{name:'Pine study settings'});await pineSettings.getByRole('tab',{name:'Style'}).click();await page.screenshot({path:'test-results/b1-pine-style.png'});await pineSettings.getByRole('tab',{name:'Inputs'}).click();await button('Open Pine Editor',pineSettings).click();await expect(page.getByLabel('Pine-compatible Editor',{exact:true})).toBeVisible();
   await button('Close editor').click();
   await button('Chart settings').click();const chartSettings=page.getByRole('dialog',{name:'Chart settings',exact:true});
   await expect(chartSettings).toContainText('Chart 1');await expect(button('Symbol',chartSettings)).toBeFocused();

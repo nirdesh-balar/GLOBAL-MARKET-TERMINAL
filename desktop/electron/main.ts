@@ -68,6 +68,7 @@ function releaseQuoteDocument(contents:Electron.WebContents) {
 const auth=randomBytes(32).toString('hex');
 const root=join(__dirname,'../..');
 const dev=!app.isPackaged&&process.env.IMT_DEV==='1';
+const ownerReview=dev&&process.platform==='darwin'&&!process.env.IMT_TEST_DATA_DIR&&process.argv.includes('--gmt-owner-review');
 // Packaged Stage 1 preview uses an isolated profile, preserving the v0.6 release.
 const metadata=JSON.parse(readFileSync(join(app.getAppPath(),'package.json'),'utf8'));
 const stable=app.isPackaged&&metadata.releaseChannel==='stable';
@@ -287,8 +288,21 @@ ipcMain.handle('external',async(event,url:string)=>{
   trusted(event);const links=new Set(['https://www.tradingview.com/','https://www.nseindia.com/all-reports','https://www.nseindia.com/static/market-data/securities-available-for-trading','https://ranaroussi.github.io/yfinance/']);
   if(links.has(url))await shell.openExternal(url);
 });
+function reportBackendError(title:string,message:string){
+  if(ownerReview)console.error(title,message);
+  else dialog.showErrorBox(title,message);
+}
 function createWindow(){
-  window=new BrowserWindow({width:1440,height:920,minWidth:1050,minHeight:650,title:PRODUCT_NAME,backgroundColor:'#0c1017',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset' as const,trafficLightPosition:{x:17,y:9}}:{titleBarStyle:'default' as const}),webPreferences:{preload:join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true}});
+  window=new BrowserWindow({show:!ownerReview,width:1440,height:920,minWidth:1050,minHeight:650,title:PRODUCT_NAME,backgroundColor:'#0c1017',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset' as const,trafficLightPosition:{x:17,y:9}}:{titleBarStyle:'default' as const}),webPreferences:{preload:join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true}});
+  if(ownerReview){
+    const reviewWindow=window;
+    reviewWindow.once('ready-to-show',()=>reviewWindow.showInactive());
+    reviewWindow.webContents.once('did-finish-load',()=>{
+      void readiness?.then(()=>console.info('GMT owner review ready',JSON.stringify({
+        pid:process.pid,windowId:reviewWindow.id,backend:'healthy',loaded:!reviewWindow.webContents.isLoadingMainFrame(),
+      }))).catch(()=>{});
+    });
+  }
   nativeWindow.observe(window);
   const contents=window.webContents;
   window.webContents.on('did-finish-load',()=>{void readiness?.then(()=>localFetch('/api/streams/events?cursor=0&wait=0','GET')).then(value=>window?.webContents.send('market-stream',value)).catch(()=>{});});
@@ -302,7 +316,10 @@ function createWindow(){
   if(dev)void window.loadURL('http://127.0.0.1:5173');else void window.loadFile(join(root,'desktop/dist/index.html'));
 }
 if(!app.requestSingleInstanceLock())app.quit();else{
-  app.on('second-instance',()=>{window?.show();window?.focus();});
+  app.on('second-instance',(_event,argv)=>{
+    if(dev&&argv.includes('--gmt-owner-review'))return;
+    window?.show();window?.focus();
+  });
   app.whenReady().then(()=>{
     // Show the dashboard while the local backend/directory starts.
     const fullscreenMenuItem={
@@ -317,8 +334,8 @@ if(!app.requestSingleInstanceLock())app.quit();else{
     Menu.setApplicationMenu(Menu.buildFromTemplate([process.platform==='darwin'?{role:'appMenu',label:PRODUCT_NAME}:{label:PRODUCT_NAME,submenu:[{label:'About '+PRODUCT_NAME,click:()=>app.showAboutPanel()},{type:'separator'},{role:'quit'}]},{role:'editMenu'},{label:'View',submenu:[fullscreenMenuItem]},{role:'windowMenu'}]));
     createWindow();readiness=startBackend();updates=startUpdates(metadata,state=>window?.webContents.send('application-update-state',state));
     powerMonitor.on('suspend',()=>{window?.webContents.send('app-lifecycle','suspend');void localFetch('/api/streams/lifecycle','POST',{suspended:true}).catch(()=>{});});powerMonitor.on('resume',()=>{window?.webContents.send('app-lifecycle','resume');void localFetch('/api/streams/lifecycle','POST',{suspended:false}).catch(()=>{});});
-    readiness.then(()=>{backend?.once('exit',()=>{if(!quitting){dialog.showErrorBox(PRODUCT_NAME+' backend stopped','The local data service stopped. Quit and relaunch the application to retry. Saved settings are preserved.');app.quit();}});void startStreamBridge();alertNotifications=new AlertNotifications(localFetch,()=>window);alertNotifications.start();}).catch(()=>{});
-    readiness.catch(error=>{dialog.showErrorBox(PRODUCT_NAME+' could not start',String(error));app.quit();});
+    readiness.then(()=>{backend?.once('exit',()=>{if(!quitting){reportBackendError(PRODUCT_NAME+' backend stopped','The local data service stopped. Quit and relaunch the application to retry. Saved settings are preserved.');app.quit();}});void startStreamBridge();alertNotifications=new AlertNotifications(localFetch,()=>window);alertNotifications.start();}).catch(()=>{});
+    readiness.catch(error=>{reportBackendError(PRODUCT_NAME+' could not start',String(error));app.quit();});
   });
 }
 app.on('activate',()=>{if(!window||window.isDestroyed())createWindow();});
@@ -329,6 +346,6 @@ app.on('before-quit',event=>{
  shutdown=(async()=>{
   if(pendingSaves.size)await Promise.race([Promise.allSettled([...pendingSaves]),new Promise(resolve=>setTimeout(resolve,3000))]);
   for(const controller of requests.values())controller.abort();requests.clear();
-  try{await stopOwnedBackend(backend,auth);}catch{dialog.showErrorBox(PRODUCT_NAME+' shutdown','The owned backend did not confirm shutdown. Its owned process did not exit. Relaunch after checking the saved application logs.');}
+  try{await stopOwnedBackend(backend,auth);}catch{reportBackendError(PRODUCT_NAME+' shutdown','The owned backend did not confirm shutdown. Its owned process did not exit. Relaunch after checking the saved application logs.');}
  })().finally(()=>{shutdownFinished=true;app.quit();});
 });

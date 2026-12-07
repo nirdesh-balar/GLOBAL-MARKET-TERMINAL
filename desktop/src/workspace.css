@@ -627,3 +627,26 @@
   .terminal-shell .timeframe-toolbar { display: none; }
   .terminal-shell .terminal-header { overflow: visible; }
 }
+
+.terminal-shell .b1-settings {display:flex;flex-direction:column;max-height:min(80vh,740px);width:min(510px,94vw);overflow:hidden}
+.b1-settings [role=tablist] {display:flex;gap:12px;padding:0 14px;border-bottom:1px solid var(--border)}
+.b1-settings [role=tab] {padding:9px 5px;border:0;background:transparent;color:inherit}
+.terminal-shell .b1-settings [role=tab][aria-selected=true] {color:var(--workspace-accent);box-shadow:inset 0 -2px var(--workspace-accent)}
+.b1-settings .indicator-fields {min-height:0;overflow:auto}
+.b1-settings fieldset {grid-column:1/-1;min-width:0;border:1px solid var(--border);border-radius:5px}
+.b1-settings .study-interval-rule {display:flex;align-items:center;gap:12px}
+.b1-settings .study-interval-rule label:first-child {flex:1}
+.b1-settings .study-interval-rule input[type=number] {width:4em}
+.b1-settings footer {display:flex;align-items:center;border-top:1px solid var(--border)}
+.study-defaults {margin-right:auto;position:relative}
+.study-defaults>div {position:absolute;bottom:100%;left:0;display:grid;min-width:135px;background:var(--surface);border:1px solid var(--border);padding:4px}
+
+.b1-settings fieldset:not(.study-lines) label {display:flex;flex-direction:row;align-items:center;gap:8px;margin:5px 0}
+.b1-settings fieldset select,.b1-settings fieldset input[type=number] {width:auto;max-width:95px}
+.b1-settings .indicator-fields>p {grid-column:1/-1}
+.b1-settings .study-lines>div {display:flex;flex-wrap:wrap}
+.b1-settings .study-defaults button {white-space:nowrap}
+
+.b1-settings .study-interval-rule {flex-wrap:wrap}
+.study-range-sliders {display:flex;gap:8px;flex-basis:100%}
+.b1-settings .study-range-sliders input {height:18px;min-width:0;accent-color:var(--workspace-accent)}

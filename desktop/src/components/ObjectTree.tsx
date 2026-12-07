@@ -1,3 +1,4 @@
+import {visibleOnInterval} from '../charts/studyPresentation';
 import { Eye, EyeOff, Lock, Settings2, Trash2, Unlock } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import type { Pane } from '../types';
@@ -33,14 +34,14 @@ export function ObjectTree({pane,selected,onDrawing,...actions}:Actions & {
       {pane.drawings_locked&&<p>Drawings locked globally</p>}
       {[true,false].map(overlay=><Group key={String(overlay)} name={overlay?'Overlay indicators':'Separate-pane indicators'}>
         {pane.indicators.filter(s=>overlayKinds.has(s.kind)===overlay).map(s=>
-          <Row key={s.id} id={s.id} name={studyLegendName(s)}><StudyLegendActions label={studyLegendName(s)} visible={s.visible}
+          <Row key={s.id} id={s.id} name={studyLegendName(s)}>{!visibleOnInterval(s,pane.timeframe)&&<small>Hidden on this timeframe</small>}<StudyLegendActions label={studyLegendName(s)} visible={s.visible}
             onVisibility={()=>actions.onVisibility(s.id)} onSettings={()=>actions.onSettings(s)} onRemove={()=>actions.onRemove(s.id)}/></Row>)}
       </Group>)}
       {actions.volume&&<Group name="Volume">{[<Row key="volume" id="volume" name="Volume"><VolumeControls volume={actions.volume.instance}
         onChange={actions.volume.onChange} onSettings={actions.volume.onSettings}/></Row>]}</Group>}
       {[false,true].map(pine=><Group key={String(pine)} name={pine?'Pine studies':'Local recipes'}>
         {studies.filter(s=>('script_id' in s)===pine).map(s=>
-          <Row key={s.id} id={s.id} name={s.name}><StudyLegendActions label={s.name} visible={s.visible}
+          <Row key={s.id} id={s.id} name={s.name}>{!visibleOnInterval(s,pane.timeframe)&&<small>Hidden on this timeframe</small>}<StudyLegendActions label={s.name} visible={s.visible}
             onVisibility={()=>actions.onLocalVisibility(s.id)} onSettings={()=>actions.onLocalSettings(s)} onRemove={()=>actions.onLocalRemove(s.id)}/></Row>)}
       </Group>)}
       <Group name="Drawings">{drawings.map(d=>{

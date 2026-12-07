@@ -1,16 +1,19 @@
+import type {Presentable} from './studyPresentation';
 import {rolling,smooth,rsi} from './math';
 export {rolling,smooth,sma,ema,rsi} from './math';
-import {isCustom,customNames,customDefaults,customStudies,customLineNames,validateCustom,type CustomContext} from './custom';
+import {isCustom,customNames,customDefaults,customStudies,customStyleOutputs,validateCustom,type CustomContext} from './custom';
 import {isVolume,volumeNames,volumeDefaults,volumeCalculate,volumeStudies,volumeWarning,volumeGood,type VolumeContext} from './volume';
 import {isMomentum,momentumNames,e2Defaults,e2Levels,momentumCalculate,momentumStudies} from './momentum';
 import {isTrend,trendNames,trendCalculate,type TrendField} from './trend';
 import {marketDay} from '../services/marketTime';
 import type {Candle,IndicatorConfig,IndicatorKind,PriceSource,Timeframe} from '../types';
 type N=number|null;
-export interface Study {step?:boolean;profile?:{rows:Candle[];config:IndicatorConfig;volumeContext:CustomContext};units?:string;id:string;name:string;pane:string;histogram:boolean;color:string;down_color?:string;width:1|2|3|4;style:0|1|2|3|4;points:{time:number;value:N;color?:string}[];scripted?:boolean;scriptedFills?:{peer:{time:number;value:N}[];colors:(string|null)[]}[];levels:number[];opacity?:number;linear_scale?:boolean;vector?:boolean;offset?:number;dots?:boolean;mutable?:boolean;provisional?:boolean;known_at?:number[];cloud?:{peer:{time:number;value:N}[];up:string;down:string;opacity:number}}
+export interface Study extends Presentable {step?:boolean;profile?:{rows:Candle[];config:IndicatorConfig;volumeContext:CustomContext};units?:string;id:string;name:string;pane:string;histogram:boolean;color:string;down_color?:string;width:1|2|3|4;style:0|1|2|3|4;points:{time:number;value:N;color?:string}[];scripted?:boolean;scriptedFills?:{peer:{time:number;value:N}[];colors:(string|null)[]}[];levels:number[];opacity?:number;linear_scale?:boolean;vector?:boolean;offset?:number;dots?:boolean;mutable?:boolean;provisional?:boolean;known_at?:number[];cloud?:{peer:{time:number;value:N}[];up:string;down:string;opacity:number}}
 export const indicatorCatalog:{kind:IndicatorKind;name:string;category:string}[]=[...['SMA','EMA','WMA','VWMA'].map(kind=>({kind:kind as IndicatorKind,name:kind,category:'Moving averages'})),{kind:'RSI',name:'RSI',category:'Momentum'},{kind:'MACD',name:'MACD',category:'Momentum'},{kind:'STOCHRSI',name:'Stochastic RSI',category:'Momentum'},{kind:'BB',name:'Bollinger Bands',category:'Volatility'},{kind:'ATR',name:'ATR',category:'Volatility'},{kind:'SUPERTREND',name:'Supertrend',category:'Volatility'},{kind:'VWAP',name:'VWAP',category:'Volume'},...Object.entries(trendNames).map(([kind,name])=>({kind:kind as IndicatorKind,name:`${name} (${kind})`,category:kind==='CMO'?'Momentum':'Trend'})),...Object.entries(momentumNames).map(([kind,name],i)=>({kind:kind as IndicatorKind,name:`${name} (${kind})`,category:i<13?'Momentum':'Volatility'})),...Object.entries(volumeNames).map(([kind,name])=>({kind:kind as IndicatorKind,name:`${name} (${kind})`,category:'Volume & Liquidity'})),...Object.entries(customNames).map(([kind,name])=>({kind:kind as IndicatorKind,name,category:['PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC'].includes(kind)?'Pivots & Sessions':kind==='VRVP'?'Volume & Liquidity':'Advanced studies'}))];
+export const standardVwapBands = () => [1,2,3].map(multiplier => ({enabled:false, multiplier}));
 export function defaultIndicator(kind:IndicatorKind,id:string=crypto.randomUUID()):IndicatorConfig{const value:IndicatorConfig={id,kind,visible:true,source:kind==='VWAP'?'HLC3':'close',length:20,period:kind==='SUPERTREND'?10:14,fast:12,slow:26,signal:9,stoch_period:14,k:3,d:3,deviation:2,multiplier:3,overbought:kind==='STOCHRSI'?80:70,oversold:kind==='STOCHRSI'?20:30,color:kind==='RSI'?'#b49cff':'#f4bd61',signal_color:'#86aaf9',upper_color:'#6d83c9',lower_color:'#6d83c9',up_color:'#37c5a2',down_color:'#ee6a79',width:1,style:0,anchor:'session',tenkan:9,kijun:26,span_b:52,displacement:26,acceleration:.02,acceleration_step:.02,acceleration_max:.2,reversal:5,kama_fast:2,kama_slow:30,mcginley_factor:.6,centered:false,opacity:1,cloud_opacity:.16,line_options:{},reference_levels:null,roc_lengths:[10,15,20,30],kst_smoothing:[10,10,10,15],ultimate_periods:[7,14,28],stop_period:9,sample:false,hv_returns:'log',annualization:'per_bar',annual_days:252,session_minutes:390,annual_bars:252,volume_ma:'ema',volume_osc_mode:'percent',eom_divisor:100000000,volume_seed:1000,pivot_variant:'traditional',pivot_reference:'1d',swing_left:3,swing_right:3,orb_minutes:15,session_template:'auto',session_zone:'exchange',session_open:0,alpha_momentum:'mfi',benchmark:'',relative_mode:'percent',profile_bins:24,profile_value_area:70,profile_width:30,reference_source:'provider'};return {...value,...(isMomentum(kind)?e2Defaults[kind]:{}),...(isVolume(kind)?volumeDefaults[kind]:{}),...(isCustom(kind)?customDefaults[kind]:{})};}
 export function validateIndicator(c:IndicatorConfig){
+ if(c.vwap_bands != null && (!Array.isArray(c.vwap_bands) || c.vwap_bands.length !== 3 || c.vwap_bands.some(b=>!b || typeof b.enabled!=='boolean' || !Number.isFinite(b.multiplier) || b.multiplier<=0 || b.multiplier>20))) return 'VWAP band multipliers must be positive and at most 20.';
  if(isCustom(c.kind)){const error=validateCustom(c);if(error)return error;}
 
  if(isVolume(c.kind)){if(c.kind==='VO'&&c.fast>=c.slow)return 'Fast period must be less than slow period.';if(!['ema','sma'].includes(c.volume_ma??'ema')||!['percent','absolute'].includes(c.volume_osc_mode??'percent'))return 'Invalid volume average or output mode.';if([c.eom_divisor??100000000,c.volume_seed??1000].some(x=>!Number.isFinite(x)||x<=0||x>1e12))return 'Volume seed and EOM divisor must be positive finite values up to 1e12.';}
@@ -38,6 +41,7 @@ export function validateIndicator(c:IndicatorConfig){
  if(!['color','signal_color','upper_color','lower_color','up_color','down_color'].every(key=>/^#[0-9a-f]{6}$/i.test(String(c[key as keyof IndicatorConfig]))))return 'Choose valid six-digit hex colors.';
  return '';
 }
+const macdHistogram = {name:'Histogram',histogram:true} as const;
 function source(rows:Candle[],key:PriceSource){return rows.map(r=>key==='HL2'?(r.high+r.low)/2:key==='HLC3'?(r.high+r.low+r.close)/3:key==='OHLC4'?(r.open+r.high+r.low+r.close)/4:r[key]);}
 function atr(rows:Candle[],p:number){return smooth(rows.map((r,i)=>i?Math.max(r.high-r.low,Math.abs(r.high-rows[i-1].close),Math.abs(r.low-rows[i-1].close)):r.high-r.low),p,true);}
 function anchorKey(time:number,anchor:IndicatorConfig['anchor'],zone:string){const d=new Date(marketDay(time,zone)+'T00:00:00Z');if(anchor==='week')d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));if(anchor==='month')d.setUTCDate(1);return d.toISOString().slice(0,10);}
@@ -54,12 +58,45 @@ export function calculateIndicators(rows:Candle[],configs:IndicatorConfig[],inte
  if(['SMA','EMA','WMA'].includes(kind))add(`${kind} ${length}`,kind==='EMA'?smooth(values,length):rolling(values,length,kind==='WMA'));
  else if(kind==='VWMA'){const vols=rows.map(r=>r.volume),num=rolling(vols.map((v,i)=>v===null?null:v*values[i]),length),den=rolling(vols,length);add(`VWMA ${length}`,num.map((a,i)=>a!==null&&den[i]!==null&&den[i]!>0?a/den[i]!:null));if(vols.some(v=>v===null))warnings.push(`${id}: VWMA omitted where complete valid volume windows are unavailable.`);}
  else if(kind==='RSI')add(`RSI ${period}`,rsi(values,period),cfg.color,false,[cfg.oversold,cfg.overbought]);
- else if(kind==='MACD'){const fast=smooth(values,cfg.fast),slow=smooth(values,cfg.slow),macd=fast.map((a,i)=>a!==null&&slow[i]!==null?a-slow[i]!:null),signal=smooth(macd,cfg.signal),hist=macd.map((a,i)=>a!==null&&signal[i]!==null?a-signal[i]!:null);add('MACD',macd);add('Signal',signal,cfg.signal_color);add('Histogram',hist,cfg.up_color,true,[0]);series.at(-1)!.down_color=cfg.down_color;}
+ else if(kind==='MACD'){const fast=smooth(values,cfg.fast),slow=smooth(values,cfg.slow),macd=fast.map((a,i)=>a!==null&&slow[i]!==null?a-slow[i]!:null),signal=smooth(macd,cfg.signal),hist=macd.map((a,i)=>a!==null&&signal[i]!==null?a-signal[i]!:null);add('MACD',macd);add('Signal',signal,cfg.signal_color);add(macdHistogram.name,hist,cfg.up_color,macdHistogram.histogram,[0]);series.at(-1)!.down_color=cfg.down_color;}
  else if(kind==='STOCHRSI'){const rs=rsi(values,period),raw=rs.map((x,i)=>{const window=rs.slice(Math.max(0,i-cfg.stoch_period+1),i+1);if(window.length<cfg.stoch_period||window.some(v=>v===null))return null;const lo=Math.min(...window as number[]),hi=Math.max(...window as number[]);return hi===lo?0:100*(x!-lo)/(hi-lo);});const k=rolling(raw,cfg.k);add('Stoch RSI K',k,cfg.color,false,[cfg.oversold,cfg.overbought]);add('Stoch RSI D',rolling(k,cfg.d),cfg.signal_color);}
  else if(kind==='BB'){const middle=rolling(values,length),square=rolling(values.map(x=>x*x),length),dev=middle.map((m,i)=>m===null?null:Math.sqrt(Math.max(0,square[i]!-m*m))*cfg.deviation);add('BB upper',middle.map((m,i)=>m===null?null:m+dev[i]!),cfg.upper_color);add('BB middle',middle);add('BB lower',middle.map((m,i)=>m===null?null:m-dev[i]!),cfg.lower_color);}
  else if(kind==='ATR')add(`ATR ${period}`,atr(rows,period));
  else if(kind==='SUPERTREND'){const ranges=atr(rows,period),up:N[]=[],down:N[]=[];let upper:N=null,lower:N=null,bull=false;rows.forEach((r,i)=>{const a=ranges[i];if(a===null){up.push(null);down.push(null);return;}const mid=(r.high+r.low)/2,u=mid+cfg.multiplier*a,l=mid-cfg.multiplier*a;if(upper===null){upper=u;lower=l;bull=false;}else{const previous=rows[i-1].close;upper=u<upper||previous>upper?u:upper;lower=l>lower!||previous<lower!?l:lower;bull=bull?r.close>=lower!:r.close>upper;}const last=bull?lower:upper;up.push(bull?last:null);down.push(bull?null:last);});add('Supertrend up',up,cfg.up_color);add('Supertrend down',down,cfg.down_color);}
- else if(kind==='VWAP'){if(cfg.anchor==='session'&&/[dwMY]$/.test(interval)){warnings.push(`${id}: Session VWAP needs intraday bars; use week/month anchoring for daily bars.`);add('VWAP',rows.map(()=>null));continue;}let total=0,vol=0,lastkey='',broken=false;add('VWAP',rows.map((r,i)=>{const key=cfg.anchor==='session'&&r.session?r.session:anchorKey(r.time,cfg.anchor,/[dwMY]$/.test(interval)?'UTC':timezone);if(key!==lastkey){total=vol=0;broken=false;lastkey=key;}if(r.volume===null)broken=true;else if(!broken){total+=values[i]*r.volume;vol+=r.volume;}return !broken&&vol>0?total/vol:null;}));if(rows.some(r=>r.volume===null))warnings.push(`${id}: VWAP unavailable after missing volume until the next anchor.`);}
+ else if(kind==='VWAP'){
+   const bands=(cfg.vwap_bands??[]).map((band,i)=>({...band,number:i+1})).filter(b=>b.enabled);
+   const unsupported=cfg.anchor==='session'&&/[dwMY]$/.test(interval);
+   if(unsupported) warnings.push(`${id}: Session VWAP needs intraday bars; use week/month anchoring for daily bars.`);
+   const deviations:N[]=[];
+   let total=0,vol=0,origin=0,mean=0,m2=0,lastkey='',broken=false;
+   const centers=rows.map((r,i)=>{
+     if(unsupported) return null;
+     const key=cfg.anchor==='session'&&r.session?r.session:anchorKey(r.time,cfg.anchor,/[dwMY]$/.test(interval)?'UTC':timezone);
+     if(key!==lastkey){total=vol=origin=mean=m2=0;broken=false;lastkey=key;}
+     if(r.volume===null) broken=true;
+     else if(!broken){
+       if(bands.length && r.volume>0){
+         if(vol===0) origin=values[i];
+         const relative=values[i]-origin, delta=relative-mean;
+         mean+=delta*(r.volume/(vol+r.volume));
+         m2+=r.volume*delta*(relative-mean);
+       }
+       total+=values[i]*r.volume;
+       vol+=r.volume;
+     }
+     if(bands.length) deviations.push(!broken&&vol>0?Math.sqrt(Math.max(0,m2/vol)):null);
+     return !broken&&vol>0?total/vol:null;
+   });
+   add('VWAP',centers);
+   for(const band of bands){
+     for(const [side,sign] of [['Upper',1],['Lower',-1]] as const){
+       const name=`VWAP ${side} ${band.number}`;
+       add(name,centers.map((v,i)=>v===null?null:v+sign*band.multiplier*deviations[i]!),sign===1?cfg.upper_color:cfg.lower_color);
+     }
+   }
+   if(unsupported) continue;
+   if(rows.some(r=>r.volume===null)) warnings.push(`${id}: VWAP unavailable after missing volume until the next anchor.`);
+ }
  if(!series.filter(s=>s.id===id).some(s=>s.points.some(p=>p.value!==null)))warnings.push(`${id}: Insufficient candles or volume for these parameters.`);
  }
  return {series,warnings};
@@ -74,4 +111,18 @@ export function trendStudies(rows:Candle[],c:IndicatorConfig,fields:TrendField[]
  const a=result.find(s=>s.name==='Senkou A'),b=result.find(s=>s.name==='Senkou B');if(a&&b)a.cloud={peer:b.points,up:c.up_color,down:c.down_color,opacity:c.cloud_opacity??.16};
  return result;
 }
-export function studyLineNames(c:IndicatorConfig){if(c.kind==='VRVP')return ['POC','VAH','VAL'];if(isCustom(c.kind))return customLineNames(c);if(isVolume(c.kind))return [c.kind];if(isMomentum(c.kind))return momentumCalculate(Array.from({length:2},(_,i)=>({time:i+1,open:1,high:2,low:0,close:1,volume:1})),c).fields.map(f=>f.name);if(isTrend(c.kind))return trendCalculate(Array.from({length:2},(_,i)=>({time:i+1,open:1,high:2,low:0,close:1,volume:1})),c).fields.map(f=>f.name);return [];}
+const outputProbe = Array.from({length:2}, (_,i) => ({time:i+1,open:1,high:2,low:0,close:1,volume:1}));
+const lineOutputs = (names:string[]) => names.map(name => ({name,histogram:false}));
+
+export function studyStyleOutputs(c:IndicatorConfig): Pick<Study,'name'|'histogram'|'dots'>[] {
+ if(isMomentum(c.kind)) return momentumCalculate(outputProbe,c).fields;
+ if(c.kind==='MACD') return [...lineOutputs(['MACD','Signal']),macdHistogram];
+ if(c.kind==='VRVP') return lineOutputs(['POC','VAH','VAL']);
+ if(isCustom(c.kind)) return customStyleOutputs(c).map(output=>({...output,histogram:false}));
+ if(isTrend(c.kind)) return trendCalculate(outputProbe,c).fields.map(({name,dots})=>({name,dots,histogram:false}));
+ if(c.kind==='VWAP') return lineOutputs(['VWAP',...(c.vwap_bands??[]).flatMap((b,i)=>b.enabled?[`VWAP Upper ${i+1}`,`VWAP Lower ${i+1}`]:[])]);
+ const fixed:Partial<Record<IndicatorKind,string[]>>={BB:['BB upper','BB middle','BB lower'],STOCHRSI:['Stoch RSI K','Stoch RSI D'],SUPERTREND:['Supertrend up','Supertrend down']};
+ return lineOutputs(fixed[c.kind]??[c.kind]);
+}
+
+export function studyLineNames(c:IndicatorConfig){return studyStyleOutputs(c).map(output=>output.name);}

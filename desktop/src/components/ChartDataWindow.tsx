@@ -1,3 +1,4 @@
+import {visibleOnInterval} from '../charts/studyPresentation';
 import { studyLegendName, type LegendValue, type StudyReferenceLabels } from '../charts/StudyLegend';
 import { volumeUnits, isVolume, type VolumeContext } from '../charts/volume';
 import type {Candle,Pane} from '../types';
@@ -44,13 +45,13 @@ export function ChartDataWindow({pane,current,values,volumeInfo,references}:{
           const reference=references.get(study.id);
           const unit=builtin&&isVolume(study.kind)?volumeUnits(study,volumeInfo):'';
           const reason=builtin&&study.kind==='VRVP'?'Visible-range profile · no per-candle value'
-            :pane.indicators_hidden?'Study plots hidden globally':!study.visible?'Study hidden':'No output available for this bar';
+            :pane.indicators_hidden?'Study plots hidden globally':!visibleOnInterval(study,pane.timeframe)?'Hidden on this timeframe':!study.visible?'Study hidden':'No output available for this bar';
           return <section key={study.id} data-inspected-study={study.id}>
             <h3>{label}</h3>
             {reference&&<small title={reference.title}>{reference.brief}</small>}
             {outputs?.length?<dl>{outputs.map((output,i)=><div key={i}><dt>{output.name}{unit&&' · '+unit}</dt>
               <dd data-output={output.name} data-value={output.value??undefined} style={{color:output.color}}>
-                {output.value===null?'Unavailable':reading.format(output.value)}
+                {output.value===null?'Unavailable':study.presentation?.precision==null?reading.format(output.value):output.value.toFixed(study.presentation.precision)}
               </dd></div>)}</dl>:<p className="data-window-source">{reason}</p>}
           </section>;
         })}

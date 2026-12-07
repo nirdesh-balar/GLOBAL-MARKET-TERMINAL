@@ -1,5 +1,14 @@
 # Codex development log
 
+## Module B1 · Indicator settings and anchored VWAP bands
+
+- Added independent Python and renderer fixtures for RSI, CMO, Stochastic RSI, Historical Volatility and VWAP, including replay and correction cases.
+- Extended the existing VWAP with three opt-in weighted population deviation band pairs. Kept the 69 catalogue IDs and separate Volume singleton.
+- Omit absent optional settings when serializing legacy instances and workspaces. Existing exact Pine instance and Volume payload checks are preserved.
+- Unified built-in, Volume, recipe and Pine instance settings under Inputs, Style and Visibility. Added validated workspace defaults and interval-specific display preferences.
+- Registered chart settings coverage in the macOS numerical and native inventories. Updated existing UI checks to exercise their controls through the relevant tabs. Previous cleanup, drawing, focus and fullscreen evidence remains applicable. Windows x64 still requires native validation.
+
+
 ## 2026-12-07 · Combined chart inspection dock
 
 The layers button opens Object Tree and Data Window as tabs in one fixed-width dock. Object Tree opens first. The current session remembers the selected tab when the dock closes. Both tabs follow the selected chart. Closing the dock restores the underlying view, including the active Order Flow feeds, selected tab and row limit. Arrow keys, Home and End select tabs. Escape closes the dock and returns focus to the rail.
