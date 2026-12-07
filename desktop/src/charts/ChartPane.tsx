@@ -213,7 +213,10 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
       if(line?.visible===false) return [];
       const edited={...study,presentation:instance.presentation,color:line?.color??study.color,width:line?.width??study.width,
         style:line?.style??study.style,opacity:line?.opacity??study.opacity??('kind' in instance?instance.opacity:undefined)};
-      if(study.scripted && line?.color) edited.points=study.points.map(p=>({...p,color:p.color?.endsWith('00')?p.color:edited.color}));
+      if(study.scripted && line?.color){
+        // Only an explicit zero alpha hides a point. An RGB blue channel of 00 is opaque.
+        edited.points=study.points.map(p=>({...p,color:p.color && /^#[0-9a-f]{6}00$/i.test(p.color)?p.color:edited.color}));
+      }
       return [edited];
     });
     return {...calculated,series};

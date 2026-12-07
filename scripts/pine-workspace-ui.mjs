@@ -3,6 +3,7 @@ import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron as electron,expect,sourceElectron} from './isolated-electron.mjs';
+import {verifyPineStyleColors} from './pine-style-colors.mjs';
 import {hilegaSource} from './pine-study-fixture.mjs';
 
 const output='test-results/pine-workspace';
@@ -211,6 +212,9 @@ try{
   await button('Delete script and chart instances',manager()).click();
   await expect(button('EMA acceptance',manager())).toHaveCount(0);
   await expect.poll(async()=>(await series()).length).toBe(0);
+  await verifyPineStyleColors({
+    page:()=>page,canvas,call,output,restart:async()=>{await app.close();await start();},
+  });
   assert.deepEqual(rendererErrors,[]);
   await writeFile(join(output,'native-result.json'),JSON.stringify({initial,painted,profile,rendererErrors,historicalRequests:0},null,2));
   console.log('PASS native Symbol Search and Indicator Library, source verify/save/apply, chart fills, revision/restart and deletion.');
