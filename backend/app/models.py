@@ -14,7 +14,14 @@ class StudyLineOptions(BaseModel):
     width:Literal[1,2,3,4]|None=None
     style:Literal[0,1,2,3,4]|None=None
     opacity:float|None=Field(default=None,ge=0,le=1,allow_inf_nan=False)
+class VwapBand(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    enabled: bool = False
+    multiplier: float = Field(gt=0, le=20, allow_inf_nan=False)
+
+
 class IndicatorConfig(BaseModel):
+    vwap_bands: list[VwapBand] | None = Field(default=None, min_length=3, max_length=3)
     model_config=ConfigDict(extra='forbid')
     id:str=Field(min_length=1,max_length=80)
     kind:IndicatorKind

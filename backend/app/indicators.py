@@ -115,17 +115,39 @@ class IndicatorCalculator:
                     last=lower if bull else upper;up.append(last if bull else None);down.append(None if bull else last)
                 add('Supertrend up',up,cfg['up_color']);add('Supertrend down',down,cfg['down_color'])
             elif kind=='VWAP':
+                bands = [(i, band['multiplier']) for i, band in enumerate(cfg['vwap_bands'] or [], 1) if band['enabled']]
                 if cfg['anchor']=='session' and interval.endswith(('d','w','M','Y')):
-                    warnings.append(f'{id}: Session VWAP needs intraday bars; use week/month anchoring for daily bars.');add('VWAP',[None]*len(rows));continue
+                    warnings.append(f'{id}: Session VWAP needs intraday bars; use week/month anchoring for daily bars.');add('VWAP',[None]*len(rows))
+                    for index, _ in bands:
+                        for side in ('Upper', 'Lower'):
+                            add(f'VWAP {side} {index}', [None]*len(rows), cfg[side.lower()+'_color'])
+                    continue
                 total=vol=0.;lastkey=None;broken=False;result=[]
+                deviations=[]
                 for r,value in zip(rows,values):
                     d=datetime.fromtimestamp(r['time'],ZoneInfo(market_timezone) if not interval.endswith(('d','w','M','Y')) else ZoneInfo('UTC')).date()
                     key=(r.get('session') or d) if cfg['anchor']=='session' else d-timedelta(days=d.weekday()) if cfg['anchor']=='week' else d.replace(day=1)
-                    if key!=lastkey:total=vol=0.;broken=False;lastkey=key
+                    if key!=lastkey:total=vol=origin=mean=m2=0.;broken=False;lastkey=key
                     if r['volume'] is None:broken=True
-                    elif not broken:total+=value*r['volume'];vol+=r['volume']
+                    elif not broken:
+                        weight = r['volume']
+                        if bands and weight > 0:
+                            if vol == 0:
+                                origin = value
+                            relative = value - origin
+                            delta = relative - mean
+                            mean += delta * (weight / (vol + weight))
+                            m2 += weight * delta * (relative - mean)
+                        total += value * weight
+                        vol += weight
+                    if bands:
+                        deviations.append(math.sqrt(max(0., m2 / vol)) if not broken and vol > 0 else None)
                     result.append(total/vol if not broken and vol>0 else None)
                 add('VWAP',result)
+                for index, multiplier in bands:
+                    for side, sign in (('Upper', 1), ('Lower', -1)):
+                        add(f'VWAP {side} {index}', [center + sign * multiplier * dev if center is not None else None
+                            for center, dev in zip(result, deviations)], cfg[side.lower()+'_color'])
                 if any(r['volume'] is None for r in rows):warnings.append(f'{id}: VWAP unavailable after missing volume until the next anchor.')
             if series and not any(p['value'] is not None for s in series if s['id']==id for p in s['points']):warnings.append(f'{id}: Insufficient candles or volume for these parameters.')
         return dict(series=series,warnings=warnings)
