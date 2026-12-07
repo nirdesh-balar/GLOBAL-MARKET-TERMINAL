@@ -2,6 +2,10 @@
 
 Open the existing interval menu, choose **Add custom interval**, enter a count and unit, then select the new interval for the active chart. The star controls quick access. The menu holds up to 16 additional intervals. Up to ten shortcuts fit in the toolbar. Delete an interval after switching every pane that uses it, including hidden panes. A favorite can be removed while its chart is open.
 
+Workspace saves check the selected interval in all eight saved panes, including panes hidden by the current layout. You can switch the last dependent pane and remove its custom interval in one save. An invalid save returns HTTP 422 with the chart pane number and interval, and leaves the saved workspace intact.
+
+An older profile may open with a pane still using a custom interval absent from the menu. Opening the profile preserves its data. To repair it, explicitly add the interval again, or show the affected pane and choose a registered interval. Repeat for each affected pane and save. Unstarring an interval only removes its shortcut.
+
 ## Provider capability matrix
 
 | Requested interval | Yahoo Finance source | Hyperliquid source |

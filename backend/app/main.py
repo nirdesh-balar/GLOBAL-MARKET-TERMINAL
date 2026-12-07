@@ -23,7 +23,7 @@ from .watchlists import Watchlists,routes as watchlist_routes,persist as persist
 from .database import Database
 from .instruments import bootstrap, refresh, refresh_startup, install_files
 from .chart_intervals import ChartInterval, LEGACY, validate_interval
-from .models import Workspace, CacheConfig, GridPreferences, IndicatorRequest
+from .models import Workspace, WorkspaceSave, CacheConfig, GridPreferences, IndicatorRequest
 from .registry import InstrumentRegistry
 from .markets import MARKETS,entry
 from .discovery import DiscoveryService
@@ -299,7 +299,7 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     @app.get('/workspace')
     def workspace(): return restore_workspace(db,registry,hydrate_grid=True)
     @app.put('/workspace')
-    def save_workspace(value:Workspace):
+    def save_workspace(value:WorkspaceSave):
         for row in [p.model_dump() for p in value.panes]+[r.model_dump() for r in value.watchlist]+[r.model_dump() for w in value.watchlists for r in w.items]:
             security=registry.resolve(row.get('canonical_id')) or registry.resolve(row.get('token')) or registry.resolve(row.get('instrument_id')) or registry.resolve(row.get('symbol'))
             if row['token']=='0': continue # Preserve unavailable old selections, visibly unavailable in chart.

@@ -658,6 +658,21 @@ class Workspace(BaseModel):
             self.active_watchlist = ''
         if self.watchlists and self.active_watchlist not in valid_lists and not is_color_list:raise ValueError('Select a valid active watchlist')
         return self
+class WorkspaceSave(Workspace):
+    """Validate interval registration on submission while keeping older profiles readable."""
+
+    @model_validator(mode='after')
+    def require_registered_pane_intervals(self):
+        registered = set(LEGACY).union(self.custom_intervals)
+        for pane in self.panes:
+            if pane.timeframe not in registered:
+                raise ValueError(
+                    f"Chart pane {int(pane.id) + 1} uses unregistered interval {pane.timeframe!r}. "
+                    "Register the interval or select another interval for that pane before saving."
+                )
+        return self
+
+
 class CacheConfig(BaseModel):
     capacity:int=Field(default=32,ge=1,le=128)
     ttl:int=Field(default=900,ge=30,le=86400)
