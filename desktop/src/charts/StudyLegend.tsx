@@ -17,6 +17,12 @@ export function studyLegendName(indicator: Indicator) {
   return name;
 }
 
+export function parameterFreeLabel(indicator:Indicator) {
+  const label=studyLegendName(indicator);
+  const cut=label.search(/ (?=\d|session\b|week\b|month\b|year\b|[·×])/i);
+  return cut<0?label:label.slice(0,cut);
+}
+
 export interface LegendValue { name: string; color: string; value: number | null }
 
 export function studyLegendValues(
@@ -142,7 +148,7 @@ export function StudyLegend({ id, indicators, localStudies = [], paneStudyIds, v
     const { id: key, visible } = indicator;
     const name = studyLegendName(indicator);
     return <div className="study-legend-row" key={key} data-testid={`study-legend-${id}-${key}`} data-visible={visible}>
-      <StudyLegendLabel label={indicator.presentation?.status_inputs===false?indicator.kind:name} parameters />
+      <StudyLegendLabel label={indicator.presentation?.status_inputs===false?parameterFreeLabel(indicator):name} parameters />
       {visible && <StudyValues values={values.get(key)} presentation={indicator.presentation} />}
       {visible && <StudyLegendMetadata chartId={id} indicator={indicator} volumeInfo={volumeInfo} referenceLabels={referenceLabels} />}
       <StudyLegendActions visible={visible} label={name} onVisibility={() => onVisibility(key)}

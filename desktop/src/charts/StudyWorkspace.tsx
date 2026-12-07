@@ -6,7 +6,7 @@ import type { Study } from './indicators';
 import type { VolumeContext } from './volume';
 import type { renderIndicatorPanes } from './IndicatorPane';
 import { chartHeight, studyHeight, PRICE_MIN, STUDY_MIN } from './studyLayout';
-import { StudyValues, StudyLegendActions, StudyLegendLabel, StudyLegendMetadata, studyLegendName, type LegendValue, type StudyReferenceLabels } from './StudyLegend';
+import { StudyValues, StudyLegendActions, StudyLegendLabel, StudyLegendMetadata, studyLegendName, parameterFreeLabel, type LegendValue, type StudyReferenceLabels } from './StudyLegend';
 
 interface StudyHeader {
   id: string;
@@ -231,7 +231,7 @@ export function StudyPaneControls({ rows, layer, pane, values, volumeInfo, refer
           className="study-pane-collapse" title="Collapse / expand this study pane" onClick={() => change(id, { collapsed: !collapsed })}>
           {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
         </button>
-        <StudyLegendLabel label={indicator?.presentation?.status_inputs===false?indicator.kind:label} parameters={!!indicator} />
+        <StudyLegendLabel label={indicator?.presentation?.status_inputs===false?parameterFreeLabel(indicator):label} parameters={!!indicator} />
         {!collapsed && <>
           <StudyValues presentation={(indicator??local)?.presentation} values={values.get(id)} />
           {indicator && <StudyLegendMetadata chartId={pane.id} indicator={indicator} volumeInfo={volumeInfo} referenceLabels={referenceLabels} />}

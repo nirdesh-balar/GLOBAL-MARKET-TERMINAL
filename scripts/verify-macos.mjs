@@ -26,7 +26,7 @@ calculations.push('fullscreen-coordination-unit.mjs');
 calculations.push('native-runner-regression.mjs');
 interactions.push('performance-diagnostics-ui.mjs');
 calculations.push('object-inspection-math.mjs');
-interactions.push('object-inspection-ui.mjs');
+interactions.push('object-inspection-ui.mjs','b1-settings-ui.mjs');
 const args = process.argv.slice(2);
 const hosted = process.env.GITHUB_ACTIONS === 'true';
 const resume = args.includes('--resume');

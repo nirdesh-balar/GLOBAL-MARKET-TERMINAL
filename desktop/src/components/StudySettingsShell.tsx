@@ -8,7 +8,7 @@ export function StudySettingsShell({title,label,closeLabel,inputs,style,value,on
   onPresentation:(p:StudyPresentation)=>void;onClose:()=>void;onApply:()=>void;onReset:()=>void;onDefault?:()=>void;
   validate?:()=>string;initialTab?:Tab;parameters?:boolean;scaleDefault?:boolean;hasScale?:boolean;hasValues?:boolean;
 }){
-  const [tab,setTab]=useState<Tab>(initialTab),[menu,setMenu]=useState(false),[error,setError]=useState('');
+  const [tab,setTab]=useState<Tab>(initialTab),[menu,setMenu]=useState(false),[error,setError]=useState(''),[resetEpoch,setResetEpoch]=useState(0);
   const root=useRef<HTMLElement>(null),uid=useId();
   useEffect(()=>{
     const previous=document.activeElement as HTMLElement|null;
@@ -31,7 +31,7 @@ export function StudySettingsShell({title,label,closeLabel,inputs,style,value,on
       const index=({ArrowRight:(i+1)%3,ArrowLeft:(i+2)%3,Home:0,End:2} as Record<string,number>)[e.key];
       if(index!==undefined){e.preventDefault();setTab(tabs[index]);document.getElementById(uid+tabs[index])?.focus();}
     }}>{name}</button>)}</div>
-    <div role="tabpanel" id={uid+'panel'} aria-labelledby={uid+tab} className="indicator-fields" key={tab}>
+    <div role="tabpanel" id={uid+'panel'} aria-labelledby={uid+tab} className="indicator-fields" key={tab+resetEpoch}>
       {tab==='Inputs'&&inputs}
       {tab==='Style'&&<>{style}{hasValues&&<fieldset><legend>Output values</legend><label>Precision<select aria-label="Precision" value={value?.precision??''} onChange={e=>update({precision:e.target.value===''?null:Number(e.target.value)})}><option value="">Default</option>{[0,1,2,3,4,5,6,7,8].map(n=><option key={n}>{n}</option>)}</select></label>
         {hasScale&&<label><input type="checkbox" checked={value?.scale_label??scaleDefault??false} onChange={e=>update({scale_label:e.target.checked})}/>Labels on price scale</label>}
@@ -41,11 +41,12 @@ export function StudySettingsShell({title,label,closeLabel,inputs,style,value,on
         const rule=value?.intervals?.[unit]??{enabled:true,min:1,max:limit};
         const set=(patch:Partial<typeof rule>)=>update({intervals:{...value?.intervals,[unit]:{...rule,...patch}}});
         return <fieldset className="study-interval-rule" key={unit}><label><input type="checkbox" checked={rule.enabled} onChange={e=>set({enabled:e.target.checked})}/>{name}</label>
-          {limit>1&&(['min','max'] as const).map(bound=><label key={bound}>{bound==='min'?'From':'To'}<input aria-label={name+' '+bound} type="number" min={1} max={limit} disabled={!rule.enabled} value={Number.isFinite(rule[bound])?rule[bound]:''} onChange={e=>set({[bound]:e.target.valueAsNumber})}/></label>)}</fieldset>;
+          {limit>1&&(['min','max'] as const).map(bound=><label key={bound}>{bound==='min'?'From':'To'}<input aria-label={name+' '+bound} type="number" min={1} max={limit} disabled={!rule.enabled} value={Number.isFinite(rule[bound])?rule[bound]:''} onChange={e=>set({[bound]:e.target.valueAsNumber})}/></label>)}
+          {limit>1&&<div className="study-range-sliders">{(['min','max'] as const).map(bound=><input key={bound} type="range" min={1} max={limit} aria-label={name+' '+bound+' slider'} disabled={!rule.enabled} value={Number.isFinite(rule[bound])?rule[bound]:1} onChange={e=>set({[bound]:Number(e.target.value)})}/>)}</div>}</fieldset>;
       })}
     </div>
     {error&&<p role="alert" className="error">{error}</p>}
-    <footer><div className="study-defaults"><button aria-expanded={menu} onClick={()=>setMenu(!menu)}>Defaults <ChevronDown size={12}/></button>{menu&&<div><button onClick={()=>{onReset();setError('');setMenu(false)}}>Reset settings</button>{onDefault&&<button onClick={()=>{setMenu(false);accept(onDefault)}}>Save as default</button>}</div>}</div>
+    <footer><div className="study-defaults"><button aria-expanded={menu} onClick={()=>setMenu(!menu)}>Defaults <ChevronDown size={12}/></button>{menu&&<div><button onClick={()=>{onReset();setResetEpoch(n=>n+1);setError('');setMenu(false)}}>Reset settings</button>{onDefault&&<button onClick={()=>{setMenu(false);accept(onDefault)}}>Save as default</button>}</div>}</div>
     <button onClick={onClose}>Cancel</button><button className="secondary-button" aria-label="Apply settings" onClick={()=>accept(onApply)}>OK</button></footer>
   </section></div>
 }

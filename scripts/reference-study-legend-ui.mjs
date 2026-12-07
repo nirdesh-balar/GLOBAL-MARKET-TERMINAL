@@ -37,7 +37,7 @@ async function setColor(row, names, colors) {
   await expect(row.locator('.study-legend-actions')).toHaveCSS('opacity', '1');
   await edit.press('Enter');
   await expect(settings()).toBeVisible();
-  for (const [i, name] of names.entries()) await settings().getByLabel(name, { exact: true }).fill(colors[i]);
+  await page.getByRole('tab',{name:'Style',exact:true}).click();for (const [i, name] of names.entries()) await settings().getByLabel(name, { exact: true }).fill(colors[i]);
   await button('Apply settings', settings()).click();
 }
 
