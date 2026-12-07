@@ -1,4 +1,4 @@
-import { Bell, ChartNoAxesCombined, Layers3, LayoutGrid, List, ScanSearch } from 'lucide-react';
+import { Bell, ChartNoAxesCombined, Layers2, Layers3, LayoutGrid, List, ScanSearch } from 'lucide-react';
 import type { Ref } from 'react';
 
 interface WorkspaceRailProps {
@@ -31,15 +31,10 @@ export function WorkspaceRail({ watchlistOpen, orderFlowOpen, orderFlowButton, o
       <button type="button" title="Chart Grid" aria-label="Chart Grid workspace" onClick={onGrid}>
         <LayoutGrid size={18} />
       </button>
-      <button className="inspection-toggle" ref={inspectionButton} type="button" title="Object Tree &amp; Data Window" aria-label="Object Tree &amp; Data Window"
+      <button ref={inspectionButton} type="button" title="Object Tree &amp; Data Window" aria-label="Object Tree &amp; Data Window"
         aria-expanded={inspectionOpen} aria-controls="inspection-dock" onClick={onInspect}
         onKeyDown={e=>{if(inspectionOpen&&e.key==='Escape'){e.stopPropagation();onInspect();}}}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-          <rect x="3" y="3" width="7" height="7" rx="1.5"/>
-          <rect x="14" y="14" width="7" height="7" rx="1.5"/>
-          <path d="M10 6.5h7.5V14M6.5 10v7.5H14"/>
-        </svg>
+        <Layers2 size={18}/>
       </button>
       <button ref={orderFlowButton} type="button" title="Public Order Flow" aria-label="Order Flow" aria-expanded={orderFlowOpen} onClick={onOrderFlow}>
         <Layers3 size={18} />
