@@ -7,5 +7,5 @@ export function TimeframeOptions(){
   </optgroup>);
 }
 export function TimeframeSelector({paneId,value,onChange}:{paneId:string;value:Timeframe;onChange:(value:Timeframe)=>void}){
-  return <select aria-label={`Timeframe pane ${paneId}`} value={value} onChange={e=>onChange(e.target.value as Timeframe)}><TimeframeOptions/></select>;
+  return <select aria-label={`Timeframe pane ${paneId}`} value={value} onChange={e=>onChange(e.target.value as Timeframe)}><TimeframeOptions/>{!frames.includes(value) && <option value={value}>{value}</option>}</select>;
 }

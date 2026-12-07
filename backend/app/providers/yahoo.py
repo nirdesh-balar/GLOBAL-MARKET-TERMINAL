@@ -160,12 +160,14 @@ class YahooFinanceProvider:
             # Pinned yfinance adapter: read chart metadata already returned by history,
             # avoiding history_metadata's lazy extra request for tradingPeriods.
             meta=getattr(getattr(ticker,'_price_history',None),'_history_metadata',{}) or {}
+            if interval == '2m' and meta.get('dataGranularity') != '2m':
+                raise ProviderError('Yahoo did not confirm a native two-minute response.', 'range')
             zone=meta.get('exchangeTimezoneName') or security.get('timezone','UTC')
             result=normalize_ohlcv(frame,security['yahoo_symbol'],'15m' if interval=='4h' else interval,security.get('kind','equity'),zone)
             result.metadata=dict(timezone=zone,currency=meta.get('currency') or security.get('currency',''),precision=security.get('precision',2),contract=security.get('contract',''))
             result.metadata['quote_currency']=meta.get('currency') or ''
             result.metadata['quote_metadata']={k:meta[k] for k in ('regularMarketTime','regularMarketPrice','previousClose','currentTradingPeriod') if k in meta}
-            result.metadata.update(provider='yahoo',canonical_id=security.get('canonical_id'),native_id=native,requested_period=period,actual_period=limited or period,provider_http_events=context['events'],retrieval_seconds=time.monotonic()-began)
+            result.metadata.update(provider_interval=meta.get('dataGranularity'),provider='yahoo',canonical_id=security.get('canonical_id'),native_id=native,requested_period=period,actual_period=limited or period,provider_http_events=context['events'],retrieval_seconds=time.monotonic()-began)
             if limited:result.notice+=f' Yahoo does not support max for this instrument; only its largest advertised range ({limited}) is shown. No earlier candles were invented.'
             result.trading_periods=meta.get('tradingPeriods')
             return result

@@ -1,6 +1,8 @@
 from .study_recipes import LocalStudy, PineScript, StudyRecipe
-from typing import Literal, get_args
+from typing import Annotated, Literal
 from pydantic import BaseModel,Field,model_validator,field_validator,ConfigDict,ValidationError
+from .chart_intervals import ChartInterval, LEGACY
+
 Timeframe=Literal['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y']
 IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX']
 Source=Literal['close','open','high','low','HL2','HLC3','OHLC4']
@@ -425,7 +427,8 @@ class Pane(SymbolEntry):
     auto_refresh:bool=True
     auto_follow:bool=True
     id:str=Field(max_length=40)
-    timeframe:Timeframe='1d'
+    recovered_interval: str | None = Field(default=None, max_length=48)
+    timeframe:ChartInterval='1d'
     chart_type:Literal['candles','line','area','hlc-area','bars','hlc-bars','hollow','volume-candles','high-low','markers','steps','baseline','columns','heikin-ashi','line-break','renko','kagi','point-and-figure','range-bars']='candles'
     range_bar_size:float=Field(default=1.0, gt=0, le=1e12, allow_inf_nan=False, strict=True)
     point_figure_box_size:float=Field(default=1.0, gt=0, le=1e12, allow_inf_nan=False, strict=True)
@@ -534,11 +537,22 @@ class StudyLibrary(BaseModel):
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
-    favorite_intervals: list[Timeframe] = Field(default_factory=lambda: list(get_args(Timeframe)), max_length=len(get_args(Timeframe)))
+    unavailable_interval_preferences: list[Annotated[str, Field(max_length=48)]] = Field(default_factory=list, max_length=32)
+    custom_intervals: list[ChartInterval] = Field(default_factory=list, max_length=16)
+    favorite_intervals: list[ChartInterval] = Field(default_factory=lambda: list(LEGACY), max_length=26)
+
+    @model_validator(mode='after')
+    def registered_intervals(self):
+        custom = set(self.custom_intervals)
+        if len(custom) != len(self.custom_intervals) or custom.intersection(LEGACY):
+            raise ValueError('custom_intervals must contain unique additional intervals')
+        if set(self.favorite_intervals).difference(LEGACY, custom):
+            raise ValueError('favorite_intervals contains an unregistered interval')
+        return self
 
     @field_validator('favorite_intervals')
     @classmethod
-    def unique_favorite_intervals(cls, values: list[Timeframe]) -> list[Timeframe]:
+    def unique_favorite_intervals(cls, values: list[str]) -> list[str]:
         if len(values) != len(set(values)):
             raise ValueError('Favorite intervals must be unique')
         return values
@@ -644,6 +658,21 @@ class Workspace(BaseModel):
             self.active_watchlist = ''
         if self.watchlists and self.active_watchlist not in valid_lists and not is_color_list:raise ValueError('Select a valid active watchlist')
         return self
+class WorkspaceSave(Workspace):
+    """Validate interval registration on submission while keeping older profiles readable."""
+
+    @model_validator(mode='after')
+    def require_registered_pane_intervals(self):
+        registered = set(LEGACY).union(self.custom_intervals)
+        for pane in self.panes:
+            if pane.timeframe not in registered:
+                raise ValueError(
+                    f"Chart pane {int(pane.id) + 1} uses unregistered interval {pane.timeframe!r}. "
+                    "Register the interval or select another interval for that pane before saving."
+                )
+        return self
+
+
 class CacheConfig(BaseModel):
     capacity:int=Field(default=32,ge=1,le=128)
     ttl:int=Field(default=900,ge=30,le=86400)
@@ -712,7 +741,7 @@ class IndicatorRequest(BaseModel):
         return value
     candles:list[InputCandle]=Field(max_length=60000)
     indicators:list[IndicatorConfig]=Field(max_length=20)
-    interval:Timeframe='1d'
+    interval:ChartInterval='1d'
     @model_validator(mode='after')
     def chronological(self):
         if any(b.time<=a.time for a,b in zip(self.candles,self.candles[1:])):raise ValueError('Candles must have unique ascending timestamps')

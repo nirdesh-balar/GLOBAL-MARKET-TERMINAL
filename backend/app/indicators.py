@@ -115,11 +115,11 @@ class IndicatorCalculator:
                     last=lower if bull else upper;up.append(last if bull else None);down.append(None if bull else last)
                 add('Supertrend up',up,cfg['up_color']);add('Supertrend down',down,cfg['down_color'])
             elif kind=='VWAP':
-                if cfg['anchor']=='session' and interval in ('1d','1w','1M'):
+                if cfg['anchor']=='session' and interval.endswith(('d','w','M','Y')):
                     warnings.append(f'{id}: Session VWAP needs intraday bars; use week/month anchoring for daily bars.');add('VWAP',[None]*len(rows));continue
                 total=vol=0.;lastkey=None;broken=False;result=[]
                 for r,value in zip(rows,values):
-                    d=datetime.fromtimestamp(r['time'],ZoneInfo(market_timezone) if interval not in ('1d','1w','1M') else ZoneInfo('UTC')).date()
+                    d=datetime.fromtimestamp(r['time'],ZoneInfo(market_timezone) if not interval.endswith(('d','w','M','Y')) else ZoneInfo('UTC')).date()
                     key=(r.get('session') or d) if cfg['anchor']=='session' else d-timedelta(days=d.weekday()) if cfg['anchor']=='week' else d.replace(day=1)
                     if key!=lastkey:total=vol=0.;broken=False;lastkey=key
                     if r['volume'] is None:broken=True

@@ -6,7 +6,10 @@ from zoneinfo import ZoneInfo
 NAMES={'PIVOT':'Pivot Points Standard','SWING_PIVOT':'Pivot Points High/Low (confirmed swings)','CPR':'Central Pivot Range','CPR_MTF':'Advanced CPR — Multi-Timeframe','ORB':'Opening Range Breakout (analysis)','PREV_OHLC':'Previous Session OHLC','ALPHATREND':'AlphaTrend — public variant','HALFTREND':'HalfTrend — public variant','RELATIVE_STRENGTH':'Comparative Relative Strength','VRVP':'Estimated Visible Range Volume Profile (OHLCV-based)','INDIA_VIX':'India VIX — Yahoo reference'}
 KINDS=tuple(NAMES)
 DEFAULTS={'INDIA_VIX':dict(benchmark='yahoo:%5EINDIAVIX:NSE:index'),'ALPHATREND':dict(period=14,multiplier=1,source='HLC3'),'HALFTREND':dict(length=2,period=100,multiplier=2),'RELATIVE_STRENGTH':dict(length=20)}
-SECONDS={'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800,'1M':2592000}
+from .chart_intervals import UNIT_SECONDS
+
+def interval_seconds(interval):
+    return int(interval[:-1])*UNIT_SECONDS[interval[-1]]
 def finite(x):return isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x)
 def valid(r):return all(finite(r.get(k)) for k in ('open','high','low','close')) and r['high']>=max(r['open'],r['close'],r['low']) and r['low']<=min(r['open'],r['close'])
 def pivot_levels(r,variant,current_open=None):
@@ -32,8 +35,8 @@ def fields(c):
     return ['Relative strength' if k=='RELATIVE_STRENGTH' else 'India VIX' if k=='INDIA_VIX' else 'Visible profile']
 def chart_references(rows,interval,context):
     """Full loaded regular sessions only; no daily-to-intraday reconstruction."""
-    if SECONDS[interval]>=86400:return {}
-    step=SECONDS[interval];daily=[]
+    if interval_seconds(interval)>=86400:return {}
+    step=interval_seconds(interval);daily=[]
     for start,end,day in context.get('sessions',[]):
         selected=[r for r in rows if start<=r['time']<end];expected=math.ceil((end-start)/step)
         complete=bool(selected) and len(selected)==expected and all(r['time']==start+i*step and valid(r) and not r.get('partial') for i,r in enumerate(selected)) and bool(rows) and rows[-1]['time']>=end
@@ -42,7 +45,7 @@ def chart_references(rows,interval,context):
     from .reference_context import aggregate_references
     def aggregate(period):
         if context.get('primary',{}).get('provider')!='hyperliquid':return aggregate_references(daily,period)
-        span=SECONDS[period];groups={}
+        span=interval_seconds(period);groups={}
         for r in daily:
             bucket=r['start']//span*span
             if bucket not in groups:groups[bucket]={**r,'bucket':str(bucket),'complete':r['complete'] and r['start']==bucket}
@@ -63,24 +66,24 @@ def custom_calculate(rows,c,interval='1d',context=None):
             all_refs=sorted(ctx.get('references',{}).get(period,[]),key=lambda v:v['start']);starts=[v['start'] for v in all_refs]
             refs=sorted([r for r in ctx.get('references',{}).get(period,[]) if finite(r.get('end'))],key=lambda r:r['end']);ends=[r['end'] for r in refs]
             for i,r in enumerate(rows):
-                t=opens.get(datetime.fromtimestamp(r['time'],timezone.utc).date().isoformat(),r['time']) if interval in ('1d','1w','1M') and ctx.get('primary',{}).get('provider')!='hyperliquid' else r['time'];j=bisect_right(ends,t)-1
+                t=opens.get(datetime.fromtimestamp(r['time'],timezone.utc).date().isoformat(),r['time']) if interval.endswith(('d','w','M','Y')) and ctx.get('primary',{}).get('provider')!='hyperliquid' else r['time'];j=bisect_right(ends,t)-1
                 if interval in ('1w','1M') and ctx.get('primary',{}).get('provider')!='hyperliquid':
                     d=datetime.fromtimestamp(r['time'],timezone.utc).date();key=str(d-timedelta(days=d.weekday())) if interval=='1w' else str(d.replace(day=1))
                     current=current_buckets.get(key)
                     if current is not None:t=current;j=bisect_right(ends,t)-1
                 if j<0:continue
                 if period=='1d' and ctx.get('primary',{}).get('provider')!='hyperliquid' and has_days:
-                    day=datetime.fromtimestamp(r['time'],timezone.utc if interval in ('1d','1w','1M') else ZoneInfo(ctx.get('primary',{}).get('timezone','UTC'))).date().isoformat()
+                    day=datetime.fromtimestamp(r['time'],timezone.utc if interval.endswith(('d','w','M','Y')) else ZoneInfo(ctx.get('primary',{}).get('timezone','UTC'))).date().isoformat()
                     if day not in opens:continue
                 ref=refs[j]
                 if not ref.get('complete') or not valid(ref):continue
-                if ctx.get('primary',{}).get('provider')=='hyperliquid' and ref['end']!=t//SECONDS[period]*SECONDS[period]:continue
+                if ctx.get('primary',{}).get('provider')=='hyperliquid' and ref['end']!=t//interval_seconds(period)*interval_seconds(period):continue
                 if period in ('1w','1M') and ctx.get('primary',{}).get('provider')!='hyperliquid' and ref.get('bucket'):
-                    day=datetime.fromtimestamp(r['time'],timezone.utc if interval in ('1d','1w','1M') else ZoneInfo(ctx.get('primary',{}).get('timezone','UTC'))).date()
+                    day=datetime.fromtimestamp(r['time'],timezone.utc if interval.endswith(('d','w','M','Y')) else ZoneInfo(ctx.get('primary',{}).get('timezone','UTC'))).date()
                     key=str(day-timedelta(days=day.weekday()+7)) if period=='1w' else str((day.replace(day=1)-timedelta(days=1)).replace(day=1))
                     if ref['bucket']!=key:continue
                 # A monthly chart cannot display previous-day levels for every hidden session.
-                if SECONDS[interval]>SECONDS[period]:continue
+                if interval_seconds(interval)>interval_seconds(period):continue
                 current_open=None
                 if k=='PIVOT' and c['pivot_variant']=='woodie':
                     position=bisect_right(starts,t)-1;current=all_refs[position] if position>=0 else None
@@ -102,7 +105,7 @@ def custom_calculate(rows,c,interval='1d',context=None):
                 if all(candidate['low']<v['low'] for n,v in enumerate(window) if n!=left):lo=candidate['low']
             out['Swing high'][i]=hi;out['Swing low'][i]=lo
     elif k=='ORB':
-        seconds=SECONDS[interval];duration=c['orb_minutes']*60
+        seconds=interval_seconds(interval);duration=c['orb_minutes']*60
         if seconds>=86400 or seconds>duration or duration%seconds:warnings.append('ORB requires aligned intraday candles that exactly divide the opening duration; daily OHLC cannot supply an opening range.')
         else:
             sessions=ctx.get('sessions',[]);template=c['session_template'];zone=c['session_zone'] if c['session_zone']!='exchange' else ctx.get('primary',{}).get('timezone','UTC')

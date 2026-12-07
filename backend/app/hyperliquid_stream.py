@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel,ConfigDict,Field
 from .market_router import MarketDataRouter
 from .providers.base import ProviderError
-from .providers.hyperliquid import INTERVALS,normalize_candles
+from .providers.hyperliquid import STREAM_INTERVALS as INTERVALS, normalize_candles
 from .history import response
 from .order_flow import BOOK_FEED, BOOK_STALE_SECONDS, FLOW_OWNER, TradeTape, decimal_text, market_decimal, normalize_book
 WS_URL='wss://api.hyperliquid.xyz/ws'

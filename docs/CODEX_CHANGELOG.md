@@ -305,3 +305,7 @@ In prior matched Apple Silicon tests, Phase 0 measured 760, 782 and 800 ms, and 
 ### A7.2 chart toolbar
 
 The existing header exposes Indicators and analytical price alerts by name. At narrow widths, PNG export moves to More chart options. The same overflow includes a keyboard-accessible shortcut reference for macOS and Windows. The regression covers pane routing, header geometry, focus restoration and presentation-only history and chart creation counts.
+
+### A9 advanced chart intervals
+
+The chart interval menu accepts bounded custom intervals and favorites. Historical views share provider source candles across compatible chart intervals. Exchange sessions and missing-data checks govern aggregation and completion. See [provider coverage and session conventions](ADVANCED_TIMEFRAMES.md). The owner removed A8 Symbol Comparison from the active roadmap.
