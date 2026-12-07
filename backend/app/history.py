@@ -6,7 +6,9 @@ import time
 import random
 from collections import OrderedDict
 from contextlib import suppress, nullcontext
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from .chart_intervals import LEGACY, aggregate, resolution
 from .request_budget import RequestBudget
 from .market_router import MarketDataRouter
 from .providers.base import History, HistoricalDataProvider, ProviderError
@@ -79,12 +81,22 @@ def aggregate_daily(rows, interval):
 
 
 def response(history, interval, start=None, end=None, adjusted=False, cached=False,security=None):
+    advanced = interval not in LEGACY
+    source_interval = resolution(security or {}, interval)
+    derived = advanced and source_interval != interval
+    intraday = interval.endswith(('m', 'h'))
+    reported = history.metadata.get('provider_interval')
+    if advanced and reported and reported not in ({'60m', '1h'} if source_interval == '1h' else {source_interval}):
+        raise ProviderError('Provider metadata disagrees with the requested source interval.', 'range')
+    if advanced and history.interval != source_interval:
+        raise ProviderError('The provider returned a different source interval.', 'range')
+
     def day_boundary(value):
         if value is None: return None
-        try: return int(datetime.combine(datetime.strptime(value,'%Y-%m-%d').date(),datetime.min.time(),ZoneInfo(history.metadata.get('timezone') or (security or {}).get('timezone','UTC')) if interval in INTRADAY else timezone.utc).timestamp())
+        try: return int(datetime.combine(datetime.strptime(value,'%Y-%m-%d').date(),datetime.min.time(),ZoneInfo(history.metadata.get('timezone') or (security or {}).get('timezone','UTC')) if intraday else timezone.utc).timestamp())
         except ValueError: raise ProviderError('Use dates in YYYY-MM-DD format.', 'range') from None
     a,b=day_boundary(start),day_boundary(end)
-    if interval in INTRADAY and b is not None:
+    if intraday and b is not None:
         zone=ZoneInfo(history.metadata.get('timezone') or (security or {}).get('timezone','UTC'))
         b=int((datetime.fromtimestamp(b,zone)+timedelta(days=1)).timestamp())-1
     if a is not None and b is not None and a>b: raise ProviderError('Start date must precede end date.', 'range')
@@ -101,11 +113,12 @@ def response(history, interval, start=None, end=None, adjusted=False, cached=Fal
     # buckets so a midweek boundary does not silently compute a partial week.
     session_notice=''
     native=history.metadata.get('native_interval',False)
-    if native:aggregated=daily
+    if derived:aggregated=aggregate(history, security, interval, daily)
+    elif native:aggregated=daily
     elif interval=='4h' and security:
         aggregated,session_notice=aggregate_market_four_hour(daily,{**security,**history.metadata},history.trading_periods)
     else:aggregated=aggregate_four_hour(daily) if interval=='4h' else daily if history.interval==interval else aggregate_daily(daily,interval)
-    if not native and interval in INTRADAY and interval!='4h' and security:
+    if not derived and not native and intraday and interval!='4h' and security:
         try:
             periods,_=segments(daily,{**security,**history.metadata},history.trading_periods)
             from bisect import bisect_right
@@ -114,14 +127,26 @@ def response(history, interval, start=None, end=None, adjusted=False, cached=Fal
                 n=bisect_right(starts,row['time'])-1
                 if n>=0 and periods[n][0]<=row['time']<periods[n][1]:row['session']=periods[n][2]
         except ProviderError:pass # Native bars remain available when verified sessions are absent.
-    candles=[r for r in aggregated if (a is None or (r.get('end_time',r['time']+1)-1 if native else r.get('last_time',r['time']))>=a) and (b is None or r['time']<=b)]
+    candles=[r for r in aggregated if (a is None or (r.get('end_time',r['time']+1)-1 if native or derived else r.get('last_time',r['time']))>=a) and (b is None or r['time']<=b)]
     for r in candles: r.pop('last_time',None)
-    fmt=lambda t:datetime.fromtimestamp(t,timezone.utc).isoformat() if interval in INTRADAY else datetime.fromtimestamp(t,timezone.utc).date().isoformat()
+    fmt=lambda t:datetime.fromtimestamp(t,timezone.utc).isoformat() if intraday else datetime.fromtimestamp(t,timezone.utc).date().isoformat()
     result = dict(request_diagnostics={k:history.metadata[k]for k in ('provider_http_events','retrieval_seconds','requested_period','actual_period')if k in history.metadata},stale=False,freshness='memory_cache'if cached else'retrieved',timezone=history.metadata.get('timezone') or (security or {}).get('timezone','Asia/Kolkata'),currency=history.metadata.get('currency') or (security or {}).get('currency','INR'),precision=history.metadata.get('precision',(security or {}).get('precision',2)),contract=(security or {}).get('contract',''),source=history.source,candles=candles,actions=history.actions,cached=cached,interval=interval,
         first_available=fmt(history.candles[0]['time']),last_available=fmt(history.candles[-1]['time']),
-        fetched_at=history.fetched_at,adjusted=adjusted,notice=history.notice + ((' 4h uses 15m bars; missing bars remain partial. '+session_notice) if interval=='4h' and not native else '') + (f' Intraday request uses Yahoo period {LOOKBACK_DAYS[interval]}d. Yahoo controls the actual available dates; these may differ from the requested period. Older unavailable history is not filled.' if interval in INTRADAY and not native else ''),
+        fetched_at=history.fetched_at,adjusted=adjusted,notice=history.notice + ((' 4h uses 15m bars; missing bars remain partial. '+session_notice) if interval=='4h' and not native else '') + (f' Intraday request uses Yahoo period {LOOKBACK_DAYS[source_interval]}d. Yahoo controls the actual available dates; these may differ from the requested period. Older unavailable history is not filled.' if intraday and not native else ''),
         stream_received_at=history.metadata.get('stream_received_at'),provider=history.metadata.get('provider','yahoo' if history.source=='YAHOO FINANCE' else 'nse'),canonical_id=history.metadata.get('canonical_id') or (security or {}).get('canonical_id'),native_id=history.metadata.get('native_id'),market_type=history.metadata.get('market_type'),history_limit=history.metadata.get('history_limit'),last_candle_end=history.candles[-1].get('end_time'),
-        returned=len(candles),available_daily=len(history.candles),storage='memory only',timestamp_convention='UTC instants (displayed in instrument timezone)' if interval in INTRADAY or native else 'UTC midnight of trading date',lookback_days=None if native else LOOKBACK_DAYS.get(interval),volume_available=any(r.get('volume') is not None and r['volume']>0 for r in candles))
+        returned=len(candles),available_daily=len(history.candles),storage='memory only',timestamp_convention='UTC instants (displayed in instrument timezone)' if intraday or native else 'UTC midnight of trading date',lookback_days=None if native else LOOKBACK_DAYS.get(source_interval),volume_available=any(r.get('volume') is not None and r['volume']>0 for r in candles))
+    if advanced:
+        if native and not derived:
+            for row in candles:
+                row['partial'] = not row.get('complete', False)
+        if interval == '2m' and not derived and not native:
+            for row in candles:
+                row['complete'] = row['time'] + 120 <= history.fetched_at and not row.get('partial', False)
+                row['partial'] = not row['complete']
+        result.update(source_interval=source_interval, interval_mode='derived' if derived else 'native',
+                      historical_only=True, last_candle_end=candles[-1].get('end_time') if candles else None)
+        result['notice'] += f' {interval} from {source_interval}. Historical snapshot; refresh manually.'
+        return result
     countdown = yahoo_candle_clock(history, security, interval, candles[-1] if candles else None)
     if countdown is not None:
         result['candle_clock'] = countdown
@@ -259,17 +284,28 @@ class HistoryService:
         if start: datetime.strptime(start,'%Y-%m-%d')
         if end: datetime.strptime(end,'%Y-%m-%d')
         if start and end and start>end: raise ProviderError('Start date must precede end date.', 'range')
-        if source=='nse' and (interval in INTRADAY or security.get('kind')!='equity' or security.get('exchange','NSE')!='NSE'):
+        underlying = resolution(security, interval)
+        if interval not in LEGACY and security.get('provider') != 'hyperliquid' and not hasattr(self.provider, 'fetch'):
+            raise ProviderError('The adapter cannot supply the requested resolution.', 'range')
+        if source=='nse' and (interval not in LEGACY or interval in INTRADAY or security.get('kind')!='equity' or security.get('exchange','NSE')!='NSE'):
             raise ProviderError('Official equity bhavcopy files support equity daily/weekly/monthly charts only.', 'range')
-        try:daily,cached=await self.daily(security,source,force,interval,priority=priority)
+        async def render(history, cached):
+            if interval in LEGACY:
+                return response(history, interval, start, end, adjusted, cached, security)
+            # Stream reconciliation replaces the list. Keep this read consistent
+            # while the calendar/aggregation work runs outside the event loop.
+            snapshot = replace(history, metadata=dict(history.metadata))
+            return await asyncio.to_thread(response, snapshot, interval, start, end, adjusted, cached, security)
+
+        try:daily,cached=await self.daily(security,source,force,underlying,priority=priority)
         except ProviderError as e:
-            old=self.cache.peek_stale(self.key(security,source,interval))if security.get('provider')!='hyperliquid'and source=='yahoo'and e.kind in ('temporary','rate')else None
+            old=self.cache.peek_stale(self.key(security,source,underlying))if security.get('provider')!='hyperliquid'and source=='yahoo'and e.kind in ('temporary','rate')else None
             if not old:raise
-            result=response(old,interval,start,end,adjusted,True,security)
+            result=await render(old,True)
             result.update(stale=True,freshness='cached_stale',provider_error=e.structured())
             result['notice']+=' Showing cached data after a provider failure. Historical prices may be stale; not a real-time quote.'
             return result
-        result=response(daily,interval,start,end,adjusted,cached,security)
+        result=await render(daily,cached)
         if interval in INTRADAY and start and int(datetime.strptime(start,'%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp())<daily.candles[0]['time']:
             result['notice']+=' Requested dates extend before the available intraday history. Only available candles are shown.'
         return result
@@ -290,6 +326,10 @@ class HistoryService:
         return await self.daily(security,force=force,interval=quote_interval,loader=loader,priority=1)
     async def incremental(self, security, interval='1d', start=None, end=None, adjusted=False, automatic=False):
         route=self.router.require(security,'refresh/replay')
+        if interval not in LEGACY:
+            if automatic:
+                raise ProviderError('Advanced chart intervals support manual historical refresh.', 'range')
+            return await self.get(security, interval, start, end, force=True, adjusted=adjusted)
         if route=='hyperliquid':
             key=self.key(security,interval=interval);old=self.cache.get(key)
             floor=60 if interval in INTRADAY else 300

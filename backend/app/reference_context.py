@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from bisect import bisect_left
 import exchange_calendars as xcals
 from .providers.base import ProviderError
+from .chart_intervals import resolution
 from .market_router import MarketDataRouter
 
 UTC=timezone.utc
@@ -88,8 +89,8 @@ async def build_context(service,registry,symbol,interval,periods,benchmark='',ad
                     native=await service.get(primary,period,adjusted=adjusted)
                     result['references'][period]=yahoo_period_references(native['candles'],daily,period)
             result['warnings'].append('Weekly/monthly OHLC comes from the existing native Yahoo interval adapter; incomplete daily coverage is not used to invent a reference range.')
-    if include_sessions and interval not in ('1d','1w','1M'):
-        h,_=await service.daily(primary,interval=interval)
+    if include_sessions and interval.endswith(('m', 'h')):
+        h,_=await service.daily(primary,interval=resolution(primary, interval))
         result['sessions'],notice=session_bounds(h.candles,{**primary,**h.metadata},h.trading_periods);result['warnings'].append(notice)
     if benchmark:
         if benchmark.startswith('hyperliquid:') and getattr(registry,'hyperliquid',None):await registry.hyperliquid.ensure()

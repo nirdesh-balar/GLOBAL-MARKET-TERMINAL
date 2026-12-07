@@ -45,6 +45,8 @@ def test_yahoo_timeframe_contract(monkeypatch,app,interval):
  class Ticker:
   def __init__(self,s):captured['ticker']=s
   def history(self,**kwargs):
+   from types import SimpleNamespace
+   self._price_history=SimpleNamespace(_history_metadata={'dataGranularity':kwargs['interval']})
    captured.update(kwargs)
    return pd.DataFrame(dict(Open=[10],High=[12],Low=[9],Close=[11],Volume=[100],**{'Adj Close':[11]}),index=pd.DatetimeIndex(['2024-01-02T09:15:00'],tz=IST))
  monkeypatch.setattr(yf,'Ticker',Ticker)

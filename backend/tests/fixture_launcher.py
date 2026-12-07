@@ -38,8 +38,8 @@ class UIFixture(FixtureProvider):
     volumes=(1000,60,420,800,190,0,None,650)
     rows=[dict(row,volume=volumes[i%len(volumes)],close=row['open']+(-1 if i%3==0 else 1)) for i,row in enumerate(rows)]
   if interval in ('1w','1M'):rows=aggregate_daily(rows,interval)
-  if interval in ('1m','5m','15m','30m','1h'):
-   rows=[];minutes={'1m':1,'5m':5,'15m':15,'30m':30,'1h':60}[interval]
+  if interval in ('1m','2m','5m','15m','30m','1h'):
+   rows=[];minutes={'1m':1,'2m':2,'5m':5,'15m':15,'30m':30,'1h':60}[interval]
    zone=ZoneInfo(security.get('timezone','Asia/Kolkata'));now=datetime.now(zone)
    kind=security.get('kind','equity');start=(0,0) if kind=='crypto' else (9,30) if security.get('country')=='United States' and kind not in ('future','forex') else (9,15)
    length=1440 if kind in ('crypto','forex','future') else 390 if start==(9,30) else 375
@@ -47,7 +47,7 @@ class UIFixture(FixtureProvider):
     day=(now-timedelta(days=ago)).date()
     if day.weekday()>4 and kind!='crypto':continue
     opening=datetime.combine(day,datetime.min.time(),zone)+timedelta(hours=start[0],minutes=start[1])
-    if kind in ('future','forex'):periods.append(dict(start=int(opening.timestamp()),end=int((opening+timedelta(minutes=length)).timestamp())))
+    if kind in ('future','forex') or os.environ.get('IMT_ADVANCED_INTERVAL_UI')=='1':periods.append(dict(start=int(opening.timestamp()),end=int((opening+timedelta(minutes=length)).timestamp())))
     for minute in range(0,length,minutes):
      value=100+minute*.01;rows.append(dict(time=int((opening+timedelta(minutes=minute)).timestamp()),open=value,high=value+2,low=value-1,close=value+1,volume=100.,adj_close=value+1))
   if security.get('kind') in ('index','forex'):rows=[dict(r,volume=None) for r in rows]

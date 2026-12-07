@@ -29,6 +29,7 @@ interface HeaderProps {
   onSearch: () => void;
   onDiagnostics: () => void;
   onChange: (value: Partial<Pane>) => void;
+  onCustomIntervals: (custom: NonNullable<Workspace['custom_intervals']>, favorites: NonNullable<Workspace['favorite_intervals']>) => void;
   onFavoriteIntervals: (values: NonNullable<Workspace['favorite_intervals']>) => void;
   onIndicators: () => void;
   onLayoutMenu: () => void;
@@ -47,7 +48,7 @@ interface HeaderProps {
 }
 
 export function TerminalHeader({
-  workspace, pane, layoutMenu, onSearch, onDiagnostics, onChange, onFavoriteIntervals, onIndicators, onLayoutMenu,
+  workspace, pane, layoutMenu, onSearch, onDiagnostics, onChange, onCustomIntervals, onFavoriteIntervals, onIndicators, onLayoutMenu,
   onLayout, onTheme, onSettings, onChartSettings, onSync, focused,
   nativeState, onNativeFullscreen, onFocus, onSave, saveStatus, onData,
 }: HeaderProps) {
@@ -106,6 +107,7 @@ export function TerminalHeader({
         onSelectColor={col => void assignFlag(pane, col)} onRemoveFlag={() => void removeFlag(cid)} onClose={() => setHeaderPicker(null)} />}
       <div className="toolbar-divider" />
       <IntervalToolbar key={pane.id} value={pane.timeframe} favorites={workspace.favorite_intervals}
+        pane={pane} unavailable={workspace.unavailable_interval_preferences} custom={workspace.custom_intervals} used={workspace.panes.map(p => p.timeframe)} onCustom={onCustomIntervals}
         onSelect={timeframe => onChange({timeframe})} onFavorites={onFavoriteIntervals} />
       <ChartTypeMenu label="Active chart type" scope={pane.id} value={pane.chart_type} onChange={chart_type=>onChange({chart_type})}/>
       <button className="header-indicators" aria-label="Indicators" title="Indicators · I" onClick={onIndicators}>

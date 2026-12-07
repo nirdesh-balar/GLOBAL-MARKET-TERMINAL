@@ -22,7 +22,8 @@ from .flags import routes as flag_routes
 from .watchlists import Watchlists,routes as watchlist_routes,persist as persist_workspace,load as load_workspace,normalize_for_write,validate_workspace_deletions
 from .database import Database
 from .instruments import bootstrap, refresh, refresh_startup, install_files
-from .models import Workspace, Timeframe, CacheConfig, GridPreferences, IndicatorRequest
+from .chart_intervals import ChartInterval, LEGACY, validate_interval
+from .models import Workspace, CacheConfig, GridPreferences, IndicatorRequest
 from .registry import InstrumentRegistry
 from .markets import MARKETS,entry
 from .discovery import DiscoveryService
@@ -98,7 +99,37 @@ def normalize_workspace(db, registry, saved, *, hydrate_grid=False):
             if original_mapping and security.get('provider')=='hyperliquid':row['native_mapping']=original_mapping
             row['symbol']=security['symbol'] if security['id'].startswith('equity:') and not db.resolve(original.removesuffix('.NS')) else original # Preserve saved symbols unless the official directory records a rename.
         else:row['token']='0'
-        if 'timeframe' in row and row['timeframe'] not in ('1m','5m','15m','30m','1h','4h','1d','1w','1M'):row['timeframe']='1d'
+        if 'timeframe' in row:
+            try:
+                validate_interval(row['timeframe'])
+            except (ValueError, TypeError):
+                row['recovered_interval'] = str(row['timeframe'])[:48]
+                row['timeframe'] = '1d'
+    # Isolate incompatible preference IDs from a newer saved schema. Reading a
+    # workspace never rewrites its on-disk record or drops unrelated panes.
+    unavailable = list(saved.get('unavailable_interval_preferences', []))
+    for key, limit in (('custom_intervals', 16), ('favorite_intervals', 26)):
+        if key not in saved:
+            continue
+        accepted = []
+        original = saved[key] if isinstance(saved[key], list) else [saved[key]]
+        for value in original:
+            try:
+                validate_interval(value)
+                registered = value in LEGACY or value in saved.get('custom_intervals', [])
+                if key == 'favorite_intervals' and not registered:
+                    raise ValueError('Unknown favorite')
+                if value in accepted or key == 'custom_intervals' and value in LEGACY:
+                    continue
+                if len(accepted) >= limit:
+                    raise ValueError('Too many interval preferences')
+                accepted.append(value)
+            except (ValueError, TypeError):
+                label = value[:48] if isinstance(value, str) else '(invalid interval)'
+                if label not in unavailable and len(unavailable) < 32:
+                    unavailable.append(label)
+        saved[key] = accepted
+    saved['unavailable_interval_preferences'] = unavailable
     grid = GridPreferences.from_storage(saved.get('chart_grid', {}))
     saved['chart_grid'] = grid if grid is not None else GridPreferences()
     result=Workspace.model_validate(saved).model_dump()
@@ -225,7 +256,7 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     async def indicators(value:IndicatorRequest):
         return await asyncio.to_thread(IndicatorCalculator.calculate,[r.model_dump() for r in value.candles],[r.model_dump() for r in value.indicators],value.interval,value.timezone,dict(volume_unit=value.volume_unit,zero_volume_is_missing=value.zero_volume_is_missing),value.reference_context)
     @app.get('/api/studies/context')
-    async def study_context(request:Request,symbol:str,interval:Timeframe='1d',periods:str='1d',benchmark:str='',adjusted:bool=False,sessions:bool=True):
+    async def study_context(request:Request,symbol:str,interval:ChartInterval='1d',periods:str='1d',benchmark:str='',adjusted:bool=False,sessions:bool=True):
         from .reference_context import build_context
         if len(symbol)>300 or len(benchmark)>300 or len(periods)>20:raise HTTPException(422,'Reference request exceeds limits.')
         if benchmark=='yahoo:%5EINDIAVIX:NSE:index' and not registry.resolve(benchmark):await discovery.search('India VIX',category='indices')
@@ -321,7 +352,7 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
             streamError=bool(stream['error']),
         )
     @app.get('/api/history')
-    async def history(request:Request,symbol:str,interval:Timeframe='1d',period:Literal['max']='max',start:str|None=None,end:str|None=None,
+    async def history(request:Request,symbol:str,interval:ChartInterval='1d',period:Literal['max']='max',start:str|None=None,end:str|None=None,
                       source:Literal['yahoo','nse','hyperliquid']='yahoo',refresh:bool=False,adjusted:bool=False,native_mapping:str='',priority:int=0):
         if priority not in (0,1):raise HTTPException(422,'Chart priority must be 0 or 1.')
         service.metrics['history_requests']+=1
@@ -350,7 +381,7 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
                 work.cancel()
                 with suppress(asyncio.CancelledError): await work
     @app.get('/api/history/refresh')
-    async def incremental_history(request:Request,symbol:str,interval:Timeframe='1d',start:str|None=None,end:str|None=None,adjusted:bool=False,automatic:bool=False,native_mapping:str=''):
+    async def incremental_history(request:Request,symbol:str,interval:ChartInterval='1d',start:str|None=None,end:str|None=None,adjusted:bool=False,automatic:bool=False,native_mapping:str=''):
         if symbol.startswith('hyperliquid:') and getattr(registry,'hyperliquid',None):await registry.hyperliquid.ensure()
         security=registry.resolve(symbol)
         if security and native_mapping and security.get('provider')=='hyperliquid':

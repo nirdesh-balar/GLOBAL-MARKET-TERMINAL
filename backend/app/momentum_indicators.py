@@ -18,10 +18,11 @@ def annual_factor(c,interval):
     if mode=='per_bar':return 1.
     if mode=='custom':return c['annual_bars']
     days=365 if mode=='crypto' else c['annual_days'];minutes=1440 if mode=='crypto' else c['session_minutes']
-    if interval=='1d':return days
-    if interval=='1w':return days/(7 if mode=='crypto' else 5)
-    if interval=='1M':return 12.
-    return days*minutes/({'1m':1,'5m':5,'15m':15,'30m':30,'1h':60,'4h':240}[interval])
+    count, unit = int(interval[:-1]), interval[-1]
+    periods = {'d':days, 'w':days/(7 if mode=='crypto' else 5), 'M':12, 'Y':1,
+               'm':days*minutes, 'h':days*minutes/60}
+    return periods[unit] / count
+
 
 def calculate_momentum(rows,c,interval='1d'):
     size=len(rows);ok=[valid(r) for r in rows];x=[source([r],c['source'])[0] if good else None for r,good in zip(rows,ok)];kind=c['kind'];n=c['length'];p=c['period'];fields=[]

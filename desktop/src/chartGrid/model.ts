@@ -53,7 +53,7 @@ export function gridCards(rows: readonly GridInstrument[], timeframe: Timeframe)
     if (cards.length >= GRID_CARD_LIMIT) { excess++; continue; }
     cards.push({
       canonical_id: id,
-      timeframe: row.timeframe && GRID_TIMEFRAMES.includes(row.timeframe) ? row.timeframe : timeframe,
+      timeframe: row.timeframe && GRID_TIMEFRAMES.some(frame => frame === row.timeframe) ? row.timeframe : timeframe,
       sma: false,
       ema: false,
       instrument: row,

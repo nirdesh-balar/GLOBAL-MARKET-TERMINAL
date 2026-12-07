@@ -7,8 +7,12 @@ from email.utils import parsedate_to_datetime
 import certifi
 from .base import History,ProviderError
 from ..market_router import MarketDataRouter,hyperliquid_id
+from ..chart_intervals import HL_EXTRA
+
 INFO_URL='https://api.hyperliquid.xyz/info'
-INTERVALS={'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800,'1M':2592000}
+
+STREAM_INTERVALS={'1m':60,'5m':300,'15m':900,'30m':1800,'1h':3600,'4h':14400,'1d':86400,'1w':604800,'1M':2592000}
+INTERVALS={**STREAM_INTERVALS, **HL_EXTRA}
 META_TYPES={'meta','spotMeta','allPerpMetas','perpCategories','perpConciseAnnotations'}
 MAX_CANDLES=5000
 

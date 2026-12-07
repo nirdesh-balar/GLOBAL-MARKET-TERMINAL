@@ -10,5 +10,5 @@ export function measurements(a:DrawingAnchor,b:DrawingAnchor,rows:Candle[]){
  const low=Math.min(a.time,b.time),high=Math.max(a.time,b.time),change=b.price-a.price;
  return {start:a.price,end:b.price,change,absolute:Math.abs(change),percent:a.price===0?null:change/Math.abs(a.price)*100,seconds:Math.abs(b.time-a.time),bars:rows.filter(r=>r.time>=low&&r.time<=high).length};
 }
-export function marketDate(time:number,zone:string,interval:string){return new Intl.DateTimeFormat('en-GB',{timeZone:['1d','1w','1M'].includes(interval)?'UTC':zone,year:'numeric',month:'short',day:'2-digit',...(!['1d','1w','1M'].includes(interval)?{hour:'2-digit',minute:'2-digit'}:{})}).format(new Date(time*1000));}
+export function marketDate(time:number,zone:string,interval:string){return new Intl.DateTimeFormat('en-GB',{timeZone:/[dwMY]$/.test(interval)?'UTC':zone,year:'numeric',month:'short',day:'2-digit',...(!/[dwMY]$/.test(interval)?{hour:'2-digit',minute:'2-digit'}:{})}).format(new Date(time*1000));}
 export function elapsed(seconds:number){const days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);return `${days}d ${hours}h ${minutes}m ${seconds%60}s`;}

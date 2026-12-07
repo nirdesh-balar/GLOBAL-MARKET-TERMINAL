@@ -35,7 +35,7 @@ export function ChartDataWindow({pane,onClose}:{pane:Pane;onClose:()=>void}){
       <p className="data-window-source">{[marketIdentity(pane),pane.timeframe,current?.source,current?.currency].filter(Boolean).join(' · ')}</p>
       {candle&&current ? <>
         <p className="data-window-time">{new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:
-          ['1d','1w','1M','1Y'].includes(current.interval)?undefined:'short',timeZone:current.zone}).format(candle.time*1000)} · {current.zone}</p>
+          /[dwMY]$/.test(current.interval)?undefined:'short',timeZone:current.zone}).format(candle.time*1000)} · {current.zone}</p>
         <p className="data-window-source">{current.hovered?'Crosshair bar':'Latest displayed bar'}{current.replay?' · Replay':''}{current.stale?' · Stale history':''}{candle.partial?' · Partial':''}</p>
         <dl>{(['open','high','low','close'] as const).map(key=><div key={key}><dt>{key}</dt><dd data-testid={'inspect-'+key}>{format(candle[key])}</dd></div>)}
           <div><dt>Bar change</dt><dd>{format(change)}{change!==null&&previous!==undefined&&previous!==0?' ('+(change/Math.abs(previous)*100).toFixed(2)+'%)':''}</dd></div>
