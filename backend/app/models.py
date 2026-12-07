@@ -62,8 +62,8 @@ class VwapBand(BaseModel):
 
 
 class IndicatorConfig(BaseModel):
-    presentation: StudyPresentation | None = None
-    vwap_bands: list[VwapBand] | None = Field(default=None, min_length=3, max_length=3)
+    presentation: StudyPresentation | None = Field(default=None, exclude_if=lambda value: value is None)
+    vwap_bands: list[VwapBand] | None = Field(default=None, min_length=3, max_length=3, exclude_if=lambda value: value is None)
     model_config=ConfigDict(extra='forbid')
     id:str=Field(min_length=1,max_length=80)
     kind:IndicatorKind
@@ -427,8 +427,8 @@ class StudyLayout(BaseModel):
     height:int=Field(default=104,ge=48,le=600)
     collapsed:bool=False
 class AppliedStudy(BaseModel):
-    line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64)
-    presentation: StudyPresentation | None = None
+    line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64,exclude_if=lambda fields: not fields)
+    presentation: StudyPresentation | None = Field(default=None, exclude_if=lambda value: value is None)
     model_config = ConfigDict(extra='forbid')
     id:str=Field(pattern=r'^[0-9a-f-]{36}$')
     name:str=Field(min_length=1,max_length=64)
@@ -436,8 +436,8 @@ class AppliedStudy(BaseModel):
     visible:bool=True
 
 class AppliedPineScript(BaseModel):
-    line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64)
-    presentation: StudyPresentation | None = None
+    line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64,exclude_if=lambda fields: not fields)
+    presentation: StudyPresentation | None = Field(default=None, exclude_if=lambda value: value is None)
     model_config = ConfigDict(extra='forbid', strict=True)
     id: str = Field(pattern=r'^[0-9a-f-]{36}$')
     name: str = Field(min_length=1, max_length=64)
@@ -445,7 +445,7 @@ class AppliedPineScript(BaseModel):
     visible: bool = True
 
 class VolumeSettings(BaseModel):
-    presentation: StudyPresentation | None = None
+    presentation: StudyPresentation | None = Field(default=None, exclude_if=lambda value: value is None)
     model_config = ConfigDict(extra='forbid')
 
     @model_validator(mode='before')
@@ -591,8 +591,8 @@ class StudyLibrary(BaseModel):
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
-    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=69)
-    volume_defaults: VolumeSettings | None = None
+    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=69, exclude_if=lambda fields: not fields)
+    volume_defaults: VolumeSettings | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator('indicator_defaults')
     @classmethod

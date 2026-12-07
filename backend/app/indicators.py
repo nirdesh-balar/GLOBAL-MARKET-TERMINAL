@@ -115,7 +115,7 @@ class IndicatorCalculator:
                     last=lower if bull else upper;up.append(last if bull else None);down.append(None if bull else last)
                 add('Supertrend up',up,cfg['up_color']);add('Supertrend down',down,cfg['down_color'])
             elif kind=='VWAP':
-                bands = [(i, band['multiplier']) for i, band in enumerate(cfg['vwap_bands'] or [], 1) if band['enabled']]
+                bands = [(i, band['multiplier']) for i, band in enumerate(cfg.get('vwap_bands') or [], 1) if band['enabled']]
                 if cfg['anchor']=='session' and interval.endswith(('d','w','M','Y')):
                     warnings.append(f'{id}: Session VWAP needs intraday bars; use week/month anchoring for daily bars.');add('VWAP',[None]*len(rows))
                     for index, _ in bands:

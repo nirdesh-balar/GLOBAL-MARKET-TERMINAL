@@ -50,3 +50,10 @@ def test_legacy_and_new_instances_presets_and_defaults_round_trip():
     workspace['indicator_defaults']['VWAP']['id'] = 'two'
     with pytest.raises(ValidationError):
         Workspace.model_validate(workspace)
+
+
+def test_omitted_preferences_preserve_old_payload_shapes():
+    existing = IndicatorConfig(id='legacy', kind='VWAP').model_dump()
+    assert 'vwap_bands' not in existing and 'presentation' not in existing
+    old = Workspace.model_validate(default_workspace(EmptyDirectory())).model_dump()
+    assert 'indicator_defaults' not in old and 'volume_defaults' not in old
