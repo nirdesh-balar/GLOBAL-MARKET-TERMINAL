@@ -38,7 +38,7 @@ export function IndicatorSettingsDialog({value,onSave,onClose}:{value:IndicatorC
  {kind==='VWAP'&&(draft.vwap_bands??standardVwapBands()).map((band,i,all)=><fieldset key={i}><label><input type="checkbox" checked={band.enabled} onChange={e=>set('vwap_bands',all.map((v,j)=>j===i?{...v,enabled:e.target.checked}:v))}/>Band #{i+1}</label><label>Multiplier<input aria-label={`Band ${i+1} multiplier`} type="number" step="any" max={20} min={0} value={Number.isFinite(band.multiplier)?band.multiplier:''} onChange={e=>set('vwap_bands',all.map((v,j)=>j===i?{...v,multiplier:e.target.valueAsNumber}:v))}/></label></fieldset>)}
  <p>Calculation timeframe · Chart</p></>;
  const style=<>
- {kind==='MACD'&&<>{color('signal_color','Signal color')}{color('up_color','Positive histogram color')}{color('down_color','Negative histogram color')}</>}
+ {kind==='MACD'&&<>{color('up_color','Positive histogram color')}{color('down_color','Negative histogram color')}</>}
  {kind==='STOCHRSI'&&<>{color('signal_color','D line color')}</>}
  {kind==='BB'&&<>{color('upper_color','Upper band color')}{color('lower_color','Lower band color')}</>}
  {kind==='SUPERTREND'&&<>{color('up_color','Uptrend color')}{color('down_color','Downtrend color')}</>}
