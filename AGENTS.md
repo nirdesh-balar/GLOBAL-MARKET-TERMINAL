@@ -14,11 +14,33 @@ The official shared repository is `nirdesh-balar/GLOBAL-MARKET-TERMINAL`. Start 
 
 ## Owner Electron review
 
-For each implementation stage and bug fix, finish automated checks and clean up their disposable processes first. Verify the local commit and tree, then launch that exact worktree with `npm run dev` on the owner's Mac. Use the normal non-production development profile with Yahoo Finance and Hyperliquid. Keep fixture and automated-test environment variables unset. The installed application and GMT-Latest launcher are separate from this review.
+From Module B1 onward, finish automated checks and disposable-process cleanup, then verify the worktree, commit and tree. Use the normal non-production development profile with Yahoo Finance and Hyperliquid. Clear fixture and automated-test environment flags. Keep the installed application and GMT-Latest launcher separate.
 
-Check any existing development instance's checkout, profile and ownership before replacing it. Coordinate a safe handoff if the owner may have unsaved changes. Verify backend readiness, the visible foreground Electron window and the requested feature. Leave the window and its supporting services running for review and record them separately from test cleanup. If the environment cannot keep the application open, report its actual state.
+Keep the owner's active application, window and macOS Space in place throughout launch, refresh, screenshots and readiness checks. This includes Chrome in a fullscreen Space. The owner switches to GMT manually. Avoid foreground activation, `app.focus({steal: true})`, `window.focus()`, AppleScript activation, debugger `Page.bringToFront`, synthetic clicks and Space-switch shortcuts. Restoring focus after taking it also disrupts the owner. Automated native focus, fullscreen and Escape assertions and production launch behavior keep their original contracts.
 
-Allow owner feedback, apply requested adjustments, run relevant checks and refresh the review window on the latest verified source. Obtain explicit owner integration approval after this live review and before a push, pull request or merge. This applies to future approved modules, including B and C, and to D only if separately authorized.
+First check the existing review session's source, profile, backend and window passively. Reuse the correct running session. Coordinate a handoff for a different checkout or unsaved work. For a fresh macOS review, run the following from the verified worktree in a background command session. Check that the development port is available first. Use the worktree's locked binaries.
+
+```zsh
+node scripts/build-electron.mjs || exit 1
+review_log=$(mktemp -t gmt-owner-review) || exit 1
+print -r -- "Review log: $review_log"
+./node_modules/.bin/vite --config desktop/vite.config.ts --strictPort &
+vite_pid=$!
+trap 'kill "$vite_pid" 2>/dev/null || true' EXIT
+# Wait for this Vite server to serve the renderer before launching Electron.
+for attempt in {1..100}; do
+  kill -0 "$vite_pid" 2>/dev/null || exit 1
+  curl -fsS http://127.0.0.1:5173/ >/dev/null 2>&1 && break
+  sleep 0.1
+done
+kill -0 "$vite_pid" 2>/dev/null && curl -fsS http://127.0.0.1:5173/ >/dev/null || exit 1
+/usr/bin/open -g -n -W -a "$PWD/node_modules/electron/dist/Electron.app" \
+  --stdout "$review_log" --stderr "$review_log" --env IMT_DEV=1 --args "$PWD" --gmt-owner-review
+```
+
+The owner-review launch uses macOS Launch Services in background mode. Create its BrowserWindow hidden and call `showInactive()` when ready. On revisions without background launch support, use an already verified inactive session or report the limitation. Check authenticated backend health and a loaded, available Electron window by PID without selecting it. A window on another Space is available for review. Foreground or keyboard focus is not a review acceptance condition.
+
+Leave Electron, its backend and the development server running. Report their status separately from test cleanup. After owner feedback, refresh the verified source using the same background procedure. Obtain separate owner approval before GitHub integration.
 
 ## Source and releases
 
