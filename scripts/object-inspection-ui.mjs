@@ -14,7 +14,7 @@ const canvas=id=>page.getByTestId('pane-'+id).locator('.chart-canvas');
 const dock=()=>page.getByRole('complementary',{name:'Object Tree & Data Window',exact:true});
 const rail=()=>button('Object Tree & Data Window');
 const icon=()=>rail().locator('svg');
-const darkClosed='rgb(255, 255, 255)',darkOpen='rgb(255, 208, 0)';
+const darkOpen='rgb(255, 208, 0)';
 const expectStroke=color=>expect(icon()).toHaveCSS('stroke',color);
 const tab=name=>dock().getByRole('tab',{name,exact:true});
 const tree=()=>dock().getByRole('tabpanel',{name:'Object Tree',exact:true});
@@ -24,6 +24,45 @@ const windowData=()=>page.getByTestId('chart-data-window');
 const api=(path,method='GET',body)=>page.evaluate(([p,m,b])=>window.terminal.request(p,m,b),[path,method,body]);
 const saved=()=>expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
 const shot=name=>page.screenshot({path:join(output,name+'.png')});
+async function compareInactiveRail(verifyHover = false) {
+  const neighbor = button('Chart Grid workspace');
+  const readStyle = locator => locator.evaluate(async el => {
+    const transitions = el.getAnimations({ subtree: true }).filter(animation => animation instanceof CSSTransition);
+    await Promise.all(transitions.map(transition => transition.finished));
+    return {
+      stroke: getComputedStyle(el.querySelector('svg')).stroke,
+      background: getComputedStyle(el).backgroundColor,
+    };
+  });
+  await page.mouse.move(0, 0);
+  await expect(rail()).toHaveAttribute('aria-expanded', 'false');
+  const resting = await readStyle(neighbor);
+  await expectStroke(resting.stroke);
+  await expect(rail()).toHaveCSS('background-color', resting.background);
+  if (verifyHover) {
+    // Set the same Chromium hover state on both buttons even if macOS moves window focus.
+    const session = await page.context().newCDPSession(page);
+    try {
+      await session.send('DOM.enable');
+      await session.send('CSS.enable');
+      const { root } = await session.send('DOM.getDocument');
+      for (const locator of [neighbor, rail()]) {
+        const selector = '.analysis-rail button[aria-label="' + await locator.getAttribute('aria-label') + '"]';
+        const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        await session.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+      }
+      await expect.poll(async () => (await readStyle(neighbor)).stroke).not.toBe(resting.stroke);
+      const hovered = await readStyle(neighbor);
+      await expectStroke(hovered.stroke);
+      await expect(rail()).toHaveCSS('background-color', hovered.background);
+      assert.notEqual(hovered.background, resting.background);
+      console.log('Verified shared inspection rail colors', { resting, hovered });
+    } finally {
+      await session.detach();
+    }
+    await expectStroke(resting.stroke);
+  }
+}
 async function launch(dataDir=profile, fixture={}){
   app=await _electron.launch({executablePath:sourceElectron,args:['.'],env:{...process.env,IMT_OFFLINE:'1',IMT_UI_FIXTURE:'1',IMT_TEST_DATA_DIR:dataDir,IMT_ADVANCED_INTERVAL_UI:'1',...fixture}});
   page=await app.firstWindow();
@@ -135,10 +174,9 @@ try {
   await expect(icon()).toHaveAttribute('stroke','currentColor');
   const railBox=await rail().boundingBox(),iconBox=await icon().boundingBox();
   assert.equal(iconBox.width,18);assert.equal(iconBox.height,18);
-  await page.mouse.move(0,0);await expectStroke(darkClosed);
+  await compareInactiveRail(true);
   await expect(rail()).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await shot('inspection-icon-inactive');
-  await rail().hover();await expectStroke(darkClosed);await page.mouse.move(0,0);
   await expect(button('Object Tree')).toHaveCount(0);await expect(button('Data Window')).toHaveCount(0);
   await expect(button('Inspect active chart data')).toBeVisible();
   await rail().focus();await rail().press('Enter');
@@ -157,11 +195,13 @@ try {
   await expect(dock().getByRole('heading',{name:'Data Window',exact:true})).toBeVisible();
   assert.deepEqual(await canvas('0').boundingBox(),geometry);assert.deepEqual(await dock().boundingBox(),dockBox);
   await expectStroke(darkOpen);
-  await rail().click();await expect(dock()).toHaveCount(0);await expectStroke(darkClosed);
+  await rail().click();await expect(dock()).toHaveCount(0);await compareInactiveRail();
   await rail().click();await expect(tab('Data Window')).toHaveAttribute('aria-selected','true');
-  await button('Close inspection dock').click();await expect(rail()).toBeFocused();await expectStroke(darkClosed);
-  await rail().press('Enter');await tab('Data Window').press('Escape');await expectStroke(darkClosed);
-  await rail().press('Enter');await button('Order Flow').click();await expectStroke(darkClosed);
+  await button('Close inspection dock').click();await expect(rail()).toBeFocused();await compareInactiveRail();
+  await rail().press('Enter');await tab('Data Window').press('Escape');await compareInactiveRail();
+  await expect(rail()).toBeFocused();
+  assert.ok(await rail().evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+  await rail().press('Enter');await button('Order Flow').click();await compareInactiveRail();
   await button('Close Order Flow').click();
   await expect(page.getByTestId('watchlist-sidebar')).toBeVisible();
   await button('Order Flow').click();await expect(page.getByTestId('order-flow-panel')).toBeVisible();
@@ -201,10 +241,9 @@ try {
   await button('Close inspection dock').click();
   await openInspectionTab(page,'Object Tree');await button('Toggle theme').click();await expectStroke('rgb(128, 100, 0)');await shot('object-tree-light');
   await button('Close inspection dock').click();
-  const lightText=await rail().evaluate(el=>getComputedStyle(el.closest('.terminal-shell')).color);
-  await expectStroke(lightText);await rail().click();
+  await compareInactiveRail(true);await rail().click();
   await selectChartPane(page,'1');await expect(tree()).toContainText('Chart 2');
-  await tab('Data Window').click();await expect(windowData()).toHaveAttribute('data-pane','1');
+  await tab('Data Window').click();await expect(windowData()).toHaveAttribute('data-pane','1');await expectStroke('rgb(128, 100, 0)');
   await tab('Object Tree').click();await expect(row('original-line')).toHaveCount(0);
   await shot('pane-routing');await selectChartPane(page,'0');await expect(row('original-line')).toBeVisible();
   const line=row('original-line');

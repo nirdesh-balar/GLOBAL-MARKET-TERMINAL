@@ -114,9 +114,8 @@
   flex-shrink: 0;
 }
 .analysis-rail > button:hover { color: var(--text); background: var(--hover); }
-.analysis-rail .inspection-toggle svg { color: var(--inspection-inactive, #fff); }
 .analysis-rail .inspection-toggle[aria-expanded="true"] svg { color: var(--inspection-active, #ffd000); }
-.theme-light .inspection-toggle { --inspection-inactive: var(--text); --inspection-active: #806400; }
+.theme-light .inspection-toggle { --inspection-active: #806400; }
 .analysis-rail-spacer { flex: 1; }
 .focus-mode .analysis-rail { display: none; }
 .terminal-shell .professional-watchlist { background: var(--workspace-rail); container-type: inline-size; }
