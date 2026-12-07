@@ -1,5 +1,11 @@
 # Codex development log
 
+## 2026-12-07 · Active-chart Object Tree and Data Window
+
+The Object Tree shares the right dock with the Watchlist, Data Window and Public Order Flow. It uses the active pane’s study instances, Volume controls and drawing history. Drawing actions retain the saved symbol/timeframe key, lock state and anchors. Closing the tree restores the previous dock view.
+
+The Data Window reads the same candle and study outputs as the active chart’s legend. Historical inspection uses exact timestamps and replay uses the displayed prefix. Visible-range profiles have no per-candle reading. Chart Settings identifies the pane, instrument and interval and supports keyboard category navigation and focus restoration.
+
 ## 2026-12-06 · Grouped chart intervals and favorites
 
 The main chart header groups the ten supported candle intervals by time unit. Stars control workspace-wide shortcuts. Changing a favorite preserves the selected pane and its candle interval. Older workspaces start with the original ten shortcuts, and an empty favorites list remains usable through the chooser.

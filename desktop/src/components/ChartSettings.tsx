@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import {X} from 'lucide-react';
 import type {Pane,ChartAppearance} from '../types';
 import {getCandleColors, LIGHT_THEME, DARK_THEME} from '../charts/appearance';
@@ -19,14 +19,47 @@ function PriceUnitSetting({label, field, description, size, apply, maximum, inte
  </div>;
 }
 
+function AppearanceNumber({label,value,min,max,step,apply}:{
+ label:string;value:number;min:number;max:number;step:number;apply:(value:number)=>void;
+}){
+ const [draft,setDraft]=useState<string|null>(null);
+ const text=draft??String(value);
+ const valid=text.trim()!==''&&Number.isFinite(Number(text))&&Number(text)>=min&&Number(text)<=max;
+ return <label>{label}<input aria-label={label} type="number" min={min} max={max} step={step}
+   aria-invalid={!valid} value={text} onBlur={()=>setDraft(null)} onChange={e=>{
+     const raw=e.target.value,n=e.target.valueAsNumber;
+     setDraft(raw);
+     if(Number.isFinite(n)&&n>=min&&n<=max)apply(n);
+   }}/>{!valid&&<small role="status">Enter a value from {min} to {max}.</small>}</label>;
+}
+
 export function ChartSettings({pane,theme,onChange,onClose}:{pane:Pane;theme:'dark'|'light';onChange:(v:Partial<Pane>)=>void;onClose:()=>void}){
  const [tab,setTab]=useState('Symbol');const a=pane.appearance;
+ const dialog=useRef<HTMLElement>(null);
+ useLayoutEffect(()=>{
+   const previous=document.activeElement instanceof HTMLElement?document.activeElement:null;
+   dialog.current?.querySelector<HTMLButtonElement>('nav button')?.focus();
+   return ()=>{if(previous?.isConnected)previous.focus();};
+ },[]);
  const candleDefaults=getCandleColors(a,theme);
  const set=(key:keyof ChartAppearance,value:unknown)=>onChange({appearance:{...a,[key]:value}});
  const color=(key:keyof ChartAppearance,label:string,fallback?:string)=><label>{label}<input aria-label={label} type="color" value={String(a[key]||fallback||'#ffffff')} onChange={e=>set(key,e.target.value)}/></label>;
  const toggle=(key:keyof ChartAppearance,label:string)=><label className="checkbox-field"><input aria-label={label} type="checkbox" checked={Boolean(a[key])} onChange={e=>set(key,e.target.checked)}/>{label}</label>;
- const num=(key:keyof ChartAppearance,label:string,min:number,max:number,step:number)=><label>{label}<input aria-label={label} type="number" min={min} max={max} step={step} value={Number(a[key])} onChange={e=>{const v=Number(e.target.value);if(e.target.value&&Number.isFinite(v)&&v>=min&&v<=max)set(key,v);}}/></label>;
- return <div className="modal-backdrop" onClick={onClose}><section className="chart-settings-modal" role="dialog" aria-label="Chart settings" aria-modal="true" onClick={e=>e.stopPropagation()}><header><h2>Chart settings <small>Chart {Number(pane.id)+1}</small></h2><button aria-label="Close chart settings" onClick={onClose}><X size={18}/></button></header><nav>{['Symbol','Canvas','Scales','Time'].map(t=><button key={t} className={tab===t?'selected':''} onClick={()=>setTab(t)}>{t}</button>)}</nav><div className="indicator-fields">
+ const num=(key:keyof ChartAppearance,label:string,min:number,max:number,step:number)=>
+   <AppearanceNumber key={key} label={label} min={min} max={max} step={step} value={Number(a[key])} apply={n=>set(key,n)}/>;
+ return <div className="modal-backdrop" onClick={onClose}><section ref={dialog} onKeyDown={e=>{
+  if(e.key==='Escape'){e.stopPropagation();onClose();return;}
+  if(e.key!=='Tab')return;
+  const controls=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)'));
+  if(e.shiftKey&&document.activeElement===controls[0]){e.preventDefault();controls.at(-1)?.focus();}
+  if(!e.shiftKey&&document.activeElement===controls.at(-1)){e.preventDefault();controls[0]?.focus();}
+ }} className="chart-settings-modal" role="dialog" aria-label="Chart settings" aria-modal="true" onClick={e=>e.stopPropagation()}><header><h2>Chart settings <small>Chart {Number(pane.id)+1} · {pane.name||pane.symbol} · {pane.timeframe}</small></h2><button aria-label="Close chart settings" onClick={onClose}><X size={18}/></button></header><nav aria-label="Chart settings categories" onKeyDown={e=>{
+  const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
+  const i=buttons.indexOf(e.target as HTMLButtonElement);
+  if(i<0||!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
+  const next=e.key==='Home'?0:e.key==='End'?buttons.length-1:(i+(e.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;
+  e.preventDefault();buttons[next].focus();buttons[next].click();
+ }}>{['Symbol','Canvas','Scales','Time'].map(t=><button key={t} aria-pressed={tab===t} className={tab===t?'selected':''} onClick={()=>setTab(t)}>{t}</button>)}</nav><div className="indicator-fields">
  {tab==='Symbol'&&<>{pane.chart_type==='range-bars'&&<PriceUnitSetting key={pane.id} label="Range Bars size" field="range size" description="Fixed price units between high and low. Completed provider closes generate filled bars at their source time. Dashed outlines show the working bar." size={pane.range_bar_size??defaultRangeSize} maximum={maxRangeSize} apply={value=>onChange({range_bar_size:value})}/>}{pane.chart_type==='point-and-figure'&&<div key={pane.id}>
    <PriceUnitSetting label="Point &amp; Figure box size" field="box size" description="Price units per box. Each completed close adds boxes at its provider timestamp." size={pane.point_figure_box_size??defaultBoxSize} maximum={maxBoxSize} apply={value=>onChange({point_figure_box_size:value})}/>
    <PriceUnitSetting label="Point &amp; Figure reversal boxes" field="reversal boxes" description="Opposite boxes required to start a new column." size={pane.point_figure_reversal_boxes??defaultReversalBoxes} maximum={maxReversalBoxes} integer apply={value=>onChange({point_figure_reversal_boxes:value})}/>

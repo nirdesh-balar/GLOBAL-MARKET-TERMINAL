@@ -1,7 +1,7 @@
 import {LocalStudyLibrary} from '../studies/LocalStudyLibrary';
 import type {LocalStudy,RecipeRule,StudyRecipe} from '../studies/recipes';
 import type {PineScript} from '../studies/pineScripts';
-import {searchLibrary} from './indicatorLibrary';
+import {overlayKinds,searchLibrary} from './indicatorLibrary';
 import {isVolume} from '../charts/volume';
 import {tools as drawingTools,type DrawingKind} from '../drawings/registry';
 import {useState,useMemo,useEffect,useRef} from 'react';
@@ -12,7 +12,6 @@ import {IndicatorSettingsDialog} from './IndicatorSettingsDialog';
 import {VolumeControls} from './VolumeControls';
 import {VolumeSettingsDialog} from './VolumeSettingsDialog';
 import {defaultVolumeSettings,volumeInstance,type VolumeInstance} from '../charts/volumeIndicator';
-const overlayKinds=new Set<IndicatorKind>(['SMA','EMA','WMA','VWMA','BB','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ZIGZAG','LINREG','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','CKS','KC','DC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','VRVP']);
 type Library=NonNullable<Workspace['study_library']>;
 
 export function IndicatorManager({

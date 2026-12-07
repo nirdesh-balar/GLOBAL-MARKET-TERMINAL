@@ -128,3 +128,16 @@
 .pine-number { color: #f4c37b; }
 .pine-diagnostic { align-self: flex-start; text-align: left; padding: 5px 12px 10px; }
 .pine-confirm { background: #282b35; }
+
+.inspection-dock { display: contents; }
+.workspace-shell:is(.data-window-open,.order-flow-open) > .pine-editor { display: none; }
+.object-tree details { border-bottom: 1px solid var(--border); padding: 6px 0; }
+.object-tree summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+.object-tree summary small { color: var(--muted); }
+.object-tree .object-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 30px; }
+.object-tree .object-row > span { overflow-wrap: anywhere; min-width: 0; }
+.object-actions, .object-actions .study-legend-actions { display: flex; flex: none; gap: 1px; opacity: 1; visibility: visible; pointer-events: auto; }
+.object-actions button { width: 23px; height: 26px; padding: 2px; }
+.object-actions svg { width: 14px; height: 14px; }
+.object-row button[aria-pressed=true] { color: var(--accent); text-decoration: underline; }
+.data-window-body h3 { font-size: inherit; margin: 12px 0 3px; }
