@@ -2,7 +2,7 @@ import {GhostEditor} from '../drawings/GhostEditor';
 import {volumeTools,priceSources} from '../drawings/analytics';
 import {FibonacciEditor} from '../drawings/FibonacciEditor';
 import {DrawingLibrary} from '../drawings/DrawingLibrary';
-import {useEffect,useRef,useState,type RefObject} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react';
 import type {IChartApi} from 'lightweight-charts';
 import type {Candle,Drawing,DrawingAnchor,DrawingParameters,Pane} from '../types';
 import type {DrawingTool} from '../drawings/registry';
@@ -12,11 +12,15 @@ import {drawingStorageKey} from '../drawings/storage';
 import {translateDrawing,resizeDrawing} from '../drawings/interactions';
 import {logicalForTime} from '../drawings/geometry';
 import {DrawingsPrimitive} from './Drawings';
-export function useDrawings({container,chart,primitive,pane,rows,interactionScope,tool,magnet,onChange,onActive,onTool}:{container:RefObject<HTMLDivElement|null>;chart:RefObject<IChartApi|null>;primitive:RefObject<DrawingsPrimitive|null>;pane:Pane;rows:Candle[];interactionScope:string;tool:DrawingTool;magnet:boolean;onChange:(v:Partial<Pane>)=>void;onActive:()=>void;onTool?:(tool:DrawingTool)=>void}){
+export type DrawingAction = 'select' | 'settings' | 'visibility' | 'lock' | 'delete';
+export function useDrawings({container,chart,primitive,pane,rows,interactionScope,active,tool,magnet,onChange,onActive,onTool}:{container:RefObject<HTMLDivElement|null>;chart:RefObject<IChartApi|null>;primitive:RefObject<DrawingsPrimitive|null>;pane:Pane;rows:Candle[];interactionScope:string;active:boolean;tool:DrawingTool;magnet:boolean;onChange:(v:Partial<Pane>)=>void;onActive:()=>void;onTool?:(tool:DrawingTool)=>void}){
  const key=drawingStorageKey(pane),drawings=pane.drawing_sets[key]||[];
  const [library,setLibrary]=useState(false),[selected,setSelected]=useState<string|null>(null),[editing,setEditing]=useState(false),[notice,setNotice]=useState(''),[confirmDelete,setConfirmDelete]=useState(false),[placedCount,setPlacedCount]=useState(0);
  const history=useRef<{undo:Drawing[][];redo:Drawing[][]}>({undo:[],redo:[]});
  const latest=useRef({pane,rows,tool,magnet,onChange,onActive,onTool,key,drawings,selected});latest.current={pane,rows,tool,magnet,onChange,onActive,onTool,key,drawings,selected};
+ // A native file chooser may outlive its pane, scope or drawing editor.
+ const activeScope=useRef(0);
+ useLayoutEffect(()=>()=>{activeScope.current++;},[key,active,interactionScope]);
  const pending=useRef<{drawing:Drawing;placed:DrawingAnchor[];lastPixel?:{x:number;y:number}}|null>(null),drag=useRef<{drawing:Drawing;anchor:number|null;origin:DrawingAnchor;y:number}|null>(null);
  const commit=(values:Drawing[],record=true)=>{
   const v=latest.current;
@@ -26,6 +30,21 @@ export function useDrawings({container,chart,primitive,pane,rows,interactionScop
   if(record){history.current.undo.push(structuredClone(v.drawings));history.current.undo=history.current.undo.slice(-100);history.current.redo=[];}
   v.onChange({drawing_sets:{...v.pane.drawing_sets,[v.key]:values}});return true;
  };
+ const objectAction=(id:string,action:DrawingAction)=>{
+  const v=latest.current;
+  const item=v.drawings.find(d=>d.id===id);
+  if(!item||v.key!==key)return;
+  if(action==='select'){setSelected(id);return;}
+  if(v.pane.drawings_locked){setNotice('Unlock drawings before changing this chart’s drawings.');return;}
+  if(action==='settings'){setSelected(id);setEditing(true);return;}
+  if(action==='delete'){
+   if(item.locked){setNotice('Unlock this drawing before deleting it.');return;}
+   if(commit(v.drawings.filter(d=>d.id!==id))&&v.selected===id){setSelected(null);setEditing(false);}
+   return;
+  }
+  const patch=action==='lock'?{locked:!item.locked}:{visible:item.visible===false};
+  commit(v.drawings.map(d=>d.id===id?{...d,...patch}:d));
+ };
  const command=(action:string)=>{const v=latest.current;
   if(v.pane.drawings_locked&&['undo','redo','delete-all','delete'].includes(action)){setNotice('Unlock drawings before changing this chart’s drawings.');return;}
   if(action==='manage'){setEditing(false);setLibrary(true);return;}
@@ -33,7 +52,7 @@ export function useDrawings({container,chart,primitive,pane,rows,interactionScop
   if(action==='undo'){const old=history.current.undo.pop();if(old){history.current.redo.push(structuredClone(v.drawings));commit(old,false);setSelected(null);}}
   if(action==='redo'){const next=history.current.redo.pop();if(next){history.current.undo.push(structuredClone(v.drawings));commit(next,false);setSelected(null);}}
   if(action==='delete-all'&&!v.pane.drawings_locked&&v.drawings.some(d=>!d.locked))setConfirmDelete(true);
-  if(action==='delete'&&v.selected&&!v.pane.drawings_locked){const d=v.drawings.find(d=>d.id===v.selected);if(d?.locked){setNotice('Unlock this drawing before deleting it.');return;}commit(v.drawings.filter(d=>d.id!==v.selected));setSelected(null);setEditing(false);}
+  if(action==='delete'&&v.selected)objectAction(v.selected,'delete');
  };
  const finish=()=>{const state=pending.current,v=latest.current;if(!state||!definition(state.drawing.kind).variable||definition(state.drawing.kind).gesture==='freehand')return;if(state.placed.length<2){setNotice('At least two vertices are required.');return;}pending.current=null;setPlacedCount(0);latest.current.tool='cursor';if(commit([...v.drawings,{...state.drawing,anchors:state.placed}])){setSelected(state.drawing.id);primitive.current?.update(v.drawings,state.drawing.id,false);}latest.current.onTool?.('cursor');};
  const reset=()=>{pending.current=null;drag.current=null;setPlacedCount(0);setConfirmDelete(false);primitive.current?.update(latest.current.drawings,latest.current.selected,latest.current.pane.drawings_hidden);};
@@ -49,7 +68,7 @@ export function useDrawings({container,chart,primitive,pane,rows,interactionScop
   };
   const consume=(e:PointerEvent)=>{e.preventDefault();e.stopImmediatePropagation();};
   const fresh=(a:DrawingAnchor):Drawing=>{const v=latest.current,t=toolRegistry.get(v.tool)!;return {id:crypto.randomUUID(),kind:v.tool as Drawing['kind'],version:2,anchors:Array.from({length:t.anchors},()=>({...a})),color:'#86aaf9',width:2,dash:'solid',opacity:1,fill_opacity:.08,visible:true,locked:false,params:{...parametersFor(v.tool as Drawing['kind']),...(['note','price_note'].includes(v.tool)?{text:v.tool==='note'?'Note':''}:{})}};};
-  const complete=async(d:Drawing)=>{const v=latest.current;if(d.kind==='image'){try{const image=await window.terminal.selectDrawingImage();if(!image){latest.current.tool='cursor';latest.current.onTool?.('cursor');return;}validateImageData(image);if(latest.current.key!==v.key||latest.current.pane.drawings_locked){latest.current.tool='cursor';latest.current.onTool?.('cursor');return;}d={...d,params:{image_data:image}};}catch(e){setNotice((e as Error).message);latest.current.tool='cursor';latest.current.onTool?.('cursor');return;}}if(commit([...latest.current.drawings,d])){setSelected(d.id);if(['text','note','price_note','gann_square_fixed','gann_square','gann_fan','callout','comment','pin','price_label','signpost','flag_mark','table','long_position','short_position','ghost_feed'].includes(d.kind))setEditing(true);}latest.current.tool='cursor';latest.current.onTool?.('cursor');};
+  const complete=async(d:Drawing)=>{const v=latest.current;if(d.kind==='image'){const scope=activeScope.current;try{const image=await window.terminal.selectDrawingImage();if(scope!==activeScope.current)return;if(!image){latest.current.tool='cursor';latest.current.onTool?.('cursor');return;}validateImageData(image);if(latest.current.key!==v.key||latest.current.pane.drawings_locked){latest.current.tool='cursor';latest.current.onTool?.('cursor');return;}d={...d,params:{image_data:image}};}catch(e){setNotice((e as Error).message);latest.current.tool='cursor';latest.current.onTool?.('cursor');return;}}if(commit([...latest.current.drawings,d])){setSelected(d.id);if(['text','note','price_note','gann_square_fixed','gann_square','gann_fan','callout','comment','pin','price_label','signpost','flag_mark','table','long_position','short_position','ghost_feed'].includes(d.kind))setEditing(true);}latest.current.tool='cursor';latest.current.onTool?.('cursor');};
   const down=(e:PointerEvent)=>{if(e.button!==0)return;const v=latest.current,p=primitive.current;if(!p||v.pane.drawings_hidden)return;const a=anchor(e);if(!a)return;v.onActive();
    if(v.tool!=='cursor'){consume(e);if(v.pane.drawings_locked){setNotice('Unlock drawings before adding or editing.');return;}const spec=toolRegistry.get(v.tool);if(!spec?.enabled)return;if(volumeTools.has(v.tool)&&(v.pane.kind==='index'||v.pane.kind==='forex'||!v.rows.some(r=>r.volume!==null&&Number.isFinite(r.volume)&&r.volume>0))){setNotice('Volume tool unavailable: this instrument has no supported positive volume.');return;}
     if(spec.gesture==='freehand'){pending.current={drawing:fresh(a),placed:[a],lastPixel:coords(e)};setPlacedCount(1);el.setPointerCapture(e.pointerId);p.update(v.drawings,v.selected,false,pending.current.drawing);return;}
@@ -69,7 +88,7 @@ export function useDrawings({container,chart,primitive,pane,rows,interactionScop
    const moved=markerResize&&center?{...d.drawing,params:{...d.drawing.params,marker_size:Math.max(8,Math.min(80,Math.hypot(coords(e).x-center.x,coords(e).y-center.y)))}}:d.anchor===null?translateDrawing(d.drawing,v.rows,delta,coords(e).y-d.y,old=>p.point(old),y=>p.series?.coordinateToPrice(y)??null):resizeDrawing(d.drawing,d.anchor,a);
    p.update(v.drawings.filter(row=>row.id!==moved.id),moved.id,false,moved);
   };
-  const up=(e:PointerEvent)=>{const v=latest.current,p=primitive.current;if(pending.current&&definition(pending.current.drawing.kind).gesture==='freehand'){consume(e);const state=pending.current;pending.current=null;setPlacedCount(0);if(el.hasPointerCapture(e.pointerId))el.releasePointerCapture(e.pointerId);p?.update(v.drawings,v.selected,false);if(state.placed.length>=2){latest.current.tool='cursor';void complete({...state.drawing,anchors:state.placed});}return;}if(!drag.current||!p)return;consume(e);const moved=p.preview;if(moved)commit(v.drawings.map(d=>d.id===moved.id?moved:d));drag.current=null;if(el.hasPointerCapture(e.pointerId))el.releasePointerCapture(e.pointerId);};
+  const up=(e:PointerEvent)=>{const v=latest.current,p=primitive.current;if(pending.current&&definition(pending.current.drawing.kind).gesture==='freehand'){consume(e);const state=pending.current;pending.current=null;setPlacedCount(0);if(el.hasPointerCapture(e.pointerId))el.releasePointerCapture(e.pointerId);p?.update(v.drawings,v.selected,false);if(state.placed.length>=2){latest.current.tool='cursor';void complete({...state.drawing,anchors:state.placed});}return;}if(!drag.current||!p)return;consume(e);const moved=p.preview;if(moved&&!v.pane.drawings_locked)commit(v.drawings.map(d=>d.id===moved.id&&!d.locked?{...d,anchors:moved.anchors,params:moved.params}:d));drag.current=null;if(el.hasPointerCapture(e.pointerId))el.releasePointerCapture(e.pointerId);};
   const cancel=()=>reset();
   const leave=()=>{if(!pending.current&&!drag.current){const v=latest.current;primitive.current?.update(v.drawings,v.selected,v.pane.drawings_hidden);}};
   const double=(e:MouseEvent)=>{const hit=primitive.current?.hit(coords(e));if(latest.current.tool!=='cursor'&&definition(latest.current.tool).variable){e.preventDefault();e.stopImmediatePropagation();return;}if(hit&&!latest.current.pane.drawings_locked){e.preventDefault();e.stopImmediatePropagation();setSelected(hit.id);setEditing(true);}};
@@ -82,7 +101,8 @@ export function useDrawings({container,chart,primitive,pane,rows,interactionScop
  useEffect(()=>{reset();},[tool,interactionScope]);
  useEffect(()=>{if(!pane.drawings_locked&&!pane.drawings_hidden)return;reset();setEditing(false);},[pane.drawings_locked,pane.drawings_hidden]);
  const chosen=drawings.find(d=>d.id===selected),spec=chosen?definition(chosen.kind):null;
- const update=(value:Partial<Drawing>)=>{if(chosen)commit(drawings.map(d=>d.id===chosen.id?{...d,...value}:d));};
+ useEffect(()=>{if(selected&&!chosen){setSelected(null);setEditing(false);}},[selected,chosen]);
+ const update=(value:Partial<Drawing>)=>{if(chosen&&!latest.current.pane.drawings_locked)commit(drawings.map(d=>d.id===chosen.id?{...d,...value}:d));};
  const parameter=(name:string,value:number|string|boolean)=>{if(chosen)update({params:{...chosen.params,[name]:value} as DrawingParameters});};
  const editor=editing&&chosen&&spec&&!pane.drawings_locked?<div className="drawing-editor" role="dialog" aria-label="Drawing settings"><strong>{spec.name} settings</strong><label><input aria-label="Drawing visible" type="checkbox" checked={chosen.visible!==false} onChange={e=>update({visible:e.target.checked})}/>Visible</label><label><input aria-label="Drawing locked" type="checkbox" checked={!!chosen.locked} onChange={e=>update({locked:e.target.checked})}/>Lock this drawing</label>
  <label>Color<input aria-label="Drawing color" disabled={chosen.locked} type="color" value={chosen.color} onChange={e=>update({color:e.target.value})}/></label><label>Width<select aria-label="Drawing width" disabled={chosen.locked} value={chosen.width} onChange={e=>update({width:Number(e.target.value) as Drawing['width']})}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select></label><label>Line style<select aria-label="Drawing line style" disabled={chosen.locked} value={chosen.dash||'solid'} onChange={e=>update({dash:e.target.value as Drawing['dash']})}>{['solid','dash','dot'].map(n=><option key={n}>{n}</option>)}</select></label>
@@ -92,10 +112,10 @@ export function useDrawings({container,chart,primitive,pane,rows,interactionScop
  {chosen.kind==='anchored_vwap'&&<label>Price source<select aria-label="VWAP price source" disabled={chosen.locked} value={chosen.params?.price_source??'HLC3'} onChange={e=>parameter('price_source',e.target.value)}>{priceSources.map(s=><option key={s}>{s}</option>)}</select></label>}
  {chosen.kind==='ghost_feed'&&<GhostEditor key={chosen.id} value={chosen.params?.ghost_bars??'0,0,2,-1,1'} locked={!!chosen.locked} onApply={text=>parameter('ghost_bars',text)}/>}
  {spec.parameters.some(p=>p.type==='levels')&&<FibonacciEditor drawing={chosen} onChange={params=>update({params})}/>}
- {chosen.kind==='image'&&<button disabled={chosen.locked} onClick={()=>{const target=chosen.id,targetKey=key;void window.terminal.selectDrawingImage().then(data=>{if(!data||latest.current.key!==targetKey)return;validateImageData(data);commit(latest.current.drawings.map(d=>d.id===target&&!d.locked?{...d,params:{image_data:data}}:d));}).catch(e=>setNotice((e as Error).message));}}>Choose local image</button>}
+ {chosen.kind==='image'&&<button disabled={chosen.locked} onClick={()=>{const target=chosen.id,scope=activeScope.current;void window.terminal.selectDrawingImage().then(data=>{if(!data||activeScope.current!==scope||latest.current.selected!==target||latest.current.pane.drawings_locked)return;validateImageData(data);commit(latest.current.drawings.map(d=>d.id===target&&!d.locked?{...d,params:{image_data:data}}:d));}).catch(e=>setNotice((e as Error).message));}}>Choose local image</button>}
  {chosen.anchors.map((a,n)=><label key={n}>Anchor {n+1} price<input aria-label={`Drawing anchor ${n+1} price`} disabled={chosen.locked||chosen.kind==='regression_channel'} type="number" value={a.price} min={chosen.version===2?undefined:.000001} step="any" onChange={e=>{const price=Number(e.target.value);if(e.target.value&&(chosen.version===2||price>0)&&Number.isFinite(price))update({anchors:chosen.anchors.map((v,i)=>i===n?{...v,price}:v)});}}/></label>)}
  {chosen.anchors.map((a,n)=><label key={'time-'+n}>Anchor {n+1} UTC time<input aria-label={`Drawing anchor ${n+1} UTC time`} disabled={chosen.locked} type="datetime-local" value={new Date(a.time*1000).toISOString().slice(0,16)} onChange={e=>{const time=Date.parse(e.target.value+'Z')/1000;if(Number.isInteger(time)&&time>=0&&time<=4102444800)update({anchors:chosen.anchors.map((v,i)=>i===n?{...v,time}:v)});}}/></label>)}
  <small>{spec.description} Anchors store time/price; text offsets are relative pixels. Each chart and timeframe stays independent.</small><button disabled={chosen.locked} onClick={()=>command('delete')}>Delete selected</button><button onClick={()=>setEditing(false)}>Done</button></div>:null;
  const confirmation=confirmDelete?<div className="drawing-delete-confirmation" role="alertdialog" aria-label="Delete all drawings"><strong>Delete unlocked drawings?</strong><p>Remove {drawings.filter(d=>!d.locked).length} drawings from this chart’s current symbol/timeframe. Locked drawings stay. Undo can restore this change.</p><button onClick={()=>{if(!latest.current.pane.drawings_locked)commit(latest.current.drawings.filter(d=>d.locked));setSelected(null);setEditing(false);setConfirmDelete(false);}}>Confirm delete drawings</button><button onClick={()=>setConfirmDelete(false)}>Cancel</button></div>:null;
- return {command,library:library?<DrawingLibrary drawings={drawings} locked={pane.drawings_locked} onApply={commit} onClose={()=>setLibrary(false)}/>:null,finish,closeEditor:()=>{setEditing(false);setConfirmDelete(false);setLibrary(false);},selected,variable:tool!=='cursor'&&!!definition(tool).variable&&definition(tool).gesture!=='freehand',select:setSelected,edit:()=>setEditing(true),editor,confirmation,placement:placedCount&&tool!=='cursor'?definition(tool).gesture==='freehand'?`${definition(tool).name}: ${placedCount} samples · Release pointer to finish · Escape to cancel`:`${definition(tool).name}: ${placedCount}${definition(tool).variable?' vertices · Enter to finish':'/'+definition(tool).anchors+' anchors'} · Escape to cancel`:'',notice,clearNotice:()=>setNotice(''),reset};
+ return {command,objectAction,library:library?<DrawingLibrary drawings={drawings} locked={pane.drawings_locked} onApply={commit} onClose={()=>setLibrary(false)}/>:null,finish,closeEditor:()=>{setEditing(false);setConfirmDelete(false);setLibrary(false);},selected,variable:tool!=='cursor'&&!!definition(tool).variable&&definition(tool).gesture!=='freehand',select:setSelected,edit:()=>setEditing(true),editor,confirmation,placement:placedCount&&tool!=='cursor'?definition(tool).gesture==='freehand'?`${definition(tool).name}: ${placedCount} samples · Release pointer to finish · Escape to cancel`:`${definition(tool).name}: ${placedCount}${definition(tool).variable?' vertices · Enter to finish':'/'+definition(tool).anchors+' anchors'} · Escape to cancel`:'',notice,clearNotice:()=>setNotice(''),reset};
 }

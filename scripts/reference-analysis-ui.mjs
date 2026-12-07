@@ -1,4 +1,4 @@
-import {chartStylesMenu,selectChartStyle} from './chart-menu-controls.mjs';
+import {openInspectionTab,chartStylesMenu,selectChartStyle} from './chart-menu-controls.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -101,7 +101,7 @@ try{
   await expect(search).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Search stocks and indices',exact:true})).toBeFocused();
 
-  await page.getByRole('button',{name:'Data Window',exact:true}).click();
+  await openInspectionTab(page,'Data Window');
   await expect(inspector()).toBeVisible();
   await expect(inspector().getByTestId('inspect-close')).not.toHaveText('—');
   const latest=await inspector().getAttribute('data-candle-time');
@@ -114,7 +114,7 @@ try{
   await expect(inspector()).toContainText('Crosshair bar');
   assert.notEqual(await inspector().getAttribute('data-candle-time'),latest);
   await screenshot('0703-data-window');
-  await inspector().getByRole('button',{name:'Close Data Window'}).click();
+  await page.getByRole('button',{name:'Close inspection dock',exact:true}).click();
   await expect(inspector()).toHaveCount(0);
 
   await page.getByRole('button',{name:'Search stocks and indices',exact:true}).click();

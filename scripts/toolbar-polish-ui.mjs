@@ -3,7 +3,7 @@ import {mkdtemp, mkdir, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
-import {chartMenuAction, selectChartPane, selectChartStyle} from './chart-menu-controls.mjs';
+import {openInspectionTab,chartMenuAction, selectChartPane, selectChartStyle} from './chart-menu-controls.mjs';
 
 const profile = await mkdtemp(join(tmpdir(), 'gmt-toolbar-'));
 const shots = 'test-results/toolbar-polish';
@@ -88,9 +88,9 @@ try {
   await expect(page.getByRole('dialog')).toHaveCount(1);
   await expect(name).toHaveValue('if');
   await button('Close alert dialog').click();
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await expect(page.getByTestId('chart-data-window').locator('.data-window-body > strong')).toHaveText(symbol);
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   assert.deepEqual(await creations(), created);
   assert.equal((await api('/api/history/status')).provider_requests, requests);
   await page.evaluate(() => {
@@ -125,7 +125,8 @@ try {
       for (const side of [false,true]) {
         if ((await button('Toggle sidebar').getAttribute('aria-expanded')==='true')!==side) await button('Toggle sidebar').click();
         for (const data of [false,true]) {
-          if ((await button('Data Window').getAttribute('aria-expanded')==='true')!==data) await button('Data Window').click();
+          if (data) await openInspectionTab(page,'Data Window');
+          else if (await button('Object Tree & Data Window').getAttribute('aria-expanded')==='true') await button('Close inspection dock').click();
           await verifyToolbar();
         }
       }

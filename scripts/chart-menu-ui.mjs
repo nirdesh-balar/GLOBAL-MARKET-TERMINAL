@@ -3,7 +3,7 @@ import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron as electron,expect,sourceElectron} from './isolated-electron.mjs';
-import {chartStylesMenu,closeChartData,openChartData,openDataProvenance,openMarketDiagnostics,selectChartStyle} from './chart-menu-controls.mjs';
+import {openInspectionTab,chartStylesMenu,closeChartData,openChartData,openDataProvenance,openMarketDiagnostics,selectChartStyle} from './chart-menu-controls.mjs';
 
 const output='test-results/chart-menu';
 const profile=await mkdtemp(join(tmpdir(),'gmt-chart-menu-'));
@@ -160,7 +160,7 @@ try{
   const hoveredTime=Number(await canvas().getAttribute('data-crosshair-time'));
   const lastTime=Number(await canvas().getAttribute('data-last-rendered-time'));
   assert.ok(hoveredTime>0&&hoveredTime<lastTime,'Crosshair resolves to the underlying candle inside the preserved range');
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas().hover({position:{x:255,y:170}});
   const inspector=page.getByTestId('chart-data-window');
   await expect(inspector).toContainText('Crosshair bar');
@@ -170,7 +170,7 @@ try{
     const display=Number((await inspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
     assert.ok(Math.abs(display-historical[field])<=0.0051,'Data Window '+field);
   }
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   for(const style of ['steps','bars','area','candles','markers','line-break'])await selectChartStyle(page,style);
   assert.equal((await call('/api/history/status')).provider_requests,before.provider_requests);
   const after=await call('/workspace');
@@ -323,7 +323,7 @@ try{
   assert.equal(afterAnchor.x,beforeAnchor.x);
   assert.ok(Math.abs(afterAnchor.y-beforeAnchor.y)<=1,'The same drawing anchor projects within one CSS pixel');
 
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas().hover({position:{x:260,y:170}});
   const equityInspector=page.getByTestId('chart-data-window');
   await expect(equityInspector).toContainText('Crosshair bar');
@@ -334,7 +334,7 @@ try{
     const displayed=Number((await equityInspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
     assert.ok(Math.abs(displayed-picked[field])<=0.0051,field);
   }
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   await expect.poll(async()=>(await call('/workspace')).panes[0].chart_type).toBe('volume-candles');
   await app.close();
   await launch();
@@ -377,7 +377,7 @@ try{
   await expect(page.locator('.theme-dark')).toBeVisible();
   await capture('a3-renko-dark');
   assert.deepEqual(await brickRows(),renkoData);
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas().hover({position:{x:260,y:170}});
   const renkoInspector=page.getByTestId('chart-data-window');
   await expect(renkoInspector).toContainText('Crosshair bar');
@@ -387,7 +387,7 @@ try{
     const reading=Number((await renkoInspector.getByTestId('inspect-'+key).textContent()).replaceAll(',',''));
     assert.ok(Math.abs(reading-observed[key])<=0.0051,key);
   }
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   await page.getByTestId('drawing-category-lines').click();
   await page.getByTestId('drawing-tool-horizontal').click();
   await canvas().click({position:{x:280,y:230}});
@@ -446,7 +446,7 @@ try{
   await capture('a4-kagi-light');
   const lightCreations=await canvas().getAttribute('data-chart-creations');
   assert.deepEqual(await kagiRows(),confirmed);
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas().hover({position:{x:260,y:170}});
   const kagiInspector=page.getByTestId('chart-data-window');
   await expect(kagiInspector).toContainText('Crosshair bar');
@@ -456,7 +456,7 @@ try{
     const reading=Number((await kagiInspector.getByTestId('inspect-'+key).textContent()).replaceAll(',',''));
     assert.ok(Math.abs(reading-kagiBar[key])<=0.0051,key);
   }
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   await button('Historical replay').click();
   await expect(canvas()).toHaveAttribute('data-replay','true');
   const kagiPrefix=await kagiRows();
@@ -516,7 +516,7 @@ try{
   await expect(page.locator('.theme-dark')).toBeVisible();
   await capture('a5-point-figure-dark');
   assert.deepEqual(await figureData(),figureRows);
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas().hover({position:{x:260,y:170}});
   const figureInspector=page.getByTestId('chart-data-window');
   await expect(figureInspector).toContainText('Crosshair bar');
@@ -526,7 +526,7 @@ try{
     const value=Number((await figureInspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
     assert.ok(Math.abs(value-inspected[field])<=0.0051,field);
   }
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   await button('Historical replay').click();
   await expect(canvas()).toHaveAttribute('data-replay','true');
   const figurePrefix=await figureData();
@@ -607,7 +607,7 @@ try{
   await expect(page.locator('.theme-light')).toBeVisible();
   await capture('a6-range-bars-light');
   assert.deepEqual(await readRanges(),ranges);
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas().hover({position:{x:260,y:170}});
   const rangeInspector=page.getByTestId('chart-data-window');
   await expect(rangeInspector).toContainText('Crosshair bar');
@@ -617,7 +617,7 @@ try{
     const reading=Number((await rangeInspector.getByTestId('inspect-'+field).textContent()).replaceAll(',',''));
     assert.ok(Math.abs(reading-sourceBar[field])<=0.0051,field);
   }
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   await button('Historical replay').click();
   await expect(canvas()).toHaveAttribute('data-replay','true');
   const rangePrefix=await readRanges();

@@ -3,7 +3,7 @@ import {mkdtemp, mkdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
-import {selectChartStyle} from './chart-menu-controls.mjs';
+import {openInspectionTab,selectChartStyle} from './chart-menu-controls.mjs';
 
 const profile = await mkdtemp(join(tmpdir(),'gmt-advanced-interval-'));
 const shots = 'test-results/advanced-timeframes';
@@ -67,7 +67,7 @@ try {
   const bars=history.candles;
   assert.equal(Number(await canvas('0').getAttribute('data-last-close')), bars.at(-1).close);
   assert.ok(Number(await canvas('0').getAttribute('data-study-count'))>0);
-  await button('Data Window').click();
+  await openInspectionTab(page,'Data Window');
   await canvas('0').hover({position:{x:160,y:180}});
   const inspector=page.getByTestId('chart-data-window');
   await expect(inspector).toContainText('Crosshair bar');
@@ -75,7 +75,7 @@ try {
   const inspected=bars.find(r=>r.time===at);
   for (const key of ['open','high','low','close'])
     assert.ok(Math.abs(Number((await inspector.getByTestId('inspect-'+key).innerText()).replaceAll(',',''))-inspected[key])<0.0051);
-  await button('Close Data Window').click();
+  await button('Close inspection dock').click();
   await page.getByTestId('drawing-category-lines').click();await page.getByTestId('drawing-tool-horizontal').click();
   await canvas('0').click({position:{x:150,y:170}});
   const drawings=async()=>Object.values((await workspace()).panes[0].drawing_sets).flat();

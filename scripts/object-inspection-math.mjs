@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const {outputFiles}=await build({entryPoints:['desktop/src/charts/StudyLegend.tsx'],bundle:true,write:false,platform:'node',format:'esm',jsx:'automatic'});
+const {studyLegendValues}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+const rows=[10,20,30,40].map(time=>({time}));
+const points=[0,null,Number.NaN,7].map((value,i)=>({time:rows[i].time,value}));
+const normal={id:'study',name:'Line',points,color:'#ffaa00'};
+const plots=[normal,{...normal,name:'Offset',offset:1},{...normal,id:'profile',profile:{}}];
+const samples=index=>studyLegendValues(plots,rows,index).get('study').map(v=>[v.name,v.value]);
+assert.deepEqual(samples(0),[['Line',0],['Offset',null]]);
+assert.deepEqual(samples(1),[['Line',null],['Offset',0]]);
+assert.deepEqual(samples(2),[['Line',null],['Offset',null]]);
+assert.deepEqual(samples(3),[['Line',7],['Offset',null]]);
+assert.deepEqual(samples(undefined),[['Line',null],['Offset',null]]);
+assert.ok(!studyLegendValues(plots,rows,2).has('profile'));
+assert.equal(studyLegendValues([{...normal,points:points.slice(3)}],rows,0).get('study')[0].value,null);
+console.log('PASS exact historical output lookup, multi-output names, genuine zero, missing and non-finite readings, offsets and visible-range profiles.');

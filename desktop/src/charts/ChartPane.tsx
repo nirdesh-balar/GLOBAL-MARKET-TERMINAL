@@ -6,7 +6,9 @@ import {recipeSeries, type AppliedStudy} from '../studies/recipes';
 import {RecipeSettingsDialog} from '../studies/RecipeSettingsDialog';
 import {pineSeries,type PineScript} from '../studies/pineScripts';
 import {chartDividends} from './dividends';
-import type {CandleInspection} from '../components/ChartDataWindow';
+import {ChartDataWindow} from '../components/ChartDataWindow';
+import {InspectionDock, type InspectionTab} from '../components/InspectionDock';
+import {ObjectTree} from '../components/ObjectTree';
 import {applyChartSnapshot} from './chartSnapshot';
 import {nextHistoryOrder} from '../streams/snapshotRevisions';
 import {onlyTailChanged} from '../streams/candleRevisions';
@@ -84,7 +86,7 @@ function streamLabel(state:string){
     connecting:'Connecting',pending:'Waiting for live data',disabled:'Live data unavailable',unavailable:'Live data unavailable'} as Record<string,string>)[state]??'Live data unavailable';
 }
 
-export const ChartPane=memo(function ChartPane({inspect=false,singleChart,sharedFooter,refreshPaused=false,refreshSeconds=300,refreshVisible=true,hidden=false,pane,pineScripts,onScriptEdit,theme,active,expanded,onActive,onChange,onSearch,onMigration,onExpand,onData,onVolume,tool,onTool,magnet,syncTime,syncCrosshair,onAlert}:{inspect?:boolean;singleChart:boolean;sharedFooter:HTMLDivElement|null;refreshPaused?:boolean;refreshSeconds?:number;refreshVisible?:boolean;hidden?:boolean;pane:Pane;pineScripts?:readonly PineScript[];onScriptEdit?:(id:string)=>void;theme:'dark'|'light';active:boolean;expanded:boolean;onActive:()=>void;onChange:(value:Partial<Pane>)=>void;onSearch:()=>void;onMigration:(choose:boolean)=>void;onExpand:()=>void;onData:(symbol:string,row:ChartQuote)=>void;onVolume:(id:string,key:string,available:boolean)=>void;tool:DrawingTool;onTool?:(tool:DrawingTool)=>void;magnet:boolean;syncTime:boolean;syncCrosshair:boolean;onAlert:(price?:number)=>void}){
+export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,singleChart,sharedFooter,refreshPaused=false,refreshSeconds=300,refreshVisible=true,hidden=false,pane,pineScripts,onScriptEdit,theme,active,expanded,onActive,onChange,onSearch,onMigration,onExpand,onData,onVolume,tool,onTool,magnet,syncTime,syncCrosshair,onAlert}:{dock:HTMLDivElement|null;panel:InspectionTab|null;onPanel:(tab:InspectionTab)=>void;onClosePanel:()=>void;singleChart:boolean;sharedFooter:HTMLDivElement|null;refreshPaused?:boolean;refreshSeconds?:number;refreshVisible?:boolean;hidden?:boolean;pane:Pane;pineScripts?:readonly PineScript[];onScriptEdit?:(id:string)=>void;theme:'dark'|'light';active:boolean;expanded:boolean;onActive:()=>void;onChange:(value:Partial<Pane>)=>void;onSearch:()=>void;onMigration:(choose:boolean)=>void;onExpand:()=>void;onData:(symbol:string,row:ChartQuote)=>void;onVolume:(id:string,key:string,available:boolean)=>void;tool:DrawingTool;onTool?:(tool:DrawingTool)=>void;magnet:boolean;syncTime:boolean;syncCrosshair:boolean;onAlert:(price?:number)=>void}){
   const instrumentZone=pane.timezone||'Asia/Kolkata';
   const precision=pane.precision??2;
   const instrumentKey=pane.canonical_id||pane.instrument_id||pane.symbol;
@@ -167,10 +169,14 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   // Custom-series price labels use per-point colors, including the last visible historical bar.
   const volumeCandleUp=pane.chart_type==='volume-candles'?pane.appearance.up_color:undefined;
   const volumeCandleDown=pane.chart_type==='volume-candles'?pane.appearance.down_color:undefined;
-  const rowsRef=useRef(rows);rowsRef.current=rows;const indexed=useMemo(()=>new Map(rows.map(r=>[r.time,r])),[rows]);const indexedRef=useRef(indexed);indexedRef.current=indexed;
+  const rowsRef=useRef(rows);rowsRef.current=rows;const indexed=useMemo(()=>new Map(rows.map(r=>[r.time,r])),[rows]);
+  const indexedRef=useRef(indexed);indexedRef.current=indexed;
   const candleIndexMap=useMemo(()=>new Map(rows.map((r,i)=>[r.time,i])),[rows]);
-  const drawing=useDrawings({container,chart,primitive,pane,rows,interactionScope:liveIdentity+'/'+replay,tool:active?tool:'cursor',magnet,onChange,onActive,onTool});
+  const drawing=useDrawings({container,chart,primitive,pane,rows,active,interactionScope:liveIdentity+'/'+replay,tool:active?tool:'cursor',magnet,onChange,onActive,onTool});
   const [recipeId,setRecipeId]=useState<string|null>(null);
+  useEffect(()=>{
+    setEditIndicator(null);setRecipeId(null);setEditVolume(false);
+  },[instrumentKey,pane.timeframe,active]);
   const pendingRecipe=pane.local_studies?.find(item=>item.id===recipeId);
   const openLocalStudy=(item:AppliedStudy)=>{
     if('script_id' in item)onScriptEdit?.(item.script_id);
@@ -437,8 +443,8 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
         }
       }
       const time=!p.sourceEvent&&!syncRef.current.active&&syncRef.current.syncCrosshair&&syncedCrosshair.current!==undefined?syncedCrosshair.current:p.time;
-      const selected = time ? indexedRef.current.get(Number(time)) : null;
-      setCrosshairTime(selected?.time ?? null);
+      if(chart.current!==c)return;
+      setCrosshairTime(typeof time==='number'?time:null);
       if(syncRef.current.active&&syncRef.current.syncCrosshair)window.dispatchEvent(new CustomEvent('terminal-sync',{detail:{id:pane.id,time:p.time||null}}));
     });
     return()=>{const visible=c.timeScale().getVisibleLogicalRange();if(visible&&initialHistory.current!=='waiting')view.current={from:visible.from,to:visible.to};cancelAnimationFrame(scaleFrame);for(const [id,nativePane] of indicatorRender.current.slots)paneHeights.current.set(id,nativePane.getStretchFactor());// Stop owned primitive timers/listeners before LWC disposes its canvases.
@@ -629,7 +635,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   const applyCustom=()=>{if(!dates.start||!dates.end||dates.start>dates.end){setRangeNotice('Choose a start date on or before the end date.');return;}setRequested(dates);setRange('CUSTOM');setCustom(false);};
   const importNSE=async()=>{setLoading(true);setError('');try{const result=await window.terminal.selectFiles('history',pane.symbol);if(result){setSource('nse');setAdjusted(false);setRefresh(r=>r+1);}}catch(e){setError((e as Error).message);}finally{setLoading(false);}};
   const workspace=useStudyWorkspace(chart,container,viewport,indicatorRender,pane,computed.series,JSON.stringify([chartEpoch,studyEpoch,!!data,pane.symbol,pane.timeframe,pane.chart_type,theme,computed.series.map(s=>[s.id,s.name,s.pane])]),onChange);
-  const displayed=(crosshairTime === null ? null : indexed.get(crosshairTime)) ?? (!loading ? rows.at(-1) ?? null : null);
+  const displayed=crosshairTime===null?(!loading?rows.at(-1)??null:null):indexed.get(crosshairTime)??null;
   const legendCandle=dataFor.current===liveIdentity?displayed:null;
   const displayedVolume=volumeValue(legendCandle,volumeZeroIsMissing);
   const volumeColor=legendCandle&&(legendCandle.close>=legendCandle.open?volumeStyle.bullish:volumeStyle.bearish);
@@ -637,6 +643,9 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
   const volumeStale=!!data?.stale||!!refreshError;
   const displayedIndex=displayed?candleIndexMap.get(displayed.time):undefined;
   const legendValues=useMemo(()=>studyLegendValues(computed.series,rows,displayedIndex),[computed.series,rows,displayedIndex]);
+  const inspectionReferences=useMemo(()=>dock&&panel==='data'&&legendCandle&&referenceLabels.size
+    ? new Map(pane.indicators.filter(i=>referenceLabels.has(i.id)).map(i=>[i.id,referenceFreshness(i,referenceContext,legendCandle.time)]))
+    : referenceLabels,[dock,panel,legendCandle,referenceLabels,pane.indicators,referenceContext]);
   const lastCandle=rows.at(-1);
   const countdown=lastCandle&&data&&refreshVisible&&!hidden&&!loading&&!error&&!refreshError&&!refreshPaused&&
     replay===null&&!requested.start&&!requested.end&&pane.appearance.last_value&&dataFor.current===liveIdentity
@@ -651,19 +660,6 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       position:'belowBar',shape:'circle',color:'#7a9fe0',text:'D',id:'dividend-'+event.date})),{autoScale:false});
     return()=>{if(chart.current===c)plugin.detach();};
   },[dividends,chartEpoch]);
-  useEffect(()=>{
-    if(!inspect)return;
-    const send=()=>window.dispatchEvent(new CustomEvent<CandleInspection>('gmt-inspect-candle',{detail:{
-      pane:pane.id,instrument:instrumentKey,interval:pane.timeframe,zone:displayZone,precision:data?.precision??precision,
-      currency:data?.currency||pane.currency||'',candle:displayed,previous:prevCandle,source:data?.source||'',
-      stale:!!data?.stale||!!refreshError,hovered:crosshairTime!==null,replay:replay!==null,
-      dividend:displayed?dividends.filter(event=>event.time===displayed.time):[],
-    }}));
-    const requestInspection=(event:Event)=>{if((event as CustomEvent).detail===pane.id)send();};
-    window.addEventListener('gmt-request-inspection',requestInspection);
-    send();
-    return()=>window.removeEventListener('gmt-request-inspection',requestInspection);
-  },[inspect,pane.id,instrumentKey,pane.timeframe,displayZone,data?.precision,data?.currency,data?.source,data?.stale,pane.currency,precision,displayed,prevCandle,refreshError,crosshairTime,replay,dividends]);
   const ohlcChange=useMemo(()=>{
     if(!displayed||!prevCandle||typeof prevCandle.close!=='number'||!Number.isFinite(prevCandle.close)||prevCandle.close<=0)return null;
     const diff=displayed.close-prevCandle.close;
@@ -694,7 +690,27 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
     {refreshVisible&&!hidden&&<ChartClock id={pane.id} zone={preferredZone} onOpen={openTimeZone}/>}
     <PriceScaleControls id={pane.id} scale={pane.scale} onChange={scale=>onChange({scale})} onReset={resetChart}/>
   </footer>;
+  const studyActions={
+    onLocalVisibility:(id:string)=>onChange({local_studies:pane.local_studies?.map(item=>item.id===id?{...item,visible:!item.visible}:item)}),
+    onLocalRemove:(id:string)=>onChange({local_studies:pane.local_studies?.filter(item=>item.id!==id)}),
+    onLocalSettings:openLocalStudy,
+    volume:overlayVolume?{instance:overlayVolume,value:displayedVolume,color:volumeColor?.slice(0,7),stale:volumeStale,
+      onChange:(instance:typeof overlayVolume|null)=>onChange(volumeInstancePatch(instance)),onSettings:()=>setEditVolume(true)}:undefined,
+    onVisibility:(id:string)=>onChange({indicators:pane.indicators.map(i=>i.id===id?{...i,visible:!i.visible}:i)}),
+    onSettings:setEditIndicator,
+    onRemove:(id:string)=>onChange({indicators:pane.indicators.filter(i=>i.id!==id)}),
+  };
   return <section className={`chart-pane ${active?'active':''}`} data-testid={`pane-${pane.id}`} data-drawing-active={active&&tool!=='cursor'} hidden={hidden} data-maximized={expanded} onPointerDown={onActive}>
+    {dock&&panel&&createPortal(<InspectionDock tab={panel} onTab={onPanel} onClose={onClosePanel}>
+      {panel==='tree'?<ObjectTree pane={pane} selected={drawing.selected} onDrawing={drawing.objectAction}
+      {...studyActions}/>:<ChartDataWindow pane={pane} values={legendValues} volumeInfo={volumeInfo}
+      references={inspectionReferences} current={{
+        pane:pane.id,instrument:instrumentKey,interval:pane.timeframe,zone:displayZone,precision:data?.precision??precision,
+        currency:data?.currency||pane.currency||'',candle:legendCandle,previous:prevCandle,source:data?.source||'',
+        stale:!!data?.stale||!!refreshError,hovered:crosshairTime!==null,replay:replay!==null,
+        dividend:legendCandle?dividends.filter(event=>event.time===legendCandle.time):[],
+      }}/>}
+    </InspectionDock>,dock)}
     <ChartToolbar singleChart={singleChart} pane={pane} expanded={expanded} onSearch={onSearch} onChange={onChange} onExpand={onExpand}/>
     <div className="chart-scroll" ref={viewport} tabIndex={0} aria-label={`Chart studies viewport ${pane.id}`}><div className="chart-surface" style={{height:workspace.height||'100%'}} onPointerLeave={()=>{
       cursorPrice.current=null;
@@ -706,13 +722,7 @@ export const ChartPane=memo(function ChartPane({inspect=false,singleChart,shared
       <StudyLegend id={pane.id} indicators={pane.indicators} values={legendValues}
         volumeInfo={volumeInfo} referenceLabels={referenceLabels} globallyHidden={!!pane.indicators_hidden}
         paneStudyIds={workspace.headers.map(header=>header.id)} localStudies={pane.local_studies}
-        onLocalVisibility={id=>onChange({local_studies:pane.local_studies?.map(item=>item.id===id?{...item,visible:!item.visible}:item)})}
-        onLocalRemove={id=>onChange({local_studies:pane.local_studies?.filter(item=>item.id!==id)})}
-        onLocalSettings={openLocalStudy}
-        volume={overlayVolume?{instance:overlayVolume,value:displayedVolume,color:volumeColor?.slice(0,7),stale:volumeStale,
-          onChange:instance=>onChange(volumeInstancePatch(instance)),onSettings:()=>setEditVolume(true)}:undefined}
-        onVisibility={id=>onChange({indicators:pane.indicators.map(i=>i.id===id?{...i,visible:!i.visible}:i)})}
-        onSettings={setEditIndicator} onRemove={id=>onChange({indicators:pane.indicators.filter(i=>i.id!==id)})}/>
+        {...studyActions}/>
       <div className="study-legend-meta">
         {pane.indicators.some(i=>i.visible&&isVolume(i.kind))&&!pane.indicators_hidden&&
           <small data-testid={`volume-source-units-${pane.id}`}>Volume input · {volumeInfo.volume_unit}</small>}

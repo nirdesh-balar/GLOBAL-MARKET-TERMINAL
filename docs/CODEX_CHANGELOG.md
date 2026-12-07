@@ -1,5 +1,19 @@
 # Codex development log
 
+## 2026-12-07 · Combined chart inspection dock
+
+The layers button opens Object Tree and Data Window as tabs in one fixed-width dock. Object Tree opens first. The current session remembers the selected tab when the dock closes. Both tabs follow the selected chart. Closing the dock restores the underlying view, including the active Order Flow feeds, selected tab and row limit. Arrow keys, Home and End select tabs. Escape closes the dock and returns focus to the rail.
+
+## 2026-12-07 · Object Tree over Public Order Flow
+
+On the original A10 tree, covering BTC Time & Sales released the Book and Trades feeds. Closing Object Tree restored the Order book tab and the default row limit of 50. The dock now keeps the requested Order Flow session mounted while Object Tree covers it. The covered panel renders no interactive content. Actual close and workspace exit still release the session. The mandatory object inspection regression covers the 250-row Tape view, stream ownership and disposal.
+
+## 2026-12-07 · Active-chart Object Tree and Data Window
+
+The Object Tree shares the right dock with the Watchlist, Data Window and Public Order Flow. It uses the active pane’s study instances, Volume controls and drawing history. Drawing actions retain the saved symbol/timeframe key, lock state and anchors. Closing the tree restores the previous dock view.
+
+The Data Window reads the same candle and study outputs as the active chart’s legend. Historical inspection uses exact timestamps and replay uses the displayed prefix. Visible-range profiles have no per-candle reading. Chart Settings identifies the pane, instrument and interval and supports keyboard category navigation and focus restoration.
+
 ## 2026-12-06 · Grouped chart intervals and favorites
 
 The main chart header groups the ten supported candle intervals by time unit. Stars control workspace-wide shortcuts. Changing a favorite preserves the selected pane and its candle interval. Older workspaces start with the original ten shortcuts, and an empty favorites list remains usable through the chooser.
