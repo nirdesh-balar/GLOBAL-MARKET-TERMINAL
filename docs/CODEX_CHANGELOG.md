@@ -2,7 +2,7 @@
 
 ## 2026-12-07 · Combined chart inspection dock
 
-The layers button opens Object Tree and Data Window as tabs in one fixed-width dock. Object Tree opens first. The current session remembers the selected tab when the dock closes. Both tabs follow the selected chart. Closing the dock restores the underlying view, including the active Order Flow feeds, selected tab and row limit. Arrow keys, Home and End select tabs. Escape closes the dock and returns focus to the rail.
+The workflow icon shows two outlined squares with right-angle connectors. In Dark mode its white stroke turns yellow while the dock is visible. In Light mode it uses the existing text color and dark gold. The button opens Object Tree and Data Window as tabs in one fixed-width dock. Object Tree opens first. The current session remembers the selected tab when the dock closes. Both tabs follow the selected chart. Closing the dock restores the underlying view, including the active Order Flow feeds, selected tab and row limit. Arrow keys, Home and End select tabs. Escape closes the dock and returns focus to the rail.
 
 ## 2026-12-07 · Object Tree over Public Order Flow
 
