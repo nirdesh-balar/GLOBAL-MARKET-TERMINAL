@@ -32,7 +32,7 @@ try{
   await expect(canvas()).toHaveAttribute('data-history-interval','15m',{timeout:30000});
   await button('Indicators').click();
   const names=await page.locator('.study-catalog-entry button:first-child').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')));
-  assert.equal(new Set(names).size,70);
+  assert.equal(new Set(names).size,71);
   for(const add of names){
     const name=add.slice(4), volume=name==='Volume';
     await button(add).click();await manage().click();
@@ -139,7 +139,7 @@ try{
   await button('Close indicators').click();await shot('vwap-three-chart');
   assert.equal(await canvas().getAttribute('data-chart-creations'),creations);
   const after=await status();for(const key of ['provider_requests','history_requests'])assert.equal(after[key],before[key],key);
-  assert.deepEqual(errors,[]);console.log('PASS 70 entries, cancellation, defaults, presentation, visibility and restart');
+  assert.deepEqual(errors,[]);console.log('PASS 71 entries, cancellation, defaults, presentation, visibility and restart');
 } catch(error){if(page&&!page.isClosed())await shot('failure');throw error}
 finally{
   await writeFile(join(output,'coverage.json'),JSON.stringify({inventory,errors},null,2));

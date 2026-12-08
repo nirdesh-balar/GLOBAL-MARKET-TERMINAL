@@ -98,6 +98,16 @@ class IndicatorCalculator:
                     raw.append(None if len(window)<p or any(v is None for v in window) else 0. if max(window)==min(window) else 100*(x-min(window))/(max(window)-min(window)))
                 k=rolling(raw,cfg['k']);d=rolling(k,cfg['d'])
                 add('Stoch RSI K',k,levels=[cfg['oversold'],cfg['overbought']]);add('Stoch RSI D',d,cfg['signal_color'])
+            elif kind == 'ENVELOPE':
+                settings = cfg['envelope']
+                average = smooth if settings['basis'] == 'ema' else rolling
+                basis = average(values, length)
+                fraction = settings['percentage'] / 100
+                def band(factor):
+                    return [None if value is None else value * factor for value in basis]
+                add('Envelope Upper', band(1 + fraction), cfg['upper_color'])
+                add('Envelope Basis', basis)
+                add('Envelope Lower', band(1 - fraction), cfg['lower_color'])
             elif kind=='BB':
                 middle=rolling(values,length);square=rolling([x*x for x in values],length)
                 dev=[None if m is None else math.sqrt(max(0,s-m*m))*cfg['deviation'] for m,s in zip(middle,square)]

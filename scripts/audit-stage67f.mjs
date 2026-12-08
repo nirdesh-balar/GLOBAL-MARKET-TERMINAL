@@ -1,2 +1,31 @@
-import{pythonExecutable}from'./platform-paths.mjs';
-import{build}from'esbuild';import{readFile,writeFile}from'node:fs/promises';import{spawnSync}from'node:child_process';import assert from'node:assert/strict';const compile=async p=>{const b=await build({entryPoints:[p],bundle:true,platform:'node',format:'esm',write:false});return import('data:text/javascript;base64,'+Buffer.from(b.outputFiles[0].text).toString('base64'));};const{indicatorCatalog}=await compile('desktop/src/charts/indicators.ts'),{tools}=await compile('desktop/src/drawings/registry.ts'),old=JSON.parse(await readFile('test-baselines/stage7-registries.json','utf8'));assert.deepEqual(indicatorCatalog,old.registry);assert.equal(tools.filter(t=>t.enabled).length,86);const p=spawnSync(pythonExecutable,['-c',"import sys,json,typing;sys.path.insert(0,'backend');from app.models import IndicatorKind;from app.screener_conditions import CATALOG;print(json.dumps(dict(kinds=list(typing.get_args(IndicatorKind)),conditions=len(CATALOG))))"],{encoding:'utf8'});assert.equal(p.status,0,p.stderr);const py=JSON.parse(p.stdout);assert.deepEqual(py.kinds,indicatorCatalog.map(c=>c.kind));assert.equal(py.conditions,59);await writeFile('test-results/stage67f-registry-audit.json',JSON.stringify({indicators:69,new_indicators:0,drawings:86,new_drawing_tools:0,screener_conditions:59,all69_ordered_entries_unchanged:true,registry:indicatorCatalog},null,2));console.log('PASS F unchanged 69 indicators,86 drawings,59 conditions; UI-only category mapping.');
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {readFile,writeFile} from 'node:fs/promises';
+import {build} from 'esbuild';
+import {pythonExecutable} from './platform-paths.mjs';
+
+async function compile(path) {
+  const result=await build({entryPoints:[path],bundle:true,platform:'node',format:'esm',write:false});
+  return import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'));
+}
+const {indicatorCatalog}=await compile('desktop/src/charts/indicators.ts');
+const {tools}=await compile('desktop/src/drawings/registry.ts');
+const baseline=JSON.parse(await readFile('test-baselines/stage7-registries.json','utf8'));
+assert.deepEqual(indicatorCatalog,[...baseline.registry,{kind:'ENVELOPE',name:'Envelope',category:'Volatility'}]);
+assert.equal(tools.filter(tool=>tool.enabled).length,86);
+const python=spawnSync(pythonExecutable,['-c',[
+  "import sys,json,typing",
+  "sys.path.insert(0,'backend')",
+  "from app.models import IndicatorKind",
+  "from app.screener_conditions import CATALOG",
+  "print(json.dumps(dict(kinds=list(typing.get_args(IndicatorKind)),conditions=len(CATALOG))))",
+].join('\n')],{encoding:'utf8'});
+assert.equal(python.status,0,python.stderr);
+const backend=JSON.parse(python.stdout);
+assert.deepEqual(backend.kinds,indicatorCatalog.map(c=>c.kind));
+assert.equal(backend.conditions,59);
+await writeFile('test-results/stage67f-registry-audit.json',JSON.stringify({
+  indicators:70,new_indicators:1,drawings:86,new_drawing_tools:0,screener_conditions:59,
+  all69_ordered_entries_unchanged:true,registry:indicatorCatalog,
+},null,2));
+console.log('PASS original 69 catalogue entries plus Envelope, 86 drawing tools and 59 screener conditions.');

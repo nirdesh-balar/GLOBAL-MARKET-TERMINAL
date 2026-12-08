@@ -2,6 +2,18 @@
 
 The supplied recording runs from 00:00 to 07:20.66. The review follows that recording and its companion inventory. The baseline is `f443413b9f7741854b0eece57c7606dff1a11fc1`, the main revision that integrated the Watchlist refresh correction. Reference frames, local screenshots, and the disposable profile stay outside tracked source.
 
+## Envelope
+
+Search for **Envelope**, **Moving Average Envelope** or **MA Envelope** under Volatility. Each addition creates one independent price overlay on the selected chart. Its three outputs have stable names: `Envelope Upper`, `Envelope Basis` and `Envelope Lower`.
+
+The default uses a 20-bar trailing SMA of closing prices and a 10% band on either side. With basis B and percentage P, the upper value is B × (1 + P/100) and the lower value is B × (1 − P/100). EMA mode seeds with the first complete window's arithmetic mean and then uses a smoothing factor of 2/(length + 1). Warm-up and gaps follow the shared moving-average helpers. Zero and signed results retain their calculated values. All seven GMT price sources are available. The calculation uses the selected chart's candles, including its replay cutoff, and requires no volume, benchmark or separate provider subscription.
+
+**Inputs** stores `length`, `source`, `envelope.basis` and `envelope.percentage`. Length accepts whole numbers from 1 to 500, GMT's existing limit. The reference permits 1,000. Percentage accepts finite fractional values from 0 through 100. **Style** controls the three lines independently, including their color, visibility, width, stroke and opacity. The shared fill primitive draws between adjacent available upper and lower values when both boundaries are visible. The fill has independent visibility, color and opacity (`envelope.fill_visible`, `envelope.fill_color` and `cloud_opacity`). Hiding the basis retains the fill.
+
+The legend and Data Window use the plotted series at the inspected candle. **Visibility** follows chart interval rules, including custom intervals. Defaults apply to newly added instances. Presets and workspaces preserve individual instance settings. Existing workspaces require no migration.
+
+The independent fixtures in `scripts/fixtures/envelope.json`, Python regressions, mandatory `envelope-math.mjs` and `envelope-ui.mjs` cover channel values, warm-up, gaps, revisions, settings, real series and persistence. The mathematical reference was OpenAlgo Charts commit `c21afe49e927bac265203309e9903780c68fe923`, overlay.ts, lines 139–175. GMT uses its own moving-average helpers and chart renderer.
+
 ## Range Bars on provider time
 
 Select **Calculated → Range Bars**. Set the range independently in each pane under Chart settings → Symbol. The default is one instrument price unit. The supported interval is greater than zero through one trillion.

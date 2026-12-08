@@ -12,7 +12,7 @@ calculations.push('advanced-timeframes-math.mjs', 'reference-analysis-math.mjs',
 interactions.push('reference-analysis-ui.mjs');
 interactions.push('index-chart-ui.mjs');
 calculations.push('pine-study-math.mjs');
-calculations.push('b1-indicator-math.mjs');
+calculations.push('b1-indicator-math.mjs','envelope-math.mjs');
 interactions.push('pine-workspace-ui.mjs');
 interactions.push('chart-menu-ui.mjs');
 interactions.push('chart-ui-cleanup.mjs');
@@ -26,7 +26,7 @@ calculations.push('fullscreen-coordination-unit.mjs');
 calculations.push('native-runner-regression.mjs');
 interactions.push('performance-diagnostics-ui.mjs');
 calculations.push('object-inspection-math.mjs');
-interactions.push('object-inspection-ui.mjs','b1-settings-ui.mjs');
+interactions.push('object-inspection-ui.mjs','b1-settings-ui.mjs','envelope-ui.mjs');
 const args = process.argv.slice(2);
 const hosted = process.env.GITHUB_ACTIONS === 'true';
 const resume = args.includes('--resume');
