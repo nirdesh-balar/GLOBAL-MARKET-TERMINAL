@@ -54,6 +54,12 @@ class UIFixture(FixtureProvider):
   if os.environ.get('IMT_VOLUME_REDESIGN_UI')=='1' and security['base_symbol']=='ICICIBANK' and interval in ('15m','30m'):
    rows=[dict(row,close=row['open']-.5 if i%2 else row['close'],
               volume=None if i==1 else 0 if i==2 else 1000+50*i) for i,row in enumerate(rows)]
+  if os.environ.get('IMT_BOP_UI')=='1' and security['base_symbol']=='ICICIBANK' and interval=='15m':
+   # Consecutive valid provider candles for physical crosshair and replay inspection.
+   shapes=[(10,14,6,12),(12,14,6,10),(10,14,6,10),(7,7,7,7),(6,14,6,12)]
+   for i,row in enumerate(rows):
+    opening,high,low,close=shapes[i%len(shapes)]
+    row.update(open=opening,high=high,low=low,close=close,adj_close=close)
   periods={'regular':[periods]} if periods else None
   return History(rows,self.name,notice='Synthetic fixture for offline UI tests only.',interval=interval,metadata=dict(timezone=security.get('timezone','Asia/Kolkata'),currency=security.get('currency','INR'),precision=security.get('precision',2)),trading_periods=periods)
 

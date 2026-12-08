@@ -1,4 +1,7 @@
 import copy,math
+import json
+import sys
+from pathlib import Path
 import numpy as np
 import pytest
 from pydantic import ValidationError
@@ -30,7 +33,7 @@ def test_independent_references(kind,mode):
  assert set(actual)==set(expected)
  for name,a in actual.items():equal(a,expected[name])
 
-FIRST={'STOCH':15,'CCI':19,'ROC':9,'AO':33,'MOM':10,'WILLR':13,'ULTOSC':28,'TSI':37,'FISHER':8,'PPO':25,'KST':44,'COPPOCK':23,'CKS':17,'KC':19,'DC':19,'STDDEV':19,'HV':20,'CHAIKIN_VOL':19,'CHOP':13,'MASS':40}
+FIRST={'BOP':0,'STOCH':15,'CCI':19,'ROC':9,'AO':33,'MOM':10,'WILLR':13,'ULTOSC':28,'TSI':37,'FISHER':8,'PPO':25,'KST':44,'COPPOCK':23,'CKS':17,'KC':19,'DC':19,'STDDEV':19,'HV':20,'CHAIKIN_VOL':19,'CHOP':13,'MASS':40}
 @pytest.mark.parametrize('kind',KINDS)
 def test_exact_warmup_and_short_history(kind):
  c=config(kind);a=next(iter(arrays(rows(),c).values()));first=next(i for i,v in enumerate(a) if v is not None);assert first==FIRST[kind]
@@ -93,3 +96,53 @@ def test_source_and_parameter_variants(kind):
 def test_oscillator_id_cannot_reset_main_price_scale():
  c=config('CCI');c['id']='main';s=momentum_studies(rows(),c)
  assert all(v['pane']!='main' and v['linear_scale'] for v in s)
+
+
+@pytest.mark.parametrize(('ohlc', 'expected'), [
+    ((10, 14, 6, 12), .25),
+    ((12, 14, 6, 10), -.25),
+    ((10, 14, 6, 10), 0),
+    ((7, 7, 7, 7), None),
+    ((3, 8, 3, 8), 1),
+    ((-2, -2, -6, -6), -1),
+    ((9, 8, 3, 5), None),
+])
+def test_balance_of_power_single_candle(ohlc, expected):
+    row = dict(zip(('open', 'high', 'low', 'close'), ohlc), time=1, volume=None)
+    study, = IndicatorCalculator.calculate([row], [dict(id='test', kind='BOP')])['series']
+    assert study['name'] == 'Balance of Power' and study['color'] == '#ff5252'
+    assert study['points'] == [dict(time=1, value=expected)]
+
+
+# Construct IEEE special values inside Python, keeping the shared data valid JSON.
+BOP_CASES = json.loads(Path(__file__).with_name('bop_boundaries.json').read_text())
+def bop_boundary_rows():
+    maximum = sys.float_info.max
+    tiny = math.ulp(0.)
+    symbols = {'M': maximum, '-M': -maximum, 'H': maximum/2, '-H': -maximum/2,
+               'one+ulp': 1 + math.ulp(1.), 'one+2ulp': 1 + 2*math.ulp(1.),
+               'min': tiny, '2min': 2*tiny, '-0': -0., 'nan': math.nan,
+               '+inf': math.inf, '-inf': -math.inf}
+    return [dict(time=i+1, volume=None, **{
+        field: symbols.get(value, value) for field, value in zip(('open','high','low','close'), values)
+        if value != 'missing'}) for i, (_, values, _) in enumerate(BOP_CASES)]
+
+
+@pytest.mark.parametrize('index', range(len(BOP_CASES)), ids=[case[0] for case in BOP_CASES])
+def test_bop_boundary(index):
+    row = bop_boundary_rows()[index]
+    value, = arrays([row], config('BOP'))['Balance of Power']
+    assert value == BOP_CASES[index][2]
+    exact, = reference([row], config('BOP'))['Balance of Power']
+    assert (None if np.isnan(exact) else exact) == value
+    if value == 0:
+        assert math.copysign(1., value) == 1.
+
+
+@pytest.mark.parametrize('settings,expected', [({}, [0]), ({'reference_levels':[0]}, [0]),
+    ({'reference_levels':[]}, []), ({'reference_levels':[-.5,.75]}, [-.5,.75])])
+def test_bop_reference_levels_round_trip(settings, expected):
+    indicator = IndicatorConfig(id='bop', kind='BOP', **settings)
+    restored = IndicatorConfig.model_validate_json(indicator.model_dump_json())
+    study, = momentum_studies(rows(2), restored.model_dump())
+    assert study['levels'] == expected

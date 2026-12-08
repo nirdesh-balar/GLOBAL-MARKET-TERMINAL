@@ -338,3 +338,21 @@ The existing header exposes Indicators and analytical price alerts by name. At n
 ### A9 advanced chart intervals
 
 The chart interval menu accepts bounded custom intervals and favorites. Historical views share provider source candles across compatible chart intervals. Exchange sessions and missing-data checks govern aggregation and completion. See [provider coverage and session conventions](ADVANCED_TIMEFRAMES.md). The owner removed A8 Symbol Comparison from the active roadmap.
+
+### Module B3 — Balance of Power
+
+Balance of Power (BOP) is a Momentum oscillator in its own pane. Each bar uses
+(close − open) / (high − low). A doji with positive range reads zero. A flat
+or invalid OHLC bar leaves a gap. The study needs neither a lookback nor
+volume. It uses the shared line styling, interval visibility, historical
+inspection, replay, workspace persistence and live revision paths.
+
+BOP uses a zero reference on its oscillator scale by default. An omitted or
+null `reference_levels` inherits this default. An explicitly saved empty list
+hides the reference, including after workspace restore. Reset restores the
+factory zero. Reference lines do not contribute additional calculated outputs.
+
+For valid finite prices whose high minus low overflows a double, GMT halves the
+four prices before taking their differences. This deliberately differs from the
+pinned OpenAlgo implementation, which reports unavailable on intermediate
+overflow. Ordinary and subnormal candle ranges use the original direct ratio.
