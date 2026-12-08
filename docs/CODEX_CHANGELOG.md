@@ -338,3 +338,11 @@ The existing header exposes Indicators and analytical price alerts by name. At n
 ### A9 advanced chart intervals
 
 The chart interval menu accepts bounded custom intervals and favorites. Historical views share provider source candles across compatible chart intervals. Exchange sessions and missing-data checks govern aggregation and completion. See [provider coverage and session conventions](ADVANCED_TIMEFRAMES.md). The owner removed A8 Symbol Comparison from the active roadmap.
+
+### Module B3 — Balance of Power
+
+Balance of Power (BOP) is a Momentum oscillator in its own pane. Each bar uses
+(close − open) / (high − low). A doji with positive range reads zero. A flat
+or invalid OHLC bar leaves a gap. The study needs neither a lookback nor
+volume. It uses the shared line styling, interval visibility, historical
+inspection, replay, workspace persistence and live revision paths.

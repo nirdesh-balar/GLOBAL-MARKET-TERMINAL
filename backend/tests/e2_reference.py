@@ -31,6 +31,7 @@ def reference(rows,c,interval='1d'):
         else:r={'Donchian upper':hi,'Donchian middle':(hi+lo)/2,'Donchian lower':lo}
     elif k=='CCI':
         mean=x.rolling(n).mean();mad=x.rolling(n).apply(lambda a:np.abs(a-a.mean()).mean(),raw=True);r={'CCI':div(x-mean,.015*mad)}
+    elif k=='BOP':r={'Balance of Power':div(close-df.open,h-l)}
     elif k=='ROC':r={'ROC':roc(n)}
     elif k=='MOM':r={'Momentum':(x-x.shift(n)).where(x.rolling(n+1).count()==n+1)}
     elif k=='AO':r={'Awesome Oscillator':x.rolling(c['fast']).mean()-x.rolling(c['slow']).mean()}

@@ -30,7 +30,7 @@ def test_independent_references(kind,mode):
  assert set(actual)==set(expected)
  for name,a in actual.items():equal(a,expected[name])
 
-FIRST={'STOCH':15,'CCI':19,'ROC':9,'AO':33,'MOM':10,'WILLR':13,'ULTOSC':28,'TSI':37,'FISHER':8,'PPO':25,'KST':44,'COPPOCK':23,'CKS':17,'KC':19,'DC':19,'STDDEV':19,'HV':20,'CHAIKIN_VOL':19,'CHOP':13,'MASS':40}
+FIRST={'BOP':0,'STOCH':15,'CCI':19,'ROC':9,'AO':33,'MOM':10,'WILLR':13,'ULTOSC':28,'TSI':37,'FISHER':8,'PPO':25,'KST':44,'COPPOCK':23,'CKS':17,'KC':19,'DC':19,'STDDEV':19,'HV':20,'CHAIKIN_VOL':19,'CHOP':13,'MASS':40}
 @pytest.mark.parametrize('kind',KINDS)
 def test_exact_warmup_and_short_history(kind):
  c=config(kind);a=next(iter(arrays(rows(),c).values()));first=next(i for i,v in enumerate(a) if v is not None);assert first==FIRST[kind]
@@ -93,3 +93,19 @@ def test_source_and_parameter_variants(kind):
 def test_oscillator_id_cannot_reset_main_price_scale():
  c=config('CCI');c['id']='main';s=momentum_studies(rows(),c)
  assert all(v['pane']!='main' and v['linear_scale'] for v in s)
+
+
+@pytest.mark.parametrize(('ohlc', 'expected'), [
+    ((10, 14, 6, 12), .25),
+    ((12, 14, 6, 10), -.25),
+    ((10, 14, 6, 10), 0),
+    ((7, 7, 7, 7), None),
+    ((3, 8, 3, 8), 1),
+    ((-2, -2, -6, -6), -1),
+    ((9, 8, 3, 5), None),
+])
+def test_balance_of_power_single_candle(ohlc, expected):
+    row = dict(zip(('open', 'high', 'low', 'close'), ohlc), time=1, volume=None)
+    study, = IndicatorCalculator.calculate([row], [dict(id='test', kind='BOP')])['series']
+    assert study['name'] == 'Balance of Power' and study['color'] == '#ff5252'
+    assert study['points'] == [dict(time=1, value=expected)]

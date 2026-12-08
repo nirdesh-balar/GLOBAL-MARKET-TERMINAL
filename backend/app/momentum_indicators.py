@@ -3,10 +3,10 @@ No transport, signals or persistence. Existing SMA/WMA/EMA/Wilder helpers are re
 """
 import math
 from .indicators import rolling,smooth,source
-KINDS=('STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS')
+KINDS=('STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','BOP')
 OVERLAYS=('CKS','KC','DC')
-NAMES=dict(zip(KINDS,('Stochastic Oscillator','Commodity Channel Index','Rate of Change','Awesome Oscillator','Momentum','Williams %R','Ultimate Oscillator','True Strength Index','Fisher Transform','Percentage Price Oscillator','Know Sure Thing','Coppock Curve','Chande Kroll Stop','Keltner Channels','Donchian Channels','Standard Deviation','Historical Volatility','Chaikin Volatility','Choppiness Index','Mass Index')))
-DEFAULTS={'STOCH':dict(stoch_period=14,k=3,d=3),'CCI':dict(length=20,source='HLC3'),'ROC':dict(length=9),'AO':dict(fast=5,slow=34,source='HL2'),'MOM':dict(length=10),'WILLR':dict(length=14),'ULTOSC':{},'TSI':dict(fast=13,slow=25,signal=13),'FISHER':dict(length=9,source='HL2'),'PPO':dict(fast=12,slow=26,signal=9),'KST':{},'COPPOCK':dict(fast=11,slow=14,length=10),'CKS':dict(length=10,period=10,multiplier=1,stop_period=9),'KC':dict(length=20,period=10,multiplier=2),'DC':dict(length=20),'STDDEV':dict(length=20),'HV':dict(length=20,sample=True),'CHAIKIN_VOL':dict(length=10,period=10),'CHOP':dict(length=14),'MASS':dict(length=25,period=9)}
+NAMES=dict(zip(KINDS,('Stochastic Oscillator','Commodity Channel Index','Rate of Change','Awesome Oscillator','Momentum','Williams %R','Ultimate Oscillator','True Strength Index','Fisher Transform','Percentage Price Oscillator','Know Sure Thing','Coppock Curve','Chande Kroll Stop','Keltner Channels','Donchian Channels','Standard Deviation','Historical Volatility','Chaikin Volatility','Choppiness Index','Mass Index','Balance of Power')))
+DEFAULTS={'BOP':dict(color='#ff5252'),'STOCH':dict(stoch_period=14,k=3,d=3),'CCI':dict(length=20,source='HLC3'),'ROC':dict(length=9),'AO':dict(fast=5,slow=34,source='HL2'),'MOM':dict(length=10),'WILLR':dict(length=14),'ULTOSC':{},'TSI':dict(fast=13,slow=25,signal=13),'FISHER':dict(length=9,source='HL2'),'PPO':dict(fast=12,slow=26,signal=9),'KST':{},'COPPOCK':dict(fast=11,slow=14,length=10),'CKS':dict(length=10,period=10,multiplier=1,stop_period=9),'KC':dict(length=20,period=10,multiplier=2),'DC':dict(length=20),'STDDEV':dict(length=20),'HV':dict(length=20,sample=True),'CHAIKIN_VOL':dict(length=10,period=10),'CHOP':dict(length=14),'MASS':dict(length=25,period=9)}
 LEVELS={'STOCH':[20,80],'CCI':[-100,0,100],'ROC':[0],'AO':[0],'MOM':[0],'WILLR':[-80,-20],'ULTOSC':[30,70],'TSI':[-25,0,25],'FISHER':[-1.5,0,1.5],'PPO':[0],'KST':[0],'COPPOCK':[0],'CHAIKIN_VOL':[0],'CHOP':[38.2,61.8],'MASS':[26.5,27]}
 
 def valid(r):
@@ -45,6 +45,9 @@ def calculate_momentum(rows,c,interval='1d'):
             if not w:values.append(None);continue
             mean=sum(w)/n;dev=sum(abs(v-mean) for v in w)/n;values.append(ratio(w[-1]-mean,dev,.015**-1))
         add('CCI',values)
+    elif kind=='BOP':
+        add(NAMES[kind], [ratio(r['close'] - r['open'], r['high'] - r['low']) if good else None
+                          for r, good in zip(rows, ok)])
     elif kind=='ROC':add('ROC',roc(n))
     elif kind=='MOM':add('Momentum',[None if not w else w[-1]-w[0] for w in windows(x,n+1)])
     elif kind=='AO':

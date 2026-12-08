@@ -4,10 +4,10 @@
 import type {Candle,IndicatorConfig,Timeframe} from '../types';
 import type {Study} from './indicators';
 type N=number|null;
-export const momentumNames={STOCH:'Stochastic Oscillator',CCI:'Commodity Channel Index',ROC:'Rate of Change',AO:'Awesome Oscillator',MOM:'Momentum',WILLR:'Williams %R',ULTOSC:'Ultimate Oscillator',TSI:'True Strength Index',FISHER:'Fisher Transform',PPO:'Percentage Price Oscillator',KST:'Know Sure Thing',COPPOCK:'Coppock Curve',CKS:'Chande Kroll Stop',KC:'Keltner Channels',DC:'Donchian Channels',STDDEV:'Standard Deviation',HV:'Historical Volatility',CHAIKIN_VOL:'Chaikin Volatility',CHOP:'Choppiness Index',MASS:'Mass Index'};
+export const momentumNames={STOCH:'Stochastic Oscillator',CCI:'Commodity Channel Index',ROC:'Rate of Change',AO:'Awesome Oscillator',MOM:'Momentum',WILLR:'Williams %R',ULTOSC:'Ultimate Oscillator',TSI:'True Strength Index',FISHER:'Fisher Transform',PPO:'Percentage Price Oscillator',KST:'Know Sure Thing',COPPOCK:'Coppock Curve',CKS:'Chande Kroll Stop',KC:'Keltner Channels',DC:'Donchian Channels',STDDEV:'Standard Deviation',HV:'Historical Volatility',CHAIKIN_VOL:'Chaikin Volatility',CHOP:'Choppiness Index',MASS:'Mass Index',BOP:'Balance of Power'};
 export const isMomentum=(k:string):k is keyof typeof momentumNames=>k in momentumNames;
 export const e2Overlays=['CKS','KC','DC'];
-export const e2Defaults:Partial<Record<keyof typeof momentumNames,Partial<IndicatorConfig>>>={STOCH:{stoch_period:14,k:3,d:3},CCI:{length:20,source:'HLC3'},ROC:{length:9},AO:{fast:5,slow:34,source:'HL2'},MOM:{length:10},WILLR:{length:14},TSI:{fast:13,slow:25,signal:13},FISHER:{length:9,source:'HL2'},PPO:{fast:12,slow:26,signal:9},COPPOCK:{fast:11,slow:14,length:10},CKS:{length:10,period:10,multiplier:1,stop_period:9},KC:{length:20,period:10,multiplier:2},DC:{length:20},STDDEV:{length:20},HV:{length:20,sample:true},CHAIKIN_VOL:{length:10,period:10},CHOP:{length:14},MASS:{length:25,period:9}};
+export const e2Defaults:Partial<Record<keyof typeof momentumNames,Partial<IndicatorConfig>>>={BOP:{color:'#ff5252'},STOCH:{stoch_period:14,k:3,d:3},CCI:{length:20,source:'HLC3'},ROC:{length:9},AO:{fast:5,slow:34,source:'HL2'},MOM:{length:10},WILLR:{length:14},TSI:{fast:13,slow:25,signal:13},FISHER:{length:9,source:'HL2'},PPO:{fast:12,slow:26,signal:9},COPPOCK:{fast:11,slow:14,length:10},CKS:{length:10,period:10,multiplier:1,stop_period:9},KC:{length:20,period:10,multiplier:2},DC:{length:20},STDDEV:{length:20},HV:{length:20,sample:true},CHAIKIN_VOL:{length:10,period:10},CHOP:{length:14},MASS:{length:25,period:9}};
 export const e2Levels:Record<string,number[]>={STOCH:[20,80],CCI:[-100,0,100],ROC:[0],AO:[0],MOM:[0],WILLR:[-80,-20],ULTOSC:[30,70],TSI:[-25,0,25],FISHER:[-1.5,0,1.5],PPO:[0],KST:[0],COPPOCK:[0],CHAIKIN_VOL:[0],CHOP:[38.2,61.8],MASS:[26.5,27]};
 export interface E2State {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;fisher?:{x:number;last:number;ready:boolean}}
 export interface E2Field {name:string;values:N[];histogram:boolean}
@@ -38,6 +38,9 @@ export function momentumCalculate(rows:Candle[],c:IndicatorConfig,interval:Timef
    if(kind==='DC'){put('Donchian upper',i,a?.hi??null);put('Donchian middle',i,a?(a.hi+a.lo)/2:null);put('Donchian lower',i,a?.lo??null);}
    else {const raw=x===null||!a||a.hi===a.lo?null:kind==='STOCH'?100*(x-a.lo)/(a.hi-a.lo):-100*(a.hi-x)/(a.hi-a.lo);if(kind==='WILLR')put('Williams %R',i,raw);else{const k=avg('k',raw,c.k);put('Stochastic %K',i,k);put('Stochastic %D',i,avg('d',k,c.d));}}
   }else if(kind==='CCI'){const a=xs(i,n),m=a?mean(a):0;put('CCI',i,a?ratio(a.at(-1)!-m,a.reduce((s,v)=>s+Math.abs(v-m),0)/n,1/.015):null);}
+  else if(kind==='BOP'){
+   put(momentumNames.BOP,i,valid(r)?ratio(r.close-r.open,r.high-r.low):null);
+  }
   else if(kind==='ROC')put('ROC',i,roc(i,n));
   else if(kind==='MOM'){const a=xs(i,n+1);put('Momentum',i,a?a.at(-1)!-a[0]:null);}
   else if(kind==='AO'){const a=xs(i,c.fast),b=xs(i,c.slow);put('Awesome Oscillator',i,a&&b?mean(a)-mean(b):null,true);}

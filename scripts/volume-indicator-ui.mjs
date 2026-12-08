@@ -132,7 +132,7 @@ try {
 
   await canvas('0').click({ position: { x: 180, y: 125 } });
   await showManager();
-  await expect(manager().getByRole('status')).toHaveText('71 matching studies');
+  await expect(manager().getByRole('status')).toHaveText('72 matching studies');
   const query = manager().getByRole('textbox', { name: 'Search indicators' });
   await query.fill('Volume');
   await expect(button('Add Volume', manager())).toBeDisabled();
