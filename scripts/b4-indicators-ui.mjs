@@ -8,7 +8,8 @@ const output='test-results/b4-indicators';
 await mkdir(output,{recursive:true});
 const profile=await mkdtemp(join(tmpdir(),'gmt-b4-'));
 const studies=[{kind:'BBP',name:'Bollinger Bands %B',color:'#2962ff',levels:[0,.5,1],type:'Line'},
-  {kind:'EFI',name:'Elder Force Index',color:'#f44336',levels:[0],type:'Line'}];
+  {kind:'EFI',name:'Elder Force Index',color:'#f44336',levels:[0],type:'Line'},
+  {kind:'NETVOL',name:'Net Volume',color:'#2196f3',levels:[],type:'Histogram'}];
 let app,page;
 const errors=[], evidence={};
 const button=name=>page.getByRole('button',{name,exact:true});
@@ -63,6 +64,12 @@ try{
       await expect(field('Reference levels')).toHaveValue('0');await dialog().getByRole('tab',{name:'Style'}).click();
       await expect(field('Line color')).toHaveValue(study.color);
     }
+    if(study.kind==='NETVOL'){
+      await expect(field('Length')).toHaveCount(0);await expect(field('Indicator source')).toHaveCount(0);
+      await dialog().getByRole('tab',{name:'Style'}).click();
+      await expect(field('Line width')).toHaveCount(0);await expect(field('Line style')).toHaveCount(0);
+      await expect(field('NETVOL color')).toHaveValue(study.color);
+    }
     await shot(study.kind+'-style');await button('Apply settings').click();
     await button('Close indicators').click();
     const [s]=await rendered(study.color);
@@ -95,6 +102,19 @@ try{
         else assert.ok(Math.abs(value-last)<1e-7);
       }
       evidence.efi={first:s.data.find(p=>p.value!==undefined)?.time,last};
+    }
+    if(study.kind==='NETVOL'){
+      assert.equal(s.base,0);
+      const points=new Map(s.data.map(p=>[p.time,p]));
+      for(let i=0;i<source.length;i++){
+        const point=points.get(source[i].time);
+        if(i===1){assert.equal(point?.value,undefined);continue;}
+        const direction=i?Math.sign(source[i].close-source[i-1].close):0;
+        assert.equal(point.value,(direction*(i===2?0:1000+50*i))||0);
+        assert.equal(point.color,study.color+'ff');
+      }
+      evidence.netVolume={positive:s.data.filter(p=>p.value>0).length,negative:s.data.filter(p=>p.value<0).length};
+      assert.ok(evidence.netVolume.positive && evidence.netVolume.negative);
     }
     await shot(study.kind+'-pane');await button('Indicators').click();
     if(study.kind==='BBP'){

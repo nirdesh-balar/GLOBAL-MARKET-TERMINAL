@@ -1,7 +1,7 @@
 import{pythonExecutable}from'./platform-paths.mjs';
 import {build} from 'esbuild';import assert from 'node:assert/strict';import {readFile,mkdir,writeFile} from 'node:fs/promises';import {spawnSync} from 'node:child_process';
 const compile=async path=>{const r=await build({entryPoints:[path],bundle:true,platform:'node',format:'esm',write:false});return import('data:text/javascript;base64,'+Buffer.from(r.outputFiles[0].text).toString('base64'));};const {calculateIndicators,defaultIndicator,indicatorCatalog,validateIndicator,studyLineNames}=await compile('desktop/src/charts/indicators.ts'),{LiveIndicators}=await compile('desktop/src/streams/indicators.ts'),{momentumNames,annualFactor}=await compile('desktop/src/charts/momentum.ts');
-const kinds=Object.keys(momentumNames),configs=kinds.map(k=>defaultIndicator(k,k));assert.equal(kinds.length,22);assert.equal(indicatorCatalog.length,72);assert.equal(new Set(indicatorCatalog.map(s=>s.kind)).size,72);let checks=0;
+const kinds=Object.keys(momentumNames),configs=kinds.map(k=>defaultIndicator(k,k));assert.equal(kinds.length,22);assert.equal(indicatorCatalog.length,74);assert.equal(new Set(indicatorCatalog.map(s=>s.kind)).size,74);let checks=0;
 // Independent signed pressure values, including a flat candle between valid bars.
 const bopRows=[[10,14,6,12],[12,14,6,10],[8,9,6,8],[7,7,7,7],[-4,-2,-4,-2],[5,5,1,1]].map(([open,high,low,close],time)=>({time,open,high,low,close,volume:null}));
 const bop=defaultIndicator('BOP','bop');

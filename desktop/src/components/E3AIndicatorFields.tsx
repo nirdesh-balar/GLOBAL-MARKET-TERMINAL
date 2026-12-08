@@ -4,6 +4,7 @@ import {isVolume,volumeLevels} from '../charts/volume';
 export function E3AIndicatorFields({draft,set,num}:{draft:IndicatorConfig;set:(key:keyof IndicatorConfig,value:unknown)=>void;num:(key:keyof IndicatorConfig,label:string,min?:number,max?:number,step?:number)=>ReactElement}){
  if(!isVolume(draft.kind))return null;const k=draft.kind;
  return <>
+ {k==='NETVOL'&&<p>Current reported volume signed by the change in Close. An unchanged Close gives zero.</p>}
  {k==='EFI'&&<p>Change in Close × current reported volume, smoothed with an SMA-seeded EMA.</p>}
  {['EFI','CMF','MFI','EOM','TMF','VROC'].includes(k)&&num('length','Length')}
  {k==='VO'&&<>{num('fast','Fast period')}{num('slow','Slow period',2)}<label>Volume average<select aria-label="Volume average" value={draft.volume_ma??'ema'} onChange={e=>set('volume_ma',e.target.value)}><option value="ema">EMA (SMA seed)</option><option value="sma">SMA</option></select></label><label>Oscillator units<select aria-label="Volume oscillator units" value={draft.volume_osc_mode??'percent'} onChange={e=>set('volume_osc_mode',e.target.value)}><option value="percent">Percent of slow average</option><option value="absolute">Absolute provider volume units</option></select></label></>}

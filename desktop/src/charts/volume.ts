@@ -2,9 +2,9 @@
 import type {Candle,IndicatorConfig,MarketMetadata} from '../types';
 import type {Study} from './indicators';
 type N=number|null;
-export const volumeNames={OBV:'On-Balance Volume',CMF:'Chaikin Money Flow',MFI:'Money Flow Index',ADL:'Accumulation/Distribution Line',VO:'Volume Oscillator',EOM:'Ease of Movement',NVI:'Negative Volume Index',PVI:'Positive Volume Index',PVT:'Price Volume Trend',TMF:'Twiggs Money Flow',VROC:'Volume Rate of Change',EFI:'Elder Force Index'};
+export const volumeNames={OBV:'On-Balance Volume',CMF:'Chaikin Money Flow',MFI:'Money Flow Index',ADL:'Accumulation/Distribution Line',VO:'Volume Oscillator',EOM:'Ease of Movement',NVI:'Negative Volume Index',PVI:'Positive Volume Index',PVT:'Price Volume Trend',TMF:'Twiggs Money Flow',VROC:'Volume Rate of Change',EFI:'Elder Force Index',NETVOL:'Net Volume'};
 export const isVolume=(k:string):k is keyof typeof volumeNames=>k in volumeNames;
-export const volumeDefaults:Partial<Record<keyof typeof volumeNames,Partial<IndicatorConfig>>>={EFI:{color:'#f44336',length:13},CMF:{length:20},MFI:{length:14,source:'HLC3'},VO:{fast:5,slow:10},EOM:{length:14},TMF:{length:21},VROC:{length:12}};
+export const volumeDefaults:Partial<Record<keyof typeof volumeNames,Partial<IndicatorConfig>>>={NETVOL:{color:'#2196f3'},EFI:{color:'#f44336',length:13},CMF:{length:20},MFI:{length:14,source:'HLC3'},VO:{fast:5,slow:10},EOM:{length:14},TMF:{length:21},VROC:{length:12}};
 export const volumeLevels:Record<string,number[]>={EFI:[0],CMF:[0],MFI:[20,80],VO:[0],EOM:[0],TMF:[0],VROC:[0]};
 export interface VolumeContext {volume_unit?:string;zero_volume_is_missing?:boolean}
 export function volumeContext(m:Partial<MarketMetadata>&{kind?:string}):VolumeContext{return {volume_unit:m.provider==='hyperliquid'?`${m.base_asset||'native base asset'} base units`:['equity','etf','fund'].includes(m.kind??'')?'shares (provider reported)':m.kind==='future'?'futures volume (provider units unconfirmed)':m.kind==='forex'?'FX volume (provider units unconfirmed)':m.kind==='index'?'index volume (provider units unconfirmed)':'provider volume units (unspecified)',zero_volume_is_missing:['forex','index'].includes(m.kind??'')};}
@@ -53,7 +53,12 @@ export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContex
   const r=rows[i],old=rows[i-1],ok=volumeGood(r,ctx),prior=volumeGood(old,ctx),v=ok?r.volume!:null,x=price(r),p=price(old);let value:N=null;
   if(!ok)state.invalidSeen=true;
   const flow=(trueRange=false):N=>{if(!ok||trueRange&&!prior)return null;const hi=trueRange?Math.max(r.high,old.close):r.high,lo=trueRange?Math.min(r.low,old.close):r.low;return hi===lo?0:((r.close-lo)-(hi-r.close))/(hi-lo)*v!;};
-  if(k==='EFI'){
+  if(k==='NETVOL'){
+   if(ok && (!i||validPrices(old))){
+     if(!i || !v || r.close===old.close)value=0;
+     else value=r.close>old.close?v:-v;
+   }
+  }else if(k==='EFI'){
    const force=ok && validPrices(old)?rawForce(r.close,old.close,v!):null;
    value=forceAverage(state.smooth.force??(state.smooth.force={seed:[],last:null}),force,n);
   }else if(['OBV','ADL','NVI','PVI','PVT'].includes(k)){
@@ -73,6 +78,6 @@ export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContex
   values[i]=value!==null&&finite(value)?value:null;
  }return {values,state,beforeLast};
 }
-export function volumeStudies(rows:Candle[],c:IndicatorConfig,values:N[],ctx:VolumeContext={}):Study[]{const o=c.line_options?.[c.kind]??{};if(o.visible===false)return [];return [{id:c.id,name:c.kind,pane:'e3a:'+c.id,histogram:false,linear_scale:true,units:volumeUnits(c,ctx),color:o.color??c.color,width:o.width??c.width,style:o.style??c.style,opacity:o.opacity??c.opacity??1,levels:c.reference_levels??volumeLevels[c.kind]??[],points:rows.map((r,i)=>({time:r.time,value:values[i]}))}];}
+export function volumeStudies(rows:Candle[],c:IndicatorConfig,values:N[],ctx:VolumeContext={}):Study[]{const o=c.line_options?.[c.kind]??{};if(o.visible===false)return [];return [{id:c.id,name:c.kind,pane:'e3a:'+c.id,histogram:c.kind==='NETVOL',linear_scale:true,units:volumeUnits(c,ctx),color:o.color??c.color,width:o.width??c.width,style:o.style??c.style,opacity:o.opacity??c.opacity??1,levels:c.reference_levels??volumeLevels[c.kind]??[],points:rows.map((r,i)=>({time:r.time,value:values[i]}))}];}
 export function volumeWarning(rows:Candle[],c:IndicatorConfig,ctx:VolumeContext={}){return rows.some(r=>!volumeGood(r,ctx))?`${c.id}: Missing/invalid volume or OHLC; unknown volume is not zero. Cumulative studies remain unavailable after an unknown contribution; rolling studies require complete windows.`:`${c.id}: Volume study unavailable: insufficient history or undefined denominator/return.`;}
-export const volumeAliases:Record<string,string[]>={ADL:['A/D','AD','Accumulation Distribution'],VO:['PVO','Percentage Volume Oscillator'],EOM:['EMV'],PVT:['VPT','Volume Price Trend'],TMF:['Twiggs']};
+export const volumeAliases:Record<string,string[]>={NETVOL:['Signed Volume'],ADL:['A/D','AD','Accumulation Distribution'],VO:['PVO','Percentage Volume Oscillator'],EOM:['EMV'],PVT:['VPT','Volume Price Trend'],TMF:['Twiggs']};
