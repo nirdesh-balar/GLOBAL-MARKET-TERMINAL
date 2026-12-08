@@ -4,17 +4,37 @@
 import type {Candle,IndicatorConfig,Timeframe} from '../types';
 import type {Study} from './indicators';
 type N=number|null;
-export const momentumNames={STOCH:'Stochastic Oscillator',CCI:'Commodity Channel Index',ROC:'Rate of Change',AO:'Awesome Oscillator',MOM:'Momentum',WILLR:'Williams %R',ULTOSC:'Ultimate Oscillator',TSI:'True Strength Index',FISHER:'Fisher Transform',PPO:'Percentage Price Oscillator',KST:'Know Sure Thing',COPPOCK:'Coppock Curve',CKS:'Chande Kroll Stop',KC:'Keltner Channels',DC:'Donchian Channels',STDDEV:'Standard Deviation',HV:'Historical Volatility',CHAIKIN_VOL:'Chaikin Volatility',CHOP:'Choppiness Index',MASS:'Mass Index',BOP:'Balance of Power'};
+export const momentumNames={STOCH:'Stochastic Oscillator',CCI:'Commodity Channel Index',ROC:'Rate of Change',AO:'Awesome Oscillator',MOM:'Momentum',WILLR:'Williams %R',ULTOSC:'Ultimate Oscillator',TSI:'True Strength Index',FISHER:'Fisher Transform',PPO:'Percentage Price Oscillator',KST:'Know Sure Thing',COPPOCK:'Coppock Curve',CKS:'Chande Kroll Stop',KC:'Keltner Channels',DC:'Donchian Channels',STDDEV:'Standard Deviation',HV:'Historical Volatility',CHAIKIN_VOL:'Chaikin Volatility',CHOP:'Choppiness Index',MASS:'Mass Index',BOP:'Balance of Power',BBP:'Bollinger Bands %B'};
 export const isMomentum=(k:string):k is keyof typeof momentumNames=>k in momentumNames;
 export const e2Overlays=['CKS','KC','DC'];
-export const e2Defaults:Partial<Record<keyof typeof momentumNames,Partial<IndicatorConfig>>>={BOP:{color:'#ff5252'},STOCH:{stoch_period:14,k:3,d:3},CCI:{length:20,source:'HLC3'},ROC:{length:9},AO:{fast:5,slow:34,source:'HL2'},MOM:{length:10},WILLR:{length:14},TSI:{fast:13,slow:25,signal:13},FISHER:{length:9,source:'HL2'},PPO:{fast:12,slow:26,signal:9},COPPOCK:{fast:11,slow:14,length:10},CKS:{length:10,period:10,multiplier:1,stop_period:9},KC:{length:20,period:10,multiplier:2},DC:{length:20},STDDEV:{length:20},HV:{length:20,sample:true},CHAIKIN_VOL:{length:10,period:10},CHOP:{length:14},MASS:{length:25,period:9}};
-export const e2Levels:Record<string,number[]>={BOP:[0],STOCH:[20,80],CCI:[-100,0,100],ROC:[0],AO:[0],MOM:[0],WILLR:[-80,-20],ULTOSC:[30,70],TSI:[-25,0,25],FISHER:[-1.5,0,1.5],PPO:[0],KST:[0],COPPOCK:[0],CHAIKIN_VOL:[0],CHOP:[38.2,61.8],MASS:[26.5,27]};
+export const e2Defaults:Partial<Record<keyof typeof momentumNames,Partial<IndicatorConfig>>>={BBP:{color:'#2962ff',percent_band:{visible:true,color:'#2962ff',opacity:.1}},BOP:{color:'#ff5252'},STOCH:{stoch_period:14,k:3,d:3},CCI:{length:20,source:'HLC3'},ROC:{length:9},AO:{fast:5,slow:34,source:'HL2'},MOM:{length:10},WILLR:{length:14},TSI:{fast:13,slow:25,signal:13},FISHER:{length:9,source:'HL2'},PPO:{fast:12,slow:26,signal:9},COPPOCK:{fast:11,slow:14,length:10},CKS:{length:10,period:10,multiplier:1,stop_period:9},KC:{length:20,period:10,multiplier:2},DC:{length:20},STDDEV:{length:20},HV:{length:20,sample:true},CHAIKIN_VOL:{length:10,period:10},CHOP:{length:14},MASS:{length:25,period:9}};
+export const e2Levels:Record<string,number[]>={BBP:[0,.5,1],BOP:[0],STOCH:[20,80],CCI:[-100,0,100],ROC:[0],AO:[0],MOM:[0],WILLR:[-80,-20],ULTOSC:[30,70],TSI:[-25,0,25],FISHER:[-1.5,0,1.5],PPO:[0],KST:[0],COPPOCK:[0],CHAIKIN_VOL:[0],CHOP:[38.2,61.8],MASS:[26.5,27]};
 export interface E2State {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;fisher?:{x:number;last:number;ready:boolean}}
 export interface E2Field {name:string;values:N[];histogram:boolean}
 const fresh=():E2State=>({smooth:{},windows:{}});
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const valid=(r:Candle|undefined):r is Candle=>!!r&&['open','high','low','close'].every(k=>finite(r[k as 'open']))&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high);
 const get=(r:Candle|undefined,c:IndicatorConfig):N=>!valid(r)?null:c.source==='HL2'?(r.high+r.low)/2:c.source==='HLC3'?(r.high+r.low+r.close)/3:c.source==='OHLC4'?(r.open+r.high+r.low+r.close)/4:r[c.source];
+// Translate before scaling to retain small representable changes at a large offset.
+function percentB(values:number[], deviation:number):N {
+  const origin=values[0];
+  let offsets=values.map(value=>value-origin);
+  if(offsets.some(value=>!Number.isFinite(value)))offsets=values.map(value=>value/2-origin/2);
+  const scale=Math.max(...offsets.map(Math.abs));
+  if(scale===0)return null;
+  const normalized=offsets.map(value=>value/scale);
+  const center=mean(normalized);
+  const sigma=Math.sqrt(mean(normalized.map(value=>(value-center)**2)));
+  const result=.5+((normalized[normalized.length-1]-center)/sigma)*.5/deviation;
+  return Number.isFinite(result)?result:null;
+}
+function percentSource(row:Candle,config:IndicatorConfig):N {
+  const value=get(row,config);
+  if(value===null||Number.isFinite(value))return value;
+  const components=config.source==='HL2'?[row.high,row.low]:config.source==='HLC3'?[row.high,row.low,row.close]:[row.open,row.high,row.low,row.close];
+  const scale=Math.max(...components.map(Math.abs));
+  return mean(components.map(price=>price/scale))*scale;
+}
 function balanceOfPower(row:Candle):N {
   let span = row.high - row.low;
   if (span === 0) return null;
@@ -49,6 +69,10 @@ export function momentumCalculate(rows:Candle[],c:IndicatorConfig,interval:Timef
    if(kind==='DC'){put('Donchian upper',i,a?.hi??null);put('Donchian middle',i,a?(a.hi+a.lo)/2:null);put('Donchian lower',i,a?.lo??null);}
    else {const raw=x===null||!a||a.hi===a.lo?null:kind==='STOCH'?100*(x-a.lo)/(a.hi-a.lo):-100*(a.hi-x)/(a.hi-a.lo);if(kind==='WILLR')put('Williams %R',i,raw);else{const k=avg('k',raw,c.k);put('Stochastic %K',i,k);put('Stochastic %D',i,avg('d',k,c.d));}}
   }else if(kind==='CCI'){const a=xs(i,n),m=a?mean(a):0;put('CCI',i,a?ratio(a.at(-1)!-m,a.reduce((s,v)=>s+Math.abs(v-m),0)/n,1/.015):null);}
+  else if(kind==='BBP'){
+   const values=queue('percentB',percentSource(r,c),n);
+   put(momentumNames.BBP,i,values?percentB(values,c.deviation):null);
+  }
   else if(kind==='BOP'){
    put(momentumNames.BOP,i,valid(r)?balanceOfPower(r):null);
   }
@@ -75,5 +99,6 @@ export function momentumStudies(rows:Candle[],c:IndicatorConfig,fields:E2Field[]
  const out:Study[]=[],overlay=e2Overlays.includes(c.kind);
  for(const f of fields){const o=c.line_options?.[f.name]??{};if(o.visible===false)continue;const name=f.name,color=name.endsWith('upper')?c.upper_color:name.endsWith('lower')?c.lower_color:name==='CKS long stop'?c.up_color:name==='CKS short stop'?c.down_color:name.endsWith('signal')||name.endsWith('%D')||name.endsWith('trigger')?c.signal_color:f.histogram?c.up_color:c.color;
  out.push({id:c.id,name,pane:overlay?'main':'e2:'+c.id,histogram:f.histogram,linear_scale:!overlay,vector:overlay,color:o.color??color,down_color:f.histogram?c.down_color:undefined,width:o.width??c.width,style:o.style??c.style,opacity:o.opacity??c.opacity??1,points:rows.map((r,i)=>({time:r.time,value:f.values[i]})),levels:out.length?[]:c.reference_levels??e2Levels[c.kind]??[]});}
+ if(c.kind==='BBP' && c.percent_band?.visible && out[0])out[0].fixedBand={color:c.percent_band.color,opacity:c.percent_band.opacity};
  const upper=out.find(s=>s.name.endsWith('upper')),lower=out.find(s=>s.name.endsWith('lower'));if(upper&&lower)upper.cloud={peer:lower.points,up:c.upper_color,down:c.lower_color,opacity:c.cloud_opacity??.16};return out;
 }

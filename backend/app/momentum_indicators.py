@@ -3,15 +3,29 @@ No transport, signals or persistence. Existing SMA/WMA/EMA/Wilder helpers are re
 """
 import math
 from .indicators import rolling,smooth,source
-KINDS=('STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','BOP')
+KINDS=('STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','BOP','BBP')
 OVERLAYS=('CKS','KC','DC')
-NAMES=dict(zip(KINDS,('Stochastic Oscillator','Commodity Channel Index','Rate of Change','Awesome Oscillator','Momentum','Williams %R','Ultimate Oscillator','True Strength Index','Fisher Transform','Percentage Price Oscillator','Know Sure Thing','Coppock Curve','Chande Kroll Stop','Keltner Channels','Donchian Channels','Standard Deviation','Historical Volatility','Chaikin Volatility','Choppiness Index','Mass Index','Balance of Power')))
-DEFAULTS={'BOP':dict(color='#ff5252'),'STOCH':dict(stoch_period=14,k=3,d=3),'CCI':dict(length=20,source='HLC3'),'ROC':dict(length=9),'AO':dict(fast=5,slow=34,source='HL2'),'MOM':dict(length=10),'WILLR':dict(length=14),'ULTOSC':{},'TSI':dict(fast=13,slow=25,signal=13),'FISHER':dict(length=9,source='HL2'),'PPO':dict(fast=12,slow=26,signal=9),'KST':{},'COPPOCK':dict(fast=11,slow=14,length=10),'CKS':dict(length=10,period=10,multiplier=1,stop_period=9),'KC':dict(length=20,period=10,multiplier=2),'DC':dict(length=20),'STDDEV':dict(length=20),'HV':dict(length=20,sample=True),'CHAIKIN_VOL':dict(length=10,period=10),'CHOP':dict(length=14),'MASS':dict(length=25,period=9)}
-LEVELS={'BOP':[0],'STOCH':[20,80],'CCI':[-100,0,100],'ROC':[0],'AO':[0],'MOM':[0],'WILLR':[-80,-20],'ULTOSC':[30,70],'TSI':[-25,0,25],'FISHER':[-1.5,0,1.5],'PPO':[0],'KST':[0],'COPPOCK':[0],'CHAIKIN_VOL':[0],'CHOP':[38.2,61.8],'MASS':[26.5,27]}
+NAMES=dict(zip(KINDS,('Stochastic Oscillator','Commodity Channel Index','Rate of Change','Awesome Oscillator','Momentum','Williams %R','Ultimate Oscillator','True Strength Index','Fisher Transform','Percentage Price Oscillator','Know Sure Thing','Coppock Curve','Chande Kroll Stop','Keltner Channels','Donchian Channels','Standard Deviation','Historical Volatility','Chaikin Volatility','Choppiness Index','Mass Index','Balance of Power','Bollinger Bands %B')))
+DEFAULTS={'BBP':dict(color='#2962ff'),'BOP':dict(color='#ff5252'),'STOCH':dict(stoch_period=14,k=3,d=3),'CCI':dict(length=20,source='HLC3'),'ROC':dict(length=9),'AO':dict(fast=5,slow=34,source='HL2'),'MOM':dict(length=10),'WILLR':dict(length=14),'ULTOSC':{},'TSI':dict(fast=13,slow=25,signal=13),'FISHER':dict(length=9,source='HL2'),'PPO':dict(fast=12,slow=26,signal=9),'KST':{},'COPPOCK':dict(fast=11,slow=14,length=10),'CKS':dict(length=10,period=10,multiplier=1,stop_period=9),'KC':dict(length=20,period=10,multiplier=2),'DC':dict(length=20),'STDDEV':dict(length=20),'HV':dict(length=20,sample=True),'CHAIKIN_VOL':dict(length=10,period=10),'CHOP':dict(length=14),'MASS':dict(length=25,period=9)}
+LEVELS={'BBP':[0,.5,1],'BOP':[0],'STOCH':[20,80],'CCI':[-100,0,100],'ROC':[0],'AO':[0],'MOM':[0],'WILLR':[-80,-20],'ULTOSC':[30,70],'TSI':[-25,0,25],'FISHER':[-1.5,0,1.5],'PPO':[0],'KST':[0],'COPPOCK':[0],'CHAIKIN_VOL':[0],'CHOP':[38.2,61.8],'MASS':[26.5,27]}
 
 def valid(r):
     return all(isinstance(r.get(k),(float,int)) and not isinstance(r[k],bool) and math.isfinite(r[k]) for k in ('open','high','low','close')) and r['high']>=max(r['open'],r['close'],r['low']) and r['low']<=min(r['open'],r['close'],r['high'])
 def ratio(a,b,factor=1):return None if a is None or b is None or b==0 else factor*a/b
+
+def percent_b(window, multiplier):
+    origin = window[0]
+    offsets = [value - origin for value in window]
+    if any(not math.isfinite(value) for value in offsets):
+        offsets = [value / 2 - origin / 2 for value in window]
+    scale = max(map(abs, offsets))
+    if scale == 0:
+        return None
+    normalized = [offset / scale for offset in offsets]
+    center = math.fsum(normalized) / len(window)
+    sigma = math.sqrt(math.fsum((value - center)**2 for value in normalized) / len(window))
+    return .5 + ((normalized[-1] - center) / sigma) * .5 / multiplier
+
 
 def balance_of_power(row):
     span = row['high'] - row['low']
@@ -58,6 +72,14 @@ def calculate_momentum(rows,c,interval='1d'):
             if not w:values.append(None);continue
             mean=sum(w)/n;dev=sum(abs(v-mean) for v in w)/n;values.append(ratio(w[-1]-mean,dev,.015**-1))
         add('CCI',values)
+    elif kind=='BBP':
+        for i, value in enumerate(x):
+            if value is not None and not math.isfinite(value):
+                keys = {'HL2': ('high','low'), 'HLC3': ('high','low','close'), 'OHLC4': ('open','high','low','close')}[c['source']]
+                prices = [rows[i][key] for key in keys]
+                scale = max(map(abs, prices))
+                x[i] = math.fsum(price / scale for price in prices) / len(prices) * scale
+        add(NAMES[kind], [percent_b(w, c['deviation']) if w else None for w in windows(x,n)])
     elif kind=='BOP':
         add(NAMES[kind], [balance_of_power(r) if good else None
                           for r, good in zip(rows, ok)])
@@ -120,5 +142,7 @@ def momentum_studies(rows,c,interval='1d'):
         color=c['upper_color'] if name.endswith('upper') else c['lower_color'] if name.endswith('lower') else c['up_color'] if name=='CKS long stop' else c['down_color'] if name=='CKS short stop' else c['signal_color'] if name.endswith('signal') or name.endswith('%D') or name.endswith('trigger') else c['up_color'] if f['histogram'] else c['color']
         out.append(dict(id=c['id'],name=name,pane='main' if overlay else 'e2:'+c['id'],histogram=f['histogram'],linear_scale=not overlay,vector=overlay,color=o.get('color') or color,down_color=c['down_color'] if f['histogram'] else None,width=o.get('width') or c['width'],style=o.get('style') if o.get('style') is not None else c['style'],opacity=o.get('opacity') if o.get('opacity') is not None else c['opacity'],points=[dict(time=r['time'],value=v) for r,v in zip(rows,f['values'])],levels=(c['reference_levels'] if c['reference_levels'] is not None else LEVELS.get(c['kind'],[])) if not out else []))
     upper=next((s for s in out if s['name'].endswith('upper')),None);lower=next((s for s in out if s['name'].endswith('lower')),None)
+    if c['kind']=='BBP' and out and c['percent_band']['visible']:
+        out[0]['fixedBand']={key:c['percent_band'][key] for key in ('color','opacity')}
     if upper and lower:upper['cloud']=dict(peer=lower['points'],up=c['upper_color'],down=c['lower_color'],opacity=c['cloud_opacity'])
     return out

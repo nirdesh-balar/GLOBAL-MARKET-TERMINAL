@@ -33,7 +33,7 @@ def test_independent_references(kind,mode):
  assert set(actual)==set(expected)
  for name,a in actual.items():equal(a,expected[name])
 
-FIRST={'BOP':0,'STOCH':15,'CCI':19,'ROC':9,'AO':33,'MOM':10,'WILLR':13,'ULTOSC':28,'TSI':37,'FISHER':8,'PPO':25,'KST':44,'COPPOCK':23,'CKS':17,'KC':19,'DC':19,'STDDEV':19,'HV':20,'CHAIKIN_VOL':19,'CHOP':13,'MASS':40}
+FIRST={'BBP':19,'BOP':0,'STOCH':15,'CCI':19,'ROC':9,'AO':33,'MOM':10,'WILLR':13,'ULTOSC':28,'TSI':37,'FISHER':8,'PPO':25,'KST':44,'COPPOCK':23,'CKS':17,'KC':19,'DC':19,'STDDEV':19,'HV':20,'CHAIKIN_VOL':19,'CHOP':13,'MASS':40}
 @pytest.mark.parametrize('kind',KINDS)
 def test_exact_warmup_and_short_history(kind):
  c=config(kind);a=next(iter(arrays(rows(),c).values()));first=next(i for i,v in enumerate(a) if v is not None);assert first==FIRST[kind]
@@ -146,3 +146,19 @@ def test_bop_reference_levels_round_trip(settings, expected):
     restored = IndicatorConfig.model_validate_json(indicator.model_dump_json())
     study, = momentum_studies(rows(2), restored.model_dump())
     assert study['levels'] == expected
+
+@pytest.mark.parametrize(('prices','multiplier','expected'), [
+    ([10,14],1,1), ([14,10],1,0), ([10,14],2,.75), ([10,14,12],2,.5),
+    ([100,100,100],2,None), ([1,1,4],1,.5+1/math.sqrt(2)),
+    ([4,4,1],1,.5-1/math.sqrt(2)), ([10],2,None),
+    ([1.0,math.nextafter(1.0,2)],.5,1.5), ([5e-324,1e-323],1,1),
+    ([-sys.float_info.max,sys.float_info.max],2,.75), ([1.0]*499+[2.0],2,.5+math.sqrt(499)/4),
+])
+def test_percent_b_analytical(prices,multiplier,expected):
+    bars=[dict(time=i+1,open=x,high=x,low=x,close=x,volume=None) for i,x in enumerate(prices)]
+    values=arrays(bars,config('BBP',length=len(bars),deviation=multiplier))['Bollinger Bands %B']
+    assert values[:-1]==[None]*(len(bars)-1)
+    if expected is None:
+        assert values[-1] is None
+    else:
+        assert values[-1]==pytest.approx(expected,abs=1e-13)

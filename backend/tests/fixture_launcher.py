@@ -103,6 +103,12 @@ if __name__=='__main__':
   from app.markets import samples,entry
   saved=restore_workspace(app.state.db,app.state.registry)
   next(w for w in saved['watchlists'] if w['id']=='crypto')['items']=[entry(r) for r in samples() if r['kind']=='crypto']
+  if os.environ.get('IMT_B4_UI') == '1':
+   # Open the study fixture directly. Do not enqueue unrelated default symbols
+   # and daily history before the scenario's first 15-minute history request.
+   bank = next(item for group in saved['watchlists'] for item in group['items'] if item['symbol'] == 'ICICIBANK-EQ')
+   saved['layout'] = 1
+   saved['panes'][0].update(bank, timeframe='15m')
   app.state.db.put('workspace',saved)
  if os.environ.get('IMT_E3B_UI')=='1':
   app.state.discovery.remote=lambda q:[dict(symbol='^INDIAVIX',longname='INDIA VIX · controlled fixture',exchange='NSI',quoteType='INDEX',currency='INR')] if 'vix' in q.casefold() else []
