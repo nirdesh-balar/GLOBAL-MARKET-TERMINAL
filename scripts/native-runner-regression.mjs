@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { officialEvidence, suiteSelection } from './verify-macos.mjs';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -162,6 +165,54 @@ try {
       signals,force:result.forcedCleanup,remaining:result.remaining_owned.length});
     await rm(result.sessionRoot,{recursive:true,force:true});
   }
+
+  const official = ['terminal-ui.mjs','screener-stage5-ui.mjs'];
+  assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);
+  const math = suiteSelection(['--math'], true).selected;
+  const ui = suiteSelection(['--ui'], true).selected;
+  assert.deepEqual([math.length, ui.length], [37, 58]);
+  assert.deepEqual(suiteSelection([], true).selected, [...math, ...ui]);
+  for (const script of official) assert.equal(ui.filter(item => item === script).length, 1);
+  for (const option of ['--math','--ui','--resume','--rerun=terminal-ui.mjs','--cleanup-focused','terminal-ui.mjs']) {
+    assert.throws(() => suiteSelection(['--official-ui',option], false));
+  }
+  for (const option of ['--resume','--rerun=','--cleanup-focused','terminal-ui.mjs']) {
+    assert.throws(() => suiteSelection([option], true));
+  }
+  const cli = fileURLToPath(new URL('./verify-macos.mjs', import.meta.url));
+  for (const config of [{GMT_OFFICIAL_TEST_DIRECTORY:''}, {GMT_OFFICIAL_TEST_DIRECTORY:root,GMT_SYNTHETIC_DIRECTORY:'1'}]) {
+    const rejected = spawnSync(process.execPath, [cli,'--official-ui'], {cwd:root, encoding:'utf8',
+      env:{...process.env,IMT_OFFLINE:'1',GMT_SYNTHETIC_DIRECTORY:'',...config}});
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /requires isolated offline official inputs/);
+  }
+
+  const script = official[0], run = randomUUID(), profile = join(root, 'evidence');
+  await mkdir(profile);
+  const lock = join(profile, '.imt-test-owner.json');
+  const pipe = {end:true,close:true}, exited = {code:0,signal:null};
+  const row = {script, elapsed_ms:100, sessionRoot:root, exit_code:0, forcedCleanup:false,
+    pipes:{stdout:pipe,stderr:pipe}, childExit:exited,childClose:exited,remaining_owned:[],ambiguous_processes:[]};
+  const events = [randomUUID(), randomUUID()].flatMap(id =>
+    ['launch-reserved','launch-process','launch-verified','cleanup-start','cleanup-complete'].map((event, i) =>
+      ({event,id,script,profile,lock,executable:'fixture',pid:123,at:i})));
+  const assess = (checkpoints, overrides = {}) => officialEvidence({...row,...overrides}, checkpoints, run, new Set());
+  assert.equal((await assess(events)).acceptance, 'PASS');
+  for (const checkpoints of [[], events.slice(0,5), events.slice(1), events.slice(0,-1),
+    events.filter(e => e.event !== 'launch-verified'), [...events,events[0]],
+    [...events.slice(0,-1),{...events.at(-1),id:randomUUID()}],
+    [...events.slice(0,-1),{...events.at(-1),at:30000}]]) {
+    assert.equal((await assess(checkpoints)).acceptance, 'FAIL');
+  }
+  for (const overrides of [{childExit:{code:7}}, {childClose:null}, {pipes:{}}, {forcedCleanup:true},
+    {remaining_owned:[{}]}, {ambiguous_processes:[{}]}, {remaining_owned:undefined}]) {
+    assert.equal((await assess(events, overrides)).acceptance, 'FAIL');
+  }
+  const unknown = await assess(events, {failure:{kind:'process-inspection-unavailable'}});
+  assert.deepEqual([unknown.acceptance, unknown.remaining_owned, unknown.ambiguous], ['FAIL',null,null]);
+  await writeFile(lock, 'fixture');
+  assert.equal((await assess(events)).acceptance, 'FAIL');
+  console.log('PASS official native selection, input restrictions and fail-closed lifecycle evidence');
 
   const original={pid:101,start:'old',group:10,executable:'/tmp/test',state:'S'};
   const members=new Set([101]);

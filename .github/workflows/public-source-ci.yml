@@ -73,8 +73,8 @@ jobs:
       - run: npm ci
       - run: npm exec --no -- install-electron
       - run: npm run build
-      - run: caffeinate -di node scripts/terminal-ui.mjs
-      - run: caffeinate -di node scripts/screener-stage5-ui.mjs
+      - name: Verify official NSE native UI and cleanup
+        run: caffeinate -di npm run test:macos -- --official-ui
 
   source:
     needs: [deterministic, official-nse]
