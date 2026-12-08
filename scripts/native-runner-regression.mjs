@@ -170,7 +170,7 @@ try {
   assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);
   const math = suiteSelection(['--math'], true).selected;
   const ui = suiteSelection(['--ui'], true).selected;
-  assert.deepEqual([math.length, ui.length], [37, 58]);
+  assert.deepEqual([math.length, ui.length], [37, 59]);
   assert.deepEqual(suiteSelection([], true).selected, [...math, ...ui]);
   for (const script of official) assert.equal(ui.filter(item => item === script).length, 1);
   for (const option of ['--math','--ui','--resume','--rerun=terminal-ui.mjs','--cleanup-focused','terminal-ui.mjs']) {

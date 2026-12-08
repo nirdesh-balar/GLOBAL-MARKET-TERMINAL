@@ -32,7 +32,7 @@ try{
   await expect(canvas()).toHaveAttribute('data-history-interval','15m',{timeout:30000});
   await button('Indicators').click();
   const names=await page.locator('.study-catalog-entry button:first-child').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')));
-  assert.equal(new Set(names).size,72);
+  assert.equal(new Set(names).size,75);
   for(const add of names){
     const name=add.slice(4), volume=name==='Volume';
     await button(add).click();await manage().click();
@@ -48,7 +48,7 @@ try{
     const controls=await dialog().getByRole('tabpanel').locator('input,select').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')??n.labels?.[0]?.textContent?.trim()));
     for(const label of plots.filter(Boolean)){
       const output=label.slice(5);
-      const histogram=['Histogram','PPO histogram','Awesome Oscillator'].includes(output);
+      const histogram=['Histogram','PPO histogram','Awesome Oscillator','NETVOL'].includes(output);
       const marker=['SAR','Break above','Break below'].includes(output);
       await expect(dialog().getByLabel(output+' width',{exact:true})).toHaveCount(histogram?0:1);
       await expect(dialog().getByLabel(output+' style',{exact:true})).toHaveCount(histogram||marker?0:1);
@@ -139,7 +139,7 @@ try{
   await button('Close indicators').click();await shot('vwap-three-chart');
   assert.equal(await canvas().getAttribute('data-chart-creations'),creations);
   const after=await status();for(const key of ['provider_requests','history_requests'])assert.equal(after[key],before[key],key);
-  assert.deepEqual(errors,[]);console.log('PASS 72 entries, cancellation, defaults, presentation, visibility and restart');
+  assert.deepEqual(errors,[]);console.log('PASS 75 entries, cancellation, defaults, presentation, visibility and restart');
 } catch(error){if(page&&!page.isClosed())await shot('failure');throw error}
 finally{
   await writeFile(join(output,'coverage.json'),JSON.stringify({inventory,errors},null,2));

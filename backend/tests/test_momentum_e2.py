@@ -162,3 +162,20 @@ def test_percent_b_analytical(prices,multiplier,expected):
         assert values[-1] is None
     else:
         assert values[-1]==pytest.approx(expected,abs=1e-13)
+
+
+def test_full_catalogue_defaults_and_favorites_roundtrip(tmp_path):
+    from typing import get_args
+    from app.models import IndicatorKind
+    from app.database import Database
+    from app.main import restore_workspace
+    db=Database(tmp_path/'workspace.sqlite3')
+    saved=restore_workspace(db)
+    kinds=list(get_args(IndicatorKind))
+    assert len(kinds)==len(set(kinds))==74
+    saved['study_library']={'favorites':[*kinds,'VOLUME'],'recent':['EFI','NETVOL','BBP']}
+    saved['indicator_defaults']={kind:IndicatorConfig(kind=kind,id='template').model_dump(exclude={'id','kind'}) for kind in kinds}
+    db.put('workspace',Workspace.model_validate(saved).model_dump(mode='json'))
+    reopened=restore_workspace(Database(db.path))
+    assert reopened['study_library']==saved['study_library']
+    assert reopened['indicator_defaults']==saved['indicator_defaults']

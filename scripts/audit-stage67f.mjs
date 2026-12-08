@@ -25,7 +25,7 @@ const backend=JSON.parse(python.stdout);
 assert.deepEqual(backend.kinds,indicatorCatalog.map(c=>c.kind));
 assert.equal(backend.conditions,59);
 await writeFile('test-results/stage67f-registry-audit.json',JSON.stringify({
-  indicators:71,new_indicators:2,drawings:86,new_drawing_tools:0,screener_conditions:59,
+  indicators:74,new_indicators:3,drawings:86,new_drawing_tools:0,screener_conditions:59,
   all69_ordered_entries_unchanged:true,registry:indicatorCatalog,
 },null,2));
 console.log('PASS original 69 catalogue entries plus Envelope and Balance of Power, 86 drawing tools and 59 screener conditions.');

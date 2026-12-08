@@ -1,0 +1,69 @@
+// Hand-derived vectors and binary64 boundary cases shared by the two mandatory runners.
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+
+export function verifyB4Cases(kinds, calculate, defaults, python){
+  const m=Number.MAX_VALUE,t=Number.MIN_VALUE,flat=(x)=>[x,x,x,x];
+  const cases=[];
+  function add(kind,closes,volumes,settings,expected,ctx={}){
+    if(kinds.includes(kind))cases.push({kind,settings,ctx,expected,rows:closes.map((c,i)=>{
+      const [open,high,low,close]=Array.isArray(c)?c:flat(c);
+      return {time:i+1,open,high,low,close,volume:volumes[i]??null};
+    })});
+  }
+  for(const [p,n,d,last] of [[[10,14],2,1,1],[[14,10],2,1,0],[[10,14],2,2,.75],[[10,14,12],3,2,.5],
+    [[1,1,4],3,1,.5+Math.SQRT1_2],[[4,4,1],3,1,.5-Math.SQRT1_2],[[1,1+Number.EPSILON],2,.5,1.5],
+    [[t,2*t],2,1,1],[[-m,m],2,1,1],[[1,1],2,2,null],[[1],1,2,null],[Array(499).fill(0).concat(1),500,2,.5+Math.sqrt(499)/4]]){
+    add('BBP',p,[],{length:n,deviation:d},Array(p.length-1).fill(null).concat(last));
+  }
+  for(const source of ['open','high','low','close','HL2','HLC3','OHLC4']){
+    add('BBP',[[5,10,1,3],[6,12,2,4]],[],{length:2,source},[null,.75]);
+    add('BBP',[m/2,m],[],{length:2,source},[null,.75]);
+  }
+  for(const invalid of [NaN,Infinity,-Infinity,null,[20,3,0,1]]){
+    add('BBP',[1,2,invalid,3,4],[],{length:2},[null,.75,null,null,.75]);
+  }
+  for(const vol of [null,NaN,Infinity,-Infinity,-1]){
+    add('EFI',[1,2,3,4,5],[3,4,vol,2,4],{length:2},[null,null,null,null,3]);
+    add('NETVOL',[1,2,3,2],[1,vol,30,t],{},[0,null,30,-t]);
+  }
+  for(const [vol,last] of [[0,0],[.5,m],[1,null],[t,(m/2)*t*4]]){
+    add('EFI',[-m,m],[null,vol],{length:1},[null,last]);
+  }
+  add('EFI',[10,12,11,14,14],[100,5,10,4,8],{length:1},[null,10,-10,12,0]);
+  add('EFI',[10,12,11,14,14],[100,5,10,4,8],{length:2},[null,null,0,8,8/3]);
+  add('EFI',[0,1,2,3],[1,m,m,m],{length:2},[null,null,m,m]);
+  add('EFI',Array.from({length:501},(_,i)=>i),Array(501).fill(1),{length:500},Array(500).fill(null).concat(1));
+  add('NETVOL',[10,12,11,11,13,12],[100,20,30,40,50,60],{},[0,20,-30,0,50,-60]);
+  add('NETVOL',[1,1,1],[1,0,0],{},[0,null,null],{zero_volume_is_missing:true});
+  add('NETVOL',[-m,m,-m],[null,t,t],{},[null,t,-t]);
+  add('NETVOL',[0,NaN,2,3],[1,2,3,4],{},[0,null,null,4]);
+  for(const kind of kinds)add(kind,[],[],{},[]);
+  const payload=JSON.stringify(cases,(key,v)=>typeof v==='number'&&!Number.isFinite(v)?String(v):v);
+  const program=`import sys,json
+sys.path.insert(0,'backend')
+from app.indicators import IndicatorCalculator
+out=[]
+for case in json.load(sys.stdin):
+ rows=[{k:float(v) if isinstance(v,str) else v for k,v in r.items()} for r in case['rows']]
+ s,=IndicatorCalculator.calculate(rows,[dict(id='sample',kind=case['kind'],**case['settings'])],volume_context=case['ctx'])['series']
+ out.append([p['value'] for p in s['points']])
+print(json.dumps(out,allow_nan=False))`;
+  const result=spawnSync(python,['-c',program],{input:payload,encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);const py=JSON.parse(result.stdout),counts={};
+  function compare(value,want,label){
+    if(want===null||want===0||Math.abs(want)<1e-300)assert.equal(value,want,label);
+    else assert.ok(Number.isFinite(value)&&Math.abs(value-want)<=Math.abs(want)*1e-12,label+' '+value+' vs '+want);
+  }
+  for(const [i,c] of cases.entries()){
+    const study=calculate(c.rows,[{...defaults(c.kind,'sample'),...c.settings}],'1d','UTC',c.ctx).series[0];
+    const count=counts[c.kind]??=( {independent:0,finiteParity:0,unavailable:0} );
+    assert.equal(study.points.length,c.expected.length);assert.equal(py[i].length,c.expected.length);
+    for(const [j,want] of c.expected.entries()){
+      const value=study.points[j].value,label=c.kind+' case '+i+' index '+j;
+      compare(value,want,label);compare(py[i][j],want,label);compare(value,py[i][j],label);
+      count.independent+=2;if(want===null)count.unavailable++;else count.finiteParity++;
+    }
+  }
+  console.log('B4 independent fixtures',JSON.stringify(counts));
+}

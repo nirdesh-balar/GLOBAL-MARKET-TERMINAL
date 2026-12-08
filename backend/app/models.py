@@ -615,11 +615,11 @@ class GridPreferences(BaseModel):
 
 
 class StudyLibrary(BaseModel):
-    favorites:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=71)
+    favorites:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=75)
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
-    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=70, exclude_if=lambda fields: not fields)
+    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=74, exclude_if=lambda fields: not fields)
     volume_defaults: VolumeSettings | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator('indicator_defaults')
