@@ -7,7 +7,8 @@ import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
 const output='test-results/b4-indicators';
 await mkdir(output,{recursive:true});
 const profile=await mkdtemp(join(tmpdir(),'gmt-b4-'));
-const studies=[{kind:'BBP',name:'Bollinger Bands %B',color:'#2962ff',levels:[0,.5,1],type:'Line'}];
+const studies=[{kind:'BBP',name:'Bollinger Bands %B',color:'#2962ff',levels:[0,.5,1],type:'Line'},
+  {kind:'EFI',name:'Elder Force Index',color:'#f44336',levels:[0],type:'Line'}];
 let app,page;
 const errors=[], evidence={};
 const button=name=>page.getByRole('button',{name,exact:true});
@@ -57,6 +58,11 @@ try{
       await expect(field('Show middle background')).toBeChecked();await expect(field('Background color')).toHaveValue('#2962ff');
       await expect(field('Background opacity')).toHaveValue('0.1');
     }
+    if(study.kind==='EFI'){
+      await expect(field('Length')).toHaveValue('13');await expect(field('Indicator source')).toHaveCount(0);
+      await expect(field('Reference levels')).toHaveValue('0');await dialog().getByRole('tab',{name:'Style'}).click();
+      await expect(field('Line color')).toHaveValue(study.color);
+    }
     await shot(study.kind+'-style');await button('Apply settings').click();
     await button('Close indicators').click();
     const [s]=await rendered(study.color);
@@ -75,6 +81,20 @@ try{
       }
       assert.ok(Math.min(...values)<0 && Math.max(...values)>1);
       evidence.percentB={readings:values.length,min:Math.min(...values),max:Math.max(...values)};
+    }
+    if(study.kind==='EFI'){
+      const values=new Map(s.data.map(p=>[p.time,p.value]));
+      const seed=[];let last;
+      for(let i=0;i<source.length;i++){
+        const raw=i>1?(source[i].close-source[i-1].close)*(i===2?0:1000+50*i):null;
+        if(raw===null){seed.length=0;last=undefined;}
+        else if(last===undefined){seed.push(raw);if(seed.length===13)last=seed.reduce((a,b)=>a+b,0)/13;}
+        else last=raw/7+last*6/7;
+        const value=values.get(source[i].time);
+        if(last===undefined)assert.equal(value,undefined);
+        else assert.ok(Math.abs(value-last)<1e-7);
+      }
+      evidence.efi={first:s.data.find(p=>p.value!==undefined)?.time,last};
     }
     await shot(study.kind+'-pane');await button('Indicators').click();
     if(study.kind==='BBP'){

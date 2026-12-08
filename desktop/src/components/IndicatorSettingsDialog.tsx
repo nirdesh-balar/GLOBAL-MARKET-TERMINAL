@@ -23,7 +23,7 @@ export function IndicatorSettingsDialog({value,onSave,onClose}:{value:IndicatorC
  const inputs=<>
 
  {['BBP','ENVELOPE','SMA','EMA','WMA','VWMA','BB','HMA','LINREG','LSMA','DPO','KAMA','MCGINLEY','SMMA','TEMA','DEMA'].includes(kind)&&num('length','Length')}{['RSI','ATR','SUPERTREND','STOCHRSI','ADX','AROON','CMO','VORTEX'].includes(kind)&&num('period',kind==='SUPERTREND'?'ATR period':'Period',2)}
- {!['ATR','SUPERTREND','ICHIMOKU','SAR','ADX','AROON','VORTEX','ULTOSC','CKS','DC','CHAIKIN_VOL','CHOP','MASS','CMF','ADL','VO','EOM','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX','BOP'].includes(kind)&&<label>Source<select aria-label="Indicator source" value={draft.source} onChange={e=>set('source',e.target.value as PriceSource)}>{['close','open','high','low','HL2','HLC3','OHLC4'].map(s=><option key={s}>{s}</option>)}</select></label>}
+ {!['ATR','SUPERTREND','ICHIMOKU','SAR','ADX','AROON','VORTEX','ULTOSC','CKS','DC','CHAIKIN_VOL','CHOP','MASS','CMF','ADL','VO','EOM','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX','BOP','EFI'].includes(kind)&&<label>Source<select aria-label="Indicator source" value={draft.source} onChange={e=>set('source',e.target.value as PriceSource)}>{['close','open','high','low','HL2','HLC3','OHLC4'].map(s=><option key={s}>{s}</option>)}</select></label>}
  {kind==='ENVELOPE'&&<>
    <label>Percentage<input aria-label="Envelope percentage" type="number" min={0} max={100} step="any" value={Number.isFinite(envelope.percentage)?envelope.percentage:''}
      onChange={e=>set('envelope',{...envelope,percentage:e.target.valueAsNumber})}/></label>
