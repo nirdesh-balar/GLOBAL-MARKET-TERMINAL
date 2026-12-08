@@ -1,5 +1,11 @@
 # Codex development log
 
+## Module B2 · Envelope
+
+- Added one price overlay with a fixed percentage channel around an SMA or SMA-seeded EMA. The catalogue contains 70 computed indicators and one separate Volume entry.
+- Connected three independently styled lines and the channel fill to the shared settings, workspace, legend, Object Tree and Data Window.
+- Registered independent numerical and disposable Electron regressions alongside the full B1 suites. The original registry snapshot remains the oracle for the 69 prior indicators.
+
 ## Module B1 · Indicator settings and anchored VWAP bands
 
 - Added independent Python and renderer fixtures for RSI, CMO, Stochastic RSI, Historical Volatility and VWAP, including replay and correction cases.

@@ -4,7 +4,7 @@ from pydantic import BaseModel,Field,model_validator,field_validator,ConfigDict,
 from .chart_intervals import ChartInterval, LEGACY
 
 Timeframe=Literal['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y']
-IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX']
+IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX','ENVELOPE']
 Source=Literal['close','open','high','low','HL2','HLC3','OHLC4']
 Color=str
 class StudyLineOptions(BaseModel):
@@ -45,7 +45,7 @@ from pydantic import BaseModel,Field,model_validator,field_validator,ConfigDict,
 from .chart_intervals import ChartInterval, LEGACY
 
 Timeframe=Literal['1m','5m','15m','30m','1h','4h','1d','1w','1M','1Y']
-IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX']
+IndicatorKind=Literal['SMA','EMA','WMA','VWMA','RSI','MACD','STOCHRSI','BB','ATR','SUPERTREND','VWAP','HMA','ICHIMOKU','SAR','ADX','ZIGZAG','AROON','LINREG','CMO','DPO','KAMA','LSMA','MCGINLEY','SMMA','TEMA','DEMA','VORTEX','STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','PIVOT','SWING_PIVOT','CPR','CPR_MTF','ORB','PREV_OHLC','ALPHATREND','HALFTREND','RELATIVE_STRENGTH','VRVP','INDIA_VIX','ENVELOPE']
 Source=Literal['close','open','high','low','HL2','HLC3','OHLC4']
 Color=str
 class StudyLineOptions(BaseModel):
@@ -61,7 +61,16 @@ class VwapBand(BaseModel):
     multiplier: float = Field(gt=0, le=20, allow_inf_nan=False)
 
 
+class EnvelopeSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    percentage: float = Field(default=10, strict=True, ge=0, le=100, allow_inf_nan=False)
+    basis: Literal['sma', 'ema'] = 'sma'
+    fill_visible: bool = Field(default=True, strict=True)
+    fill_color: str = Field(default='#6d83c9', pattern=r'^#[0-9a-fA-F]{6}$')
+
+
 class IndicatorConfig(BaseModel):
+    envelope: EnvelopeSettings | None = Field(default=None, exclude_if=lambda v: v is None)
     presentation: StudyPresentation | None = Field(default=None, exclude_if=lambda value: value is None)
     vwap_bands: list[VwapBand] | None = Field(default=None, min_length=3, max_length=3, exclude_if=lambda value: value is None)
     model_config=ConfigDict(extra='forbid')
@@ -165,6 +174,10 @@ class IndicatorConfig(BaseModel):
         if isinstance(value,dict):
             value=dict(value)
             if value.get('kind')=='SUPERTREND':value.setdefault('period',10)
+            if value.get('kind') == 'ENVELOPE':
+                settings = value.setdefault('envelope', {})
+                if settings is None or type(value.get('length', 20)) not in (int, float):
+                    raise ValueError('Envelope requires numeric length and valid settings')
             if value.get('kind')=='VWAP':value.setdefault('source','HLC3')
             from .momentum_indicators import DEFAULTS
             for key,item in DEFAULTS.get(value.get('kind'),{}).items():value.setdefault(key,item)
@@ -587,11 +600,11 @@ class GridPreferences(BaseModel):
 
 
 class StudyLibrary(BaseModel):
-    favorites:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=70)
+    favorites:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=71)
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
-    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=69, exclude_if=lambda fields: not fields)
+    indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=70, exclude_if=lambda fields: not fields)
     volume_defaults: VolumeSettings | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator('indicator_defaults')

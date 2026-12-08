@@ -86,7 +86,7 @@ try{
   await expect(manager().getByRole('navigation',{name:'Indicator library views'})).toBeVisible();
   await expect(manager().getByRole('group',{name:'Indicator categories'})).toHaveCount(0);
   await expect(manager().getByText(/Premium|Invite Only|Script Alerts|Option Chain/)).toHaveCount(0);
-  await expect(manager().getByRole('status')).toHaveText('70 matching studies');
+  await expect(manager().getByRole('status')).toHaveText('71 matching studies');
   const indicatorSearch=manager().getByRole('textbox',{name:'Search indicators'});
   assert.ok((await indicatorSearch.boundingBox()).width>700);
   await shot('technicals');
@@ -212,6 +212,8 @@ try{
   await button('Delete script and chart instances',manager()).click();
   await expect(button('EMA acceptance',manager())).toHaveCount(0);
   await expect.poll(async()=>(await series()).length).toBe(0);
+  // Finish saving the UI deletion before the color fixture replaces the workspace.
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
   await verifyPineStyleColors({
     page:()=>page,canvas,call,output,restart:async()=>{await app.close();await start();},
   });
