@@ -346,3 +346,13 @@ Balance of Power (BOP) is a Momentum oscillator in its own pane. Each bar uses
 or invalid OHLC bar leaves a gap. The study needs neither a lookback nor
 volume. It uses the shared line styling, interval visibility, historical
 inspection, replay, workspace persistence and live revision paths.
+
+BOP uses a zero reference on its oscillator scale by default. An omitted or
+null `reference_levels` inherits this default. An explicitly saved empty list
+hides the reference, including after workspace restore. Reset restores the
+factory zero. Reference lines do not contribute additional calculated outputs.
+
+For valid finite prices whose high minus low overflows a double, GMT halves the
+four prices before taking their differences. This deliberately differs from the
+pinned OpenAlgo implementation, which reports unavailable on intermediate
+overflow. Ordinary and subnormal candle ranges use the original direct ratio.

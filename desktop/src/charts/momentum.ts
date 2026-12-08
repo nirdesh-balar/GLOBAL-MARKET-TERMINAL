@@ -8,13 +8,24 @@ export const momentumNames={STOCH:'Stochastic Oscillator',CCI:'Commodity Channel
 export const isMomentum=(k:string):k is keyof typeof momentumNames=>k in momentumNames;
 export const e2Overlays=['CKS','KC','DC'];
 export const e2Defaults:Partial<Record<keyof typeof momentumNames,Partial<IndicatorConfig>>>={BOP:{color:'#ff5252'},STOCH:{stoch_period:14,k:3,d:3},CCI:{length:20,source:'HLC3'},ROC:{length:9},AO:{fast:5,slow:34,source:'HL2'},MOM:{length:10},WILLR:{length:14},TSI:{fast:13,slow:25,signal:13},FISHER:{length:9,source:'HL2'},PPO:{fast:12,slow:26,signal:9},COPPOCK:{fast:11,slow:14,length:10},CKS:{length:10,period:10,multiplier:1,stop_period:9},KC:{length:20,period:10,multiplier:2},DC:{length:20},STDDEV:{length:20},HV:{length:20,sample:true},CHAIKIN_VOL:{length:10,period:10},CHOP:{length:14},MASS:{length:25,period:9}};
-export const e2Levels:Record<string,number[]>={STOCH:[20,80],CCI:[-100,0,100],ROC:[0],AO:[0],MOM:[0],WILLR:[-80,-20],ULTOSC:[30,70],TSI:[-25,0,25],FISHER:[-1.5,0,1.5],PPO:[0],KST:[0],COPPOCK:[0],CHAIKIN_VOL:[0],CHOP:[38.2,61.8],MASS:[26.5,27]};
+export const e2Levels:Record<string,number[]>={BOP:[0],STOCH:[20,80],CCI:[-100,0,100],ROC:[0],AO:[0],MOM:[0],WILLR:[-80,-20],ULTOSC:[30,70],TSI:[-25,0,25],FISHER:[-1.5,0,1.5],PPO:[0],KST:[0],COPPOCK:[0],CHAIKIN_VOL:[0],CHOP:[38.2,61.8],MASS:[26.5,27]};
 export interface E2State {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;fisher?:{x:number;last:number;ready:boolean}}
 export interface E2Field {name:string;values:N[];histogram:boolean}
 const fresh=():E2State=>({smooth:{},windows:{}});
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const valid=(r:Candle|undefined):r is Candle=>!!r&&['open','high','low','close'].every(k=>finite(r[k as 'open']))&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high);
 const get=(r:Candle|undefined,c:IndicatorConfig):N=>!valid(r)?null:c.source==='HL2'?(r.high+r.low)/2:c.source==='HLC3'?(r.high+r.low+r.close)/3:c.source==='OHLC4'?(r.open+r.high+r.low+r.close)/4:r[c.source];
+function balanceOfPower(row:Candle):N {
+  let span = row.high - row.low;
+  if (span === 0) return null;
+  let change = row.close - row.open;
+  if (!Number.isFinite(span)) {
+    // Valid geometry bounds the numerator by the denominator.
+    span = row.high / 2 - row.low / 2;
+    change = row.close / 2 - row.open / 2;
+  }
+  return (change / span) || 0;
+}
 const ratio=(a:N,b:N,scale=1):N=>a===null||b===null||b===0?null:scale*a/b;
 const mean=(a:number[])=>a.reduce((s,v)=>s+v,0)/a.length;
 export function annualFactor(c:IndicatorConfig,interval:Timeframe){const mode=c.annualization??'per_bar';if(mode==='per_bar')return 1;if(mode==='custom')return c.annual_bars??252;const days=mode==='crypto'?365:c.annual_days??252,minutes=mode==='crypto'?1440:c.session_minutes??390;const unit=interval.slice(-1) as 'm'|'h'|'d'|'w'|'M'|'Y';
@@ -39,7 +50,7 @@ export function momentumCalculate(rows:Candle[],c:IndicatorConfig,interval:Timef
    else {const raw=x===null||!a||a.hi===a.lo?null:kind==='STOCH'?100*(x-a.lo)/(a.hi-a.lo):-100*(a.hi-x)/(a.hi-a.lo);if(kind==='WILLR')put('Williams %R',i,raw);else{const k=avg('k',raw,c.k);put('Stochastic %K',i,k);put('Stochastic %D',i,avg('d',k,c.d));}}
   }else if(kind==='CCI'){const a=xs(i,n),m=a?mean(a):0;put('CCI',i,a?ratio(a.at(-1)!-m,a.reduce((s,v)=>s+Math.abs(v-m),0)/n,1/.015):null);}
   else if(kind==='BOP'){
-   put(momentumNames.BOP,i,valid(r)?ratio(r.close-r.open,r.high-r.low):null);
+   put(momentumNames.BOP,i,valid(r)?balanceOfPower(r):null);
   }
   else if(kind==='ROC')put('ROC',i,roc(i,n));
   else if(kind==='MOM'){const a=xs(i,n+1);put('Momentum',i,a?a.at(-1)!-a[0]:null);}

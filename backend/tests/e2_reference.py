@@ -1,5 +1,6 @@
 """Independent pandas/NumPy/Decimal specifications; never import production math."""
 import math
+from fractions import Fraction
 from decimal import Decimal,localcontext
 import numpy as np
 import pandas as pd
@@ -31,7 +32,12 @@ def reference(rows,c,interval='1d'):
         else:r={'Donchian upper':hi,'Donchian middle':(hi+lo)/2,'Donchian lower':lo}
     elif k=='CCI':
         mean=x.rolling(n).mean();mad=x.rolling(n).apply(lambda a:np.abs(a-a.mean()).mean(),raw=True);r={'CCI':div(x-mean,.015*mad)}
-    elif k=='BOP':r={'Balance of Power':div(close-df.open,h-l)}
+    elif k=='BOP':
+        # Exact rational differences evaluate the definition without floating-point overflow.
+        values = [float((Fraction(b)-Fraction(a))/(Fraction(top)-Fraction(bottom)))
+                  if valid and top!=bottom else np.nan
+                  for a, b, top, bottom, valid in zip(df.open, close, h, l, good)]
+        r={'Balance of Power':pd.Series(values, dtype=float)}
     elif k=='ROC':r={'ROC':roc(n)}
     elif k=='MOM':r={'Momentum':(x-x.shift(n)).where(x.rolling(n+1).count()==n+1)}
     elif k=='AO':r={'Awesome Oscillator':x.rolling(c['fast']).mean()-x.rolling(c['slow']).mean()}
