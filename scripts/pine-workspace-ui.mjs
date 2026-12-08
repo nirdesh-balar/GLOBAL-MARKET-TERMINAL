@@ -212,6 +212,8 @@ try{
   await button('Delete script and chart instances',manager()).click();
   await expect(button('EMA acceptance',manager())).toHaveCount(0);
   await expect.poll(async()=>(await series()).length).toBe(0);
+  // Finish saving the UI deletion before the color fixture replaces the workspace.
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
   await verifyPineStyleColors({
     page:()=>page,canvas,call,output,restart:async()=>{await app.close();await start();},
   });
