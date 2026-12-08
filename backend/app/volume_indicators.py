@@ -2,6 +2,7 @@
 Cumulative values never silently restart after an unknown contribution.
 """
 import math
+from fractions import Fraction
 from .indicators import rolling,smooth,source
 from .momentum_indicators import valid
 KINDS=('OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','EFI','NETVOL')
@@ -41,11 +42,9 @@ def elder_force(rows, volumes, length):
         elif last is None:
             seed.append(raw)
             if len(seed) == length:
-                try:
-                    last = math.fsum(seed) / length
-                except OverflowError:
-                    scale = max(map(abs, seed))
-                    last = (math.fsum(v / scale for v in seed) / length) * scale
+                # Average exact binary inputs before rounding. This seed is
+                # evaluated only once after startup or a missing observation.
+                last = float(sum(map(Fraction, seed)) / length)
                 seed.clear()
         else:
             scale = max(abs(raw), abs(last))

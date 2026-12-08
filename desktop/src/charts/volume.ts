@@ -20,21 +20,41 @@ function rawForce(close:number,previous:number,volume:number):N {
  const force=finite(change)?change*volume:((close/2-previous/2)*volume)*2;
  return finite(force)?force:null;
 }
+// Compute the seed once per uninterrupted run. Binary64 values are signed
+// integer multiples of 2^-1074, including subnormals. Summing in those units
+// preserves small residuals after cancellation and allows an overflowing sum.
+function forceSeedMean(seed:number[]):number {
+ const bits=new DataView(new ArrayBuffer(8));
+ const hiddenBit=1n<<52n;
+ let total=0n;
+ for(const value of seed){
+   bits.setFloat64(0,value);
+   const encoded=bits.getBigUint64(0);
+   const exponent=Number((encoded>>52n)&0x7ffn);
+   const fraction=encoded&(hiddenBit-1n);
+   const units=exponent===0?fraction:(hiddenBit+fraction)<<BigInt(exponent-1);
+   total+=value<0?-units:units;
+ }
+ const magnitude=total<0n?-total:total;
+ const count=BigInt(seed.length);
+ // Choose a representable spacing, then round the quotient to nearest-even.
+ const shift=Math.max(0,(magnitude/count).toString(2).length-53);
+ const divisor=count<<BigInt(shift);
+ let significand=magnitude/divisor;
+ const twiceRemainder=2n*(magnitude%divisor);
+ if(twiceRemainder>divisor || (twiceRemainder===divisor && (significand&1n)===1n))significand++;
+ const mean=Number(significand)*2**(shift-1074);
+ return total<0n && mean!==0?-mean:mean;
+}
 function forceAverage(state:{seed:number[];last:N},raw:N,length:number):N {
  if(raw===null){state.seed=[];return state.last=null;}
  if(length===1)return state.last=raw;
  if(state.last===null){
    state.seed.push(raw);
    if(state.seed.length<length)return null;
-   const scale=Math.max(...state.seed.map(Math.abs));
-   let sum=0,correction=0;
-   if(scale)for(const force of state.seed){
-     const x=force/scale,t=sum+x;
-     correction+=Math.abs(sum)>=Math.abs(x)?(sum-t)+x:(x-t)+sum;
-     sum=t;
-   }
+   state.last=forceSeedMean(state.seed);
    state.seed=[];
-   return state.last=((sum+correction)/length)*scale;
+   return state.last;
  }
  const alpha=2/(length+1),scale=Math.max(Math.abs(raw),Math.abs(state.last));
  return state.last=scale?scale*((raw/scale)*alpha+(state.last/scale)*(1-alpha)):0;

@@ -32,6 +32,11 @@ export function verifyB4Cases(kinds, calculate, defaults, python){
   }
   add('EFI',[10,12,11,14,14],[100,5,10,4,8],{length:1},[null,10,-10,12,0]);
   add('EFI',[10,12,11,14,14],[100,5,10,4,8],{length:2},[null,null,0,8,8/3]);
+  // Opposite maximum forces cancel. The small remaining seed contribution is real.
+  add('EFI',[0,1,0,1],[null,m,m,1e-100],{length:3},[null,null,null,1e-100/3]);
+  for(const [residual,want] of [[1e-100,2e-101],[5*t,t],[2*t,0],[3*t,t]]){
+    add('EFI',[0,1,2,1,0,1],[null,m,m,m,m,residual],{length:5},[null,null,null,null,null,want]);
+  }
   add('EFI',[0,1,2,3],[1,m,m,m],{length:2},[null,null,m,m]);
   add('EFI',Array.from({length:501},(_,i)=>i),Array(501).fill(1),{length:500},Array(500).fill(null).concat(1));
   add('NETVOL',[10,12,11,11,13,12],[100,20,30,40,50,60],{},[0,20,-30,0,50,-60]);
