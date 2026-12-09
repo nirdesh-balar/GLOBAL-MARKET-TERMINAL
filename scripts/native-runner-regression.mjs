@@ -15,6 +15,118 @@ import { boundedNativeOperation, releaseNativeMarker } from './native-cleanup.mj
 import { nativeFailureReporter } from './native-failure-report.mjs';
 import { matchesOwnedProcess, persistNativeResult, runNativeScript } from './native-script-runner.mjs';
 
+import yaml from 'js-yaml';
+import {expectedLaunches, inventories} from './acceptance-inventory.mjs';
+import {requirePartitionEnvironment, verifiedReceipt, verifyAggregate} from './ci-acceptance.mjs';
+
+// Exercise the same acceptance producer and aggregate that run in Actions.
+async function partitionRegressions() {
+  const modes = ['math','ui-partition-1','ui-partition-2','official-ui'];
+  const expectedDigests = [
+    '43dc5714e82024d7793b6f6e0eb5303870ed6ca21e7369ff727537e3e1961e3e',
+    '36d6578261fe192ec6c4191775fa39cf293a153e7741b491cddfb900afd7735f',
+    '16f7d8010c6936a0a2cea0d014c8a0caf6b9f32ecf211372820dc92d2bf2b431',
+    '654806bbf656cb465ef50aabf990c44831d294e8d434ea03381a34f7bad1719b',
+  ];
+  const jobs = ['deterministic','native-1','native-2','official-nse'];
+  const identity = {sha:'1'.repeat(40),tree:'2'.repeat(40),run:'112',attempt:'1'};
+  const needs = {};
+  const documents = new Map();
+  const native = suiteSelection(['--ui'],false).selected;
+  const first = suiteSelection(['--ui-partition=1'],true).selected;
+  const second = suiteSelection(['--ui-partition=2'],true).selected;
+  assert.deepEqual([native.length,new Set(native).size,first.length,second.length],[59,59,29,30]);
+  assert.deepEqual([...first,...second].sort(),[...native].sort());
+  for (const split of [first,second]) assert.deepEqual(split,native.filter(s => split.includes(s)));
+  const commands = ['--math','--ui-partition=1','--ui-partition=2','--official-ui'];
+  for (const [i,mode] of modes.entries()) {
+    const selected = suiteSelection([commands[i]],true).selected;
+    const id = randomUUID();
+    const results = selected.map(script => {
+      const exit = {code:0,signal:null}, pipe = {end:true,close:true};
+      const row = {script,exit_code:0,childExit:exit,childClose:exit,pipes:{stdout:pipe,stderr:pipe},
+        remaining_owned:[],ambiguous_processes:[],forcedCleanup:false};
+      const count = expectedLaunches[script];
+      if (mode !== 'math') row[mode === 'official-ui' ? 'official_evidence' : 'partition_evidence'] = {
+        script,run_id:id,acceptance:'PASS',cleanup:'verified',pending_cleanups:0,verified_launches:count,
+        matched_cleanups:count,forced_cleanup:false,remaining_owned:0,ambiguous:0,
+        launches:Array.from({length:count},() => ({id:randomUUID(),matched:true,marker_removed:true,
+          verified:true,cleanup_started:true,cleanup_completed:true,cleanup_ms:300})),
+      };
+      return row;
+    });
+    const doc = {run_id:id,identity,mode,results,complete:true,expected_scripts:selected.length,
+      host_platform:'darwin',host_architecture:'arm64'};
+    const journal = results.flatMap(({script}) => [{runId:id,event:'dispatch',script},{runId:id,event:'result-persisted',script,exit_code:0}]);
+    const receipt = verifiedReceipt(mode,doc,journal,identity);
+    assert.equal(receipt.digest,expectedDigests[i]);
+    assert.ok(Buffer.byteLength(JSON.stringify(receipt)) < 512);
+    needs[jobs[i]] = {result:'success',outputs:{receipt:JSON.stringify(receipt)}};
+    documents.set(mode,{doc,journal});
+  }
+  verifyAggregate(needs,identity);
+  let negative = 0;
+  const reject = fn => { assert.throws(fn); negative++; };
+  for (const args of [['--ui-partition=3'],['--ui-partition=1,2'],['--ui-partition=smoke.mjs'],
+    ...['--resume','--rerun=smoke.mjs','--cleanup-focused','--official-ui','--ui','--fail-fast','smoke.mjs','--ui-partition=2'].map(arg=>[commands[1],arg])]) {
+    for (const hosted of [false,true]) reject(()=>suiteSelection(args,hosted));
+  }
+  const env = {IMT_OFFLINE:'1',GMT_SYNTHETIC_DIRECTORY:'1'};
+  requirePartitionEnvironment(env);
+  for (const patch of [{IMT_OFFLINE:''},{GMT_SYNTHETIC_DIRECTORY:''},{GMT_OFFICIAL_TEST_DIRECTORY:'dir'},{GMT_MAC_TEST_EXE:'app'}])
+    reject(()=>requirePartitionEnvironment({...env,...patch}));
+  for (const mutate of [
+    d=>d.doc.results.pop(), d=>d.doc.results.push(d.doc.results[0]), d=>d.doc.results.reverse(),
+    d=>{d.doc.results[0].script=second[0];}, d=>{d.doc.results[0].script='unknown.mjs';},
+    d=>{d.doc.results[0].script=inventories.math[0];}, d=>{d.doc.results[0].script=d.doc.results[1].script;},
+    d=>{d.doc.results[0].reused=true;}, d=>{d.doc.complete=false;}, d=>d.journal.pop(),
+    d=>{d.journal[0].runId=randomUUID();}, d=>{d.journal[0].script=second[0];},
+    d=>{d.doc.results[0].forcedCleanup=true;}, d=>{delete d.doc.results[0].partition_evidence;},
+    d=>{d.doc.results[0].partition_evidence.launches[0].marker_removed=false;},
+    d=>{d.doc.results[0].partition_evidence.pending_cleanups=1;},
+    d=>{d.doc.results[0].partition_evidence.launches[0].cleanup_ms=20001;},
+    d=>{d.doc.results[0].partition_evidence.launches.pop();},
+  ]) {
+    const data=structuredClone(documents.get(modes[1]));mutate(data);
+    reject(()=>verifiedReceipt(modes[1],data.doc,data.journal,identity));
+  }
+  for(const job of jobs) {
+    for(const result of ['failure','skipped','cancelled']) reject(()=>verifyAggregate({...needs,[job]:{...needs[job],result}},identity));
+    const missing={...needs};delete missing[job];reject(()=>verifyAggregate(missing,identity));
+  }
+  for(const field of ['sha','tree','run','attempt','mode','completed','passed','digest','launches','lifecycle','extra']) {
+    const value=JSON.parse(needs['native-1'].outputs.receipt);value[field]='unexpected';
+    reject(()=>verifyAggregate({...needs,'native-1':{result:'success',outputs:{receipt:JSON.stringify(value)}}},identity));
+  }
+  for(const receipt of ['',null,'{}','x'.repeat(513)]) reject(()=>verifyAggregate({...needs,'native-2':{result:'success',outputs:{receipt}}},identity));
+  const wf=yaml.load(await readFile(new URL('../.github/workflows/public-source-ci.yml',import.meta.url),'utf8'));
+  assert.equal(wf.name,'Source safety and regressions');
+  assert.deepEqual(wf.on,{pull_request:{branches:['main']},push:{branches:['main']},workflow_dispatch:null});
+  assert.deepEqual(wf.permissions,{contents:'read'});
+  assert.deepEqual(Object.keys(wf.jobs),[...jobs,'source']);
+  for(const [i,key] of jobs.entries()) {
+    const job=wf.jobs[key],steps=job.steps;
+    assert.equal(job['runs-on'],'macos-15');assert.equal(job['timeout-minutes'],60);
+    assert.equal(job.env.IMT_OFFLINE,'1');
+    assert.equal(job.env.GMT_SYNTHETIC_DIRECTORY,i===3?undefined:'1');
+    assert.ok(steps.some(s=>s.run === (i===0?'':'caffeinate -di ')+'npm run test:macos -- '+commands[i]));
+    assert.ok(steps.every(s=>!s.if && !s['continue-on-error']));
+    assert.equal(job['continue-on-error'],undefined);
+    assert.equal(steps.at(-1).run,'node scripts/ci-acceptance.mjs '+modes[i]);
+    assert.equal(job.outputs.receipt,'${{ steps.accepted.outputs.receipt }}');
+    assert.equal(steps.at(-1).id,'accepted');
+    assert.ok(steps.some(s=>s.run==='npm run build'));
+    assert.ok(steps.some(s=>s.run?.includes('git rev-parse HEAD')));
+    for(const action of steps.filter(s=>s.uses)) assert.match(action.uses,/@[a-f0-9]{40}$/);
+  }
+  const aggregate=wf.jobs.source;
+  assert.deepEqual(aggregate.needs,jobs);assert.equal(aggregate.if,'${{ always() }}');
+  assert.equal(aggregate['timeout-minutes'],5);assert.equal(aggregate.steps.at(-1).run,'node scripts/ci-acceptance.mjs aggregate');
+  assert.equal(aggregate.steps.at(-1).env.CI_NEEDS,'${{ toJSON(needs) }}');
+  console.log('PASS partition acceptance: 4 worker receipts, 1 aggregate, '+negative+' independent rejections and workflow wiring');
+}
+
+
 const root = await mkdtemp(join(tmpdir(), 'gmt-runner-regression-'));
 const scripts = join(root, 'scripts');
 await mkdir(scripts);
@@ -169,6 +281,7 @@ try {
     await rm(result.sessionRoot,{recursive:true,force:true});
   }
 
+  await partitionRegressions();
   const official = ['terminal-ui.mjs','screener-stage5-ui.mjs'];
   assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);
   const math = suiteSelection(['--math'], true).selected;
