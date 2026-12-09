@@ -32,6 +32,22 @@ def reference(rows,c,interval='1d'):
         else:r={'Donchian upper':hi,'Donchian middle':(hi+lo)/2,'Donchian lower':lo}
     elif k=='CCI':
         mean=x.rolling(n).mean();mad=x.rolling(n).apply(lambda a:np.abs(a-a.mean()).mean(),raw=True);r={'CCI':div(x-mean,.015*mad)}
+    elif k=='BBP':
+        def percent_b_oracle(window):
+            # Price samples are exact binary64 rationals. Only the final root
+            # and ratio require a real-valued approximation.
+            values = [Fraction(float(v)) for v in window]
+            mean = sum(values) / len(values)
+            variance = sum((v-mean)**2 for v in values) / len(values)
+            if not variance:
+                return np.nan
+            with localcontext() as ctx:
+                ctx.prec = 100
+                def decimal(q):
+                    return Decimal(q.numerator) / Decimal(q.denominator)
+                z = decimal(values[-1]-mean) / decimal(variance).sqrt()
+                return float(Decimal('.5') + z / (2 * Decimal.from_float(c['deviation'])))
+        r={'Bollinger Bands %B':x.rolling(n).apply(percent_b_oracle,raw=True)}
     elif k=='BOP':
         # Exact rational differences evaluate the definition without floating-point overflow.
         values = [float((Fraction(b)-Fraction(a))/(Fraction(top)-Fraction(bottom)))

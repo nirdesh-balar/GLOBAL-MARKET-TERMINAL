@@ -16,6 +16,15 @@ def reference(rows,c,context=None):
     if (context or {}).get('zero_volume_is_missing'):ok&=f.volume!=0
     f=f.where(ok);v=f.volume;key=c['source'];x=f.close if key=='close' else f.open if key=='open' else f.high if key=='high' else f.low if key=='low' else (f.high+f.low)/2 if key=='HL2' else (f.high+f.low+f.close)/3 if key=='HLC3' else f[['open','high','low','close']].mean(axis=1,skipna=False)
     n=c['length'];k=c['kind'];rang=f.high-f.low;loc=((2*f.close-f.high-f.low)/rang).where(rang!=0,0).where(ok);mf=loc*v
+    if k in ('EFI','NETVOL'):
+        prices=frame[['open','high','low','close']]
+        quality=np.isfinite(prices).all(axis=1)&(prices.high>=prices.max(axis=1))&(prices.low<=prices.min(axis=1))
+        close=prices.close.where(quality)
+        if k=='NETVOL':
+            signed=np.sign(close.diff())*v
+            signed.iloc[0]=0 if ok.iloc[0] else np.nan
+            return signed.tolist()
+        return seeded(close.diff()*v,n,2/(n+1)).tolist()
     if k in ('OBV','ADL','PVT','NVI','PVI'):
         if k=='ADL':terms=mf
         elif k=='OBV':terms=np.sign(x.diff())*v;terms.iloc[0]=0 if ok.iloc[0] else np.nan

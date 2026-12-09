@@ -1,17 +1,40 @@
+import {exactMean,weightedForce} from './b4Arithmetic';
 /** E3A causal volume math. Financial definitions/units: PHASE67E3A_FORMULAS.md. */
 import type {Candle,IndicatorConfig,MarketMetadata} from '../types';
 import type {Study} from './indicators';
 type N=number|null;
-export const volumeNames={OBV:'On-Balance Volume',CMF:'Chaikin Money Flow',MFI:'Money Flow Index',ADL:'Accumulation/Distribution Line',VO:'Volume Oscillator',EOM:'Ease of Movement',NVI:'Negative Volume Index',PVI:'Positive Volume Index',PVT:'Price Volume Trend',TMF:'Twiggs Money Flow',VROC:'Volume Rate of Change'};
+export const volumeNames={OBV:'On-Balance Volume',CMF:'Chaikin Money Flow',MFI:'Money Flow Index',ADL:'Accumulation/Distribution Line',VO:'Volume Oscillator',EOM:'Ease of Movement',NVI:'Negative Volume Index',PVI:'Positive Volume Index',PVT:'Price Volume Trend',TMF:'Twiggs Money Flow',VROC:'Volume Rate of Change',EFI:'Elder Force Index',NETVOL:'Net Volume'};
 export const isVolume=(k:string):k is keyof typeof volumeNames=>k in volumeNames;
-export const volumeDefaults:Partial<Record<keyof typeof volumeNames,Partial<IndicatorConfig>>>={CMF:{length:20},MFI:{length:14,source:'HLC3'},VO:{fast:5,slow:10},EOM:{length:14},TMF:{length:21},VROC:{length:12}};
-export const volumeLevels:Record<string,number[]>={CMF:[0],MFI:[20,80],VO:[0],EOM:[0],TMF:[0],VROC:[0]};
+export const volumeDefaults:Partial<Record<keyof typeof volumeNames,Partial<IndicatorConfig>>>={NETVOL:{color:'#2196f3'},EFI:{color:'#f44336',length:13},CMF:{length:20},MFI:{length:14,source:'HLC3'},VO:{fast:5,slow:10},EOM:{length:14},TMF:{length:21},VROC:{length:12}};
+export const volumeLevels:Record<string,number[]>={EFI:[0],CMF:[0],MFI:[20,80],VO:[0],EOM:[0],TMF:[0],VROC:[0]};
 export interface VolumeContext {volume_unit?:string;zero_volume_is_missing?:boolean}
 export function volumeContext(m:Partial<MarketMetadata>&{kind?:string}):VolumeContext{return {volume_unit:m.provider==='hyperliquid'?`${m.base_asset||'native base asset'} base units`:['equity','etf','fund'].includes(m.kind??'')?'shares (provider reported)':m.kind==='future'?'futures volume (provider units unconfirmed)':m.kind==='forex'?'FX volume (provider units unconfirmed)':m.kind==='index'?'index volume (provider units unconfirmed)':'provider volume units (unspecified)',zero_volume_is_missing:['forex','index'].includes(m.kind??'')};}
-export function volumeUnits(c:IndicatorConfig,ctx:VolumeContext={}){const k=c.kind,u=ctx.volume_unit??'provider volume units (unspecified)';return k==='CMF'?'ratio':['MFI','TMF','VROC'].includes(k)||k==='VO'&&(c.volume_osc_mode??'percent')==='percent'?'%':['NVI','PVI'].includes(k)?`index (seed ${c.volume_seed??1000})`:k==='EOM'?'price² × divisor / '+u:u;}
+export function volumeUnits(c:IndicatorConfig,ctx:VolumeContext={}){const k=c.kind,u=ctx.volume_unit??'provider volume units (unspecified)';if(k==='EFI')return 'price × '+u;return k==='CMF'?'ratio':['MFI','TMF','VROC'].includes(k)||k==='VO'&&(c.volume_osc_mode??'percent')==='percent'?'%':['NVI','PVI'].includes(k)?`index (seed ${c.volume_seed??1000})`:k==='EOM'?'price² × divisor / '+u:u;}
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
+function validPrices(row:Candle|undefined):row is Candle {
+ return !!row && [row.open,row.high,row.low,row.close].every(finite)
+   && row.high>=Math.max(row.open,row.close,row.low) && row.low<=Math.min(row.open,row.close,row.high);
+}
+function rawForce(close:number,previous:number,volume:number):N {
+ if(volume===0||close===previous)return 0;
+ const change=close-previous;
+ const force=finite(change)?change*volume:((close/2-previous/2)*volume)*2;
+ return finite(force)?force:null;
+}
+function forceAverage(state:{seed:number[];last:N},raw:N,length:number):N {
+ if(raw===null){state.seed=[];return state.last=null;}
+ if(length===1)return state.last=raw;
+ if(state.last===null){
+   state.seed.push(raw);
+   if(state.seed.length<length)return null;
+   state.last=exactMean(state.seed);
+   state.seed=[];
+   return state.last;
+ }
+ return state.last=weightedForce(raw,state.last,length);
+}
 export const volumeGood=(r:Candle|undefined,ctx:VolumeContext={}):r is Candle=>!!r&&['open','high','low','close','volume'].every(k=>finite(r[k as 'open']))&&r.volume!>=0&&!(ctx.zero_volume_is_missing&&r.volume===0)&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high);
-export interface VolumeState {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;total?:N;broken?:boolean;invalidSeen?:boolean}
+export interface VolumeState {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;total?:N;broken?:boolean;invalidSeen?:boolean;forceOverflow?:boolean}
 const fresh=():VolumeState=>({smooth:{},windows:{}});
 export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContext={},start=0,initial:VolumeState=fresh()){
  const state=structuredClone(initial),values:N[]=Array(rows.length).fill(null);let beforeLast=fresh();const k=c.kind,n=c.length;
@@ -24,7 +47,16 @@ export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContex
   const r=rows[i],old=rows[i-1],ok=volumeGood(r,ctx),prior=volumeGood(old,ctx),v=ok?r.volume!:null,x=price(r),p=price(old);let value:N=null;
   if(!ok)state.invalidSeen=true;
   const flow=(trueRange=false):N=>{if(!ok||trueRange&&!prior)return null;const hi=trueRange?Math.max(r.high,old.close):r.high,lo=trueRange?Math.min(r.low,old.close):r.low;return hi===lo?0:((r.close-lo)-(hi-r.close))/(hi-lo)*v!;};
-  if(['OBV','ADL','NVI','PVI','PVT'].includes(k)){
+  if(k==='NETVOL'){
+   if(ok && (!i||validPrices(old))){
+     if(!i || !v || r.close===old.close)value=0;
+     else value=r.close>old.close?v:-v;
+   }
+  }else if(k==='EFI'){
+   const force=ok && validPrices(old)?rawForce(r.close,old.close,v!):null;
+   if(ok && validPrices(old) && force===null)state.forceOverflow=true;
+   value=forceAverage(state.smooth.force??(state.smooth.force={seed:[],last:null}),force,n);
+  }else if(['OBV','ADL','NVI','PVI','PVT'].includes(k)){
    if(!ok)state.broken=true;
    if(!state.broken){if(i===0)state.total=k==='ADL'?flow():['NVI','PVI'].includes(k)?c.volume_seed??1000:0;
     else if(k==='ADL')state.total=state.total!+flow()!;
@@ -41,6 +73,14 @@ export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContex
   values[i]=value!==null&&finite(value)?value:null;
  }return {values,state,beforeLast};
 }
-export function volumeStudies(rows:Candle[],c:IndicatorConfig,values:N[],ctx:VolumeContext={}):Study[]{const o=c.line_options?.[c.kind]??{};if(o.visible===false)return [];return [{id:c.id,name:c.kind,pane:'e3a:'+c.id,histogram:false,linear_scale:true,units:volumeUnits(c,ctx),color:o.color??c.color,width:o.width??c.width,style:o.style??c.style,opacity:o.opacity??c.opacity??1,levels:c.reference_levels??volumeLevels[c.kind]??[],points:rows.map((r,i)=>({time:r.time,value:values[i]}))}];}
+export function volumeStudies(rows:Candle[],c:IndicatorConfig,values:N[],ctx:VolumeContext={}):Study[]{const o=c.line_options?.[c.kind]??{};if(o.visible===false)return [];return [{id:c.id,name:c.kind,pane:'e3a:'+c.id,histogram:c.kind==='NETVOL',linear_scale:true,units:volumeUnits(c,ctx),color:o.color??c.color,width:o.width??c.width,style:o.style??c.style,opacity:o.opacity??c.opacity??1,levels:c.reference_levels??volumeLevels[c.kind]??[],points:rows.map((r,i)=>({time:r.time,value:values[i]}))}];}
 export function volumeWarning(rows:Candle[],c:IndicatorConfig,ctx:VolumeContext={}){return rows.some(r=>!volumeGood(r,ctx))?`${c.id}: Missing/invalid volume or OHLC; unknown volume is not zero. Cumulative studies remain unavailable after an unknown contribution; rolling studies require complete windows.`:`${c.id}: Volume study unavailable: insufficient history or undefined denominator/return.`;}
-export const volumeAliases:Record<string,string[]>={ADL:['A/D','AD','Accumulation Distribution'],VO:['PVO','Percentage Volume Oscillator'],EOM:['EMV'],PVT:['VPT','Volume Price Trend'],TMF:['Twiggs']};
+export const volumeAliases:Record<string,string[]>={NETVOL:['Signed Volume'],ADL:['A/D','AD','Accumulation Distribution'],VO:['PVO','Percentage Volume Oscillator'],EOM:['EMV'],PVT:['VPT','Volume Price Trend'],TMF:['Twiggs']};
+
+export function b4VolumeWarning(kind:'EFI'|'NETVOL',state:VolumeState):string|null {
+ if(state.invalidSeen)return kind==='NETVOL'
+   ? 'Net Volume: Missing or invalid price/volume. Readings resume with valid inputs.'
+   : 'Elder Force Index: Missing or invalid price/volume. EFI reseeds on consecutive valid Force values.';
+ if(kind==='EFI' && state.forceOverflow)return 'Elder Force Index: Force exceeds the numeric range. EFI reseeds on consecutive valid Force values.';
+ return null;
+}

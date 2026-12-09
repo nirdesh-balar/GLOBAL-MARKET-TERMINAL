@@ -1,5 +1,13 @@
 # Codex development log
 
+## Module B4 · Bollinger Bands %B, Elder Force Index and Net Volume
+
+BBP uses the selected price source and population deviation. Each complete trailing window uses translated moments when well conditioned. For cancellation or extreme magnitudes it uses exact dyadic sums, variance and rounding comparisons. Composite prices preserve residuals from cancelling operands. A flat window has no reading. The native pane draws a separately configurable 0–1 background, including during warmup. Off-band values participate in autoscaling.
+
+EFI uses current provider volume times the change in Close. Its EMA starts at the SMA of 13 consecutive valid force observations by default. The recursive update uses integer EMA weights and falls back to an exact weighted numerator for cancellation or overflow. An unavailable observation clears the seed. NETVOL signs current provider volume by the direction of Close, with zero at the first valid loaded bar. It uses one histogram color on both sides of zero. Both studies accept a valid previous price even when that bar's volume was unavailable.
+
+The catalogue now has 74 computed indicators and separate Volume. Favorites can hold all 75 entries and default templates can hold all 74 computed kinds. Each new study supports the existing settings, chart visibility, inspection, preset and workspace paths.
+
 ## Module B2 · Envelope
 
 - Added one price overlay with a fixed percentage channel around an SMA or SMA-seeded EMA. The catalogue contains 70 computed indicators and one separate Volume entry.

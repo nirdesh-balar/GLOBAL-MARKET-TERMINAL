@@ -39,8 +39,9 @@ export async function candlePointerTarget(canvas, time) {
   return target;
 }
 
-export async function moveCrosshairToCandle(page, canvas, time) {
+export async function moveCrosshairToCandle(page, canvas, time, onTarget) {
   const target = await candlePointerTarget(canvas, time);
+  onTarget?.(target);
   await page.mouse.move(target.x, target.y);
   await expect(canvas).toHaveAttribute('data-crosshair-time', String(time));
   return target;

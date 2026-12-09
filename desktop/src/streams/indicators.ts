@@ -1,5 +1,5 @@
 import type {CustomContext} from '../charts/custom';
-import {isVolume,volumeCalculate,volumeStudies,volumeWarning,volumeGood,type VolumeState,type VolumeContext} from '../charts/volume';
+import {isVolume,volumeCalculate,volumeStudies,b4VolumeWarning,volumeWarning,volumeGood,type VolumeState,type VolumeContext} from '../charts/volume';
 import {isMomentum,momentumCalculate,momentumStudies,type E2State,type E2Field} from '../charts/momentum';
 import {isTrend,trendCalculate,type TrendState,type TrendField} from '../charts/trend';
 /** E1 recursive checkpoints resume before the forming bar; reconciliation invalidates them. */
@@ -45,7 +45,11 @@ export class LiveIndicators {
    const start=resume?rows.length-1:0,output=volumeCalculate(rows,cfg,volumeContext,start,resume?(revised?old.beforeLast:old.state):undefined);
    if(resume)for(let i=0;i<start;i++)output.values[i]=old.values[i];
    this.volumeCache.set(cfg.id,{signature,rows,values:output.values,state:output.state,beforeLast:output.beforeLast});
-   const series=volumeStudies(rows,cfg,output.values,volumeContext);base.series.push(...series);if(output.state.invalidSeen||!series.some(s=>s.points.some(p=>p.value!==null)))base.warnings.push(volumeWarning(rows,cfg,volumeContext));
+   const series=volumeStudies(rows,cfg,output.values,volumeContext);base.series.push(...series);
+   if(cfg.kind==='EFI'||cfg.kind==='NETVOL'){
+     const notice=b4VolumeWarning(cfg.kind,output.state);
+     if(notice)base.warnings.push(notice);
+   }else if(output.state.invalidSeen||!series.some(s=>s.points.some(p=>p.value!==null)))base.warnings.push(volumeWarning(rows,cfg,volumeContext));
   }
   const active=new Set(configs.map(c=>c.id));if(configs.length>1)for(const id of this.volumeCache.keys())if(!active.has(id))this.volumeCache.delete(id);if(configs.length>1)for(const id of this.momentumCache.keys())if(!active.has(id))this.momentumCache.delete(id);if(configs.length>1)for(const id of this.trendCache.keys())if(!active.has(id))this.trendCache.delete(id);
   return base;

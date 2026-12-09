@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
+import { captureFailure, watchlistSnapshot } from './native-ui-failure-evidence.mjs';
 import { chooseWatchlist } from './watchlist-controls.mjs';
 
 const profile = await mkdtemp(join(tmpdir(), 'gmt-watchlist-ownership-'));
@@ -19,6 +20,12 @@ const launch = () => electron.launch({
 let app, page;
 const errors = [];
 const evidence = [];
+const consoleErrors = [];
+let selection;
+function selectForCycle(order, target, previousList, lastStocksGeneration) {
+  selection = {cycle:releaseOrders.indexOf(order)+1,order,target,previousList,lastStocksGeneration};
+  return chooseWatchlist(page,target);
+}
 const request = (path, method = 'GET', body) =>
   page.evaluate(([p,m,b]) => window.terminal.request(p,m,b), [path,method,body]);
 const status = () => request('/api/quotes/status?watchlist=stocks');
@@ -40,6 +47,7 @@ const activity = async () => {
 };
 async function load() {
   page = await app.firstWindow();
+  page.on('console', m => { if(m.type()==='error' && consoleErrors.length<16) consoleErrors.push(m.text().slice(0,500)); });
   page.on('pageerror', error => errors.push(error.message));
   await expect(sidebar()).toBeVisible({timeout:60000});
   await expect(page.locator('.chart-overlay')).toHaveCount(0,{timeout:45000});
@@ -128,12 +136,12 @@ try {
 
   for (const order of releaseOrders) {
     await controlled('arm');
-    await chooseWatchlist(page,'us');
+    await selectForCycle(order,'us','stocks',selected.generation);
     await expect.poll(() => controlled('read','us-start')).not.toBeNull();
     await expect.poll(() => controlled('read','us-status')).not.toBeNull();
-    await chooseWatchlist(page,'crypto');
+    await selectForCycle(order,'crypto','us',selected.generation);
     await expect.poll(() => controlled('read','crypto-start')).not.toBeNull();
-    await chooseWatchlist(page,'stocks');
+    await selectForCycle(order,'stocks','crypto',selected.generation);
     await expect.poll(() => controlled('read','crypto-retire')).not.toBeNull();
     await expect.poll(() => controlled('read','stocks-start')).not.toBeNull();
 
@@ -165,6 +173,7 @@ try {
     assert.equal(after.active_jobs,0);
     assert.deepEqual(values(after),baselineValues);
     assert.deepEqual(await visiblePrices(),prices);
+    selection = undefined;
     evidence.push({order,generation:after.generation,matched_rows:Object.keys(prices).length,active_jobs_at_start:started.response.active_jobs,active_jobs_after:after.active_jobs});
   }
   await app.evaluate(() => { globalThis.__watchlistOwnershipTest.on = false; });
@@ -200,6 +209,16 @@ try {
   assert.deepEqual(errors,[]);
   await writeFile('test-results/watchlist-refresh-race.json',JSON.stringify({baseline,after,cycles:evidence,errors},null,2));
   console.log('PASS: late starts, cancellation and status across four controlled native switching cycles; eight cached prices; reload and restart');
+} catch (error) {
+  await captureFailure({script:'watchlist-refresh-race-ui.mjs',directory:'test-results/watchlist-refresh-race',
+    error,context:selection,page,errors,consoleErrors,observations:{
+      dropdown:() => page.evaluate(watchlistSnapshot,selection?.target),
+      gates:() => app.evaluate(() => {
+        const gates=globalThis.__watchlistOwnershipTest?.gates;
+        return gates ? [...gates].map(([key,g]) => ({key,generation:g.generation,done:g.done,response:g.response})) : null;
+      }),
+    }});
+  throw error;
 } finally {
   await app?.close();
 }

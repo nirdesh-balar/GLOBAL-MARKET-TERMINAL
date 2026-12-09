@@ -41,6 +41,9 @@ class UIFixture(FixtureProvider):
   if interval in ('1m','2m','5m','15m','30m','1h'):
    rows=[];minutes={'1m':1,'2m':2,'5m':5,'15m':15,'30m':30,'1h':60}[interval]
    zone=ZoneInfo(security.get('timezone','Asia/Kolkata'));now=datetime.now(zone)
+   # Keep the audited historical B4 candle timestamps reproducible on any day.
+   if os.environ.get('IMT_B4_UI')=='1' and security['base_symbol']=='ICICIBANK':
+    now=datetime(2026,12,8,12,tzinfo=zone)
    kind=security.get('kind','equity');start=(0,0) if kind=='crypto' else (9,30) if security.get('country')=='United States' and kind not in ('future','forex') else (9,15)
    length=1440 if kind in ('crypto','forex','future') else 390 if start==(9,30) else 375
    for ago in range(6,0,-1):
@@ -103,6 +106,12 @@ if __name__=='__main__':
   from app.markets import samples,entry
   saved=restore_workspace(app.state.db,app.state.registry)
   next(w for w in saved['watchlists'] if w['id']=='crypto')['items']=[entry(r) for r in samples() if r['kind']=='crypto']
+  if os.environ.get('IMT_B4_UI') == '1':
+   # Open the study fixture directly. Do not enqueue unrelated default symbols
+   # and daily history before the scenario's first 15-minute history request.
+   bank = next(item for group in saved['watchlists'] for item in group['items'] if item['symbol'] == 'ICICIBANK-EQ')
+   saved['layout'] = 1
+   saved['panes'][0].update(bank, timeframe='15m')
   app.state.db.put('workspace',saved)
  if os.environ.get('IMT_E3B_UI')=='1':
   app.state.discovery.remote=lambda q:[dict(symbol='^INDIAVIX',longname='INDIA VIX · controlled fixture',exchange='NSI',quoteType='INDEX',currency='INR')] if 'vix' in q.casefold() else []
