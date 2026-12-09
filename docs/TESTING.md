@@ -91,3 +91,15 @@ Chart Grid exercises a simulated window-state notification. The 67B five-second
 entry, 67F layout and keyboard contract, other fullscreen scenarios, Gate B,
 and controller coordination tests retain their original first-attempt rules.
 A recovered run does not establish first-attempt reliability or close P03.
+
+The worker output retains one version-1 `GMT fullscreen recovery decision`
+JSON line for the original transition of each applicable script. Read it
+alongside that script's functional events and launch journal. It records the
+sample used by the predicate and the result of its single conditional claim.
+A null claim means it was never called. A first-attempt pass has no decision
+inputs. Unobserved or unrepresentable fields are null. The individual budget
+fields give wall-clock time left at the sampling instant. The effective
+remaining time also includes the existing monotonic cap. The required allowance
+is 36,500 ms. Independent lifecycle and other functional failures are evaluated
+elsewhere and are unknown at decision time. An unsuccessful evidence write
+produces an explicit failure marker while the original interactions continue.

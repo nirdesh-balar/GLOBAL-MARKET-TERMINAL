@@ -15,10 +15,13 @@ async function recoveryRegressions() {
     name:'toBe',pass:false,message:'Expected: true\nReceived: false\nTimeout 15000ms exceeded while waiting on the predicate',
   }});
   const settled={matchedCancellation:true,cancelObserved:true,oneWindow:true,clicks:1,pending:false,
-    controllerFull:false,nativeFull:false,windowValid:true,actionable:true,healthy:true,used:false,remaining:40000};
-  async function trial({firstFails=true,secondFails=false,state=settled,persist=true}={}) {
+    controllerFull:false,nativeFull:false,windowValid:true,actionable:true,healthy:true,used:false,remaining:40000,scriptRemainingMs:40000,partitionRemainingMs:70000,
+    orderedFailure:true,sameOwner:true,window:1,enterCalls:1,exitCalls:0,entries:0,leaves:0,beginnings:1,failures:1,
+    failureMs:200,elapsedMs:15100,clicked:true,sawPending:true,visible:true,electronFull:false,rendererPending:false,controllerPending:false};
+  Object.freeze(settled);
+  async function trial({firstFails=true,secondFails=false,state=settled,persist=true,grant=true,reportFails=false}={}) {
     const clicks=[],attempts=[],events=[];
-    let saved,thrown;
+    const records=[];let saved,thrown,claims=0,inspections=0;
     try {
       await exerciseEntry({
         click:async second=>clicks.push(second),
@@ -28,12 +31,20 @@ async function recoveryRegressions() {
           if (!second && firstFails) throw original;
         },
         saveOriginal:async error=>{if (!persist) throw Error('disk full');saved=error;},
-        inspect:async()=>state,claim:()=>true,emit:event=>events.push('GMT native entry '+event),
+        script:'momentum-stage67e2-ui.mjs',
+        inspect:async()=>{inspections++;return state;},claim:()=>{claims++;return grant;},
+        emit:event=>events.push('GMT native entry '+event),
+        report:value=>{
+          if (reportFails) throw Error('private sink error');
+          records.push(JSON.parse(JSON.stringify(value)));
+        },
       });
     } catch (error) { thrown=error; }
     assert.deepEqual(attempts,clicks);
     const output=events.join('\n');
-    return {clicks,saved,thrown,classify:(passed,finished=true)=>entryClassification(output+(finished?'\nGMT native entry transitions-verified':''),passed)};
+    assert.equal(records.length,reportFails?0:1);
+    assert.equal(inspections,firstFails&&persist?1:0);
+    return {clicks,saved,thrown,claims,record:records[0],output,classify:(passed,finished=true)=>entryClassification(output+(finished?'\nGMT native entry transitions-verified':''),passed)};
   }
   const first=await trial({firstFails:false});
   assert.deepEqual(first.clicks,[false]);assert.equal(first.saved,undefined);
@@ -48,6 +59,43 @@ async function recoveryRegressions() {
     await assert.rejects(check(),new RegExp(stage));
     assert.equal(recovered.classify(false),'FAIL_SUBSEQUENT_ASSERTION');
   }
+  assert.deepEqual([first.record.reason,first.record.eligible,first.record.claimed,first.claims],['not-required',null,null,0]);
+  assert.equal(first.record.settledWindowed,null);
+  assert.deepEqual(recovered.record.inputs,settled);
+  assert.deepEqual([recovered.record.version,recovered.record.transition,recovered.record.script,recovered.record.initial],
+    [1,1,'momentum-stage67e2-ui.mjs','entry-timeout']);
+  assert.deepEqual([recovered.record.eligible,recovered.record.claimed,recovered.record.reason,recovered.claims],
+    [true,true,'granted',1]);
+  assert.equal(recovered.record.settledWindowed,true);
+  assert.equal(recovered.record.requiredMs,36500);
+  const denied=await trial({grant:false});
+  assert.equal(denied.thrown,original);
+  assert.deepEqual([denied.record.eligible,denied.record.claimed,denied.record.reason,denied.claims],[true,false,'claim-rejected',1]);
+  const changes=[
+    {orderedFailure:undefined,matchedCancellation:false},{clicks:3},{actionable:false},{actionable:undefined},
+    {healthy:false},{remaining:36499.75,scriptRemainingMs:36499.75},
+    {remaining:-1,partitionRemainingMs:-1},{oneWindow:false,sameOwner:false},
+    {beginnings:2,matchedCancellation:false},{used:true},
+  ];
+  for (const change of changes) {
+    const state=Object.freeze({...settled,...change});
+    const rejected=await trial({state});
+    assert.equal(rejected.thrown,original);
+    assert.deepEqual([rejected.record.eligible,rejected.record.claimed,rejected.claims],[false,null,0]);
+    for (const [key,value] of Object.entries(state)) assert.equal(rejected.record.inputs[key],value??null);
+  }
+  const unsafe=await trial({state:{...settled,privatePath:'/secret/fixture',env:'unrelated',
+    window:'private title',elapsedMs:Infinity,failures:1e50,unused:'x'.repeat(8192)}});
+  const encoded=JSON.stringify(unsafe.record);
+  assert.ok(Buffer.byteLength(encoded)<2048 && !/secret|private title|privatePath|unrelated|xxxxx/.test(encoded));
+  for (const key of ['window','elapsedMs','failures']) assert.equal(unsafe.record.inputs[key],null);
+  for (const firstFails of [true,false]) {
+    const missing=await trial({firstFails,reportFails:true});
+    assert.equal(missing.thrown,undefined);assert.match(missing.output,/decision-report-unavailable/);
+    assert.equal(missing.classify(true),'FAIL_SUBSEQUENT_ASSERTION');
+    assert.deepEqual(missing.clicks,firstFails?[false,true]:[false]);
+  }
+  console.log('PASS decision reporting: exact inputs, claim outcomes, separate budgets, immutable fixtures, privacy and sink failure');
   const failed=await trial({secondFails:true});
   assert.equal(failed.thrown.cause,original);assert.equal(failed.thrown.errors.length,2);
   assert.deepEqual(failed.clicks,[false,true]);assert.equal(failed.classify(false),'FAIL_RECOVERY_ATTEMPT');

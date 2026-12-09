@@ -2,6 +2,7 @@
 // keyboard, coordination, and official-directory tests keep their original policy.
 import assert from 'node:assert/strict';
 import {performance} from 'node:perf_hooks';
+import {writeSync} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import {expect} from './isolated-electron.mjs';
 import {fullscreenSummary} from './ui-diagnostic-summary.mjs';
@@ -25,7 +26,44 @@ function assertionTimeout(error) {
     m.message.includes('Timeout 15000ms exceeded while waiting on the predicate');
 }
 
-export async function exerciseEntry({click,assertEntered,inspect,claim,emit,saveOriginal}) {
+// One original transition per script in its worker journal. Only project the
+// sampled primitives. Unknowns must survive JSON serialization as explicit nulls.
+function decisionRecord(script,state,initial,accepted,claimed,reason) {
+  assert.ok(entryScripts.includes(script));
+  const number = value => Number.isFinite(value) && Math.abs(value)<=Number.MAX_SAFE_INTEGER ? value : null;
+  const flag = value => typeof value==='boolean' ? value : null;
+  const flags = ['matchedCancellation','cancelObserved','orderedFailure','oneWindow','sameOwner','windowValid','rendererPending','controllerPending',
+    'pending','nativeFull','controllerFull','actionable','healthy','used','clicked','sawPending','visible','electronFull'];
+  const counts = ['window','clicks','enterCalls','exitCalls','entries','leaves','beginnings','failures'];
+  const inputs = {};
+  for (const key of flags) inputs[key]=flag(state?.[key]);
+  for (const key of counts) {
+    const v=state?.[key];
+    inputs[key]=Number.isSafeInteger(v) && v>=0 ? v : null;
+  }
+  for (const key of ['failureMs','elapsedMs','scriptRemainingMs','partitionRemainingMs','remaining']) inputs[key]=number(state?.[key]);
+  const settlement=[inputs.rendererPending,inputs.controllerPending,inputs.nativeFull,inputs.electronFull,inputs.controllerFull];
+  const ownedWindow=inputs.sameOwner===true && inputs.oneWindow===true && inputs.windowValid===true;
+  const settledWindowed=ownedWindow && !settlement.includes(null) ? settlement.every(value=>!value) : null;
+  return {version:1,script,transition:1,initial,inputs,
+    settledWindowed,
+    otherFunctionalFailure:null,lifecycleFailure:null,requiredMs:entryMs+cleanupMs+evidenceMs,
+    eligible:accepted,claimed,reason};
+}
+
+// A single bounded write to the existing child output is retained in the
+// worker result. Keep this namespace separate from the functional event sequence.
+function persistDecision(record) {
+  const line=Buffer.from('GMT fullscreen recovery decision '+JSON.stringify(record)+'\n');
+  assert.ok(line.length<=2048);
+  assert.equal(writeSync(1,line),line.length);
+}
+
+export async function exerciseEntry({click,assertEntered,inspect,claim,emit,saveOriginal,script,report=persistDecision}) {
+  function record(state,initial,accepted,claimed,reason) {
+    try { report(decisionRecord(script,state,initial,accepted,claimed,reason)); return true; }
+    catch { emit('decision-report-unavailable'); return false; }
+  }
   await click(false);
   try {
     await assertEntered();
@@ -33,9 +71,17 @@ export async function exerciseEntry({click,assertEntered,inspect,claim,emit,save
     if (!assertionTimeout(original)) throw original;
     emit('initial-timeout');
     // Keep the original assertion as the primary error when evidence is unavailable.
-    try { await saveOriginal(original); } catch { emit('unattributed'); throw original; }
+    try { await saveOriginal(original); } catch {
+      record(null,'entry-timeout',null,null,'original-error-unavailable');
+      emit('unattributed'); throw original;
+    }
     const state = await inspect().catch(()=>null);
-    if (!eligible(state) || !claim()) {
+    const accepted=eligible(state);
+    const claimed=accepted ? claim() : null;
+    const reason=accepted ? (claimed?'granted':'claim-rejected') :
+      (state==null?'observation-unavailable':'eligibility-rejected');
+    const reported=record(state,'entry-timeout',accepted,claimed,reason);
+    if (!accepted || !claimed) {
       emit(state?.cancelObserved ? 'ineligible' : 'unattributed');
       throw original;
     }
@@ -47,10 +93,11 @@ export async function exerciseEntry({click,assertEntered,inspect,claim,emit,save
       emit('second-failed');
       throw new AggregateError([original,second],'Confirmed cancellation followed by failed entry',{cause:original});
     }
-    emit('second-entered');
+    emit(reported?'second-entered':'second-entered-without-decision');
     return;
   }
-  emit('first-entered');
+  const reported=record(null,'entry-passed',null,null,'not-required');
+  emit(reported?'first-entered':'first-entered-without-decision');
 }
 
 export function entryClassification(output,passed) {
@@ -75,8 +122,16 @@ async function boundedRead(read) {
 export function nativeEntry({app,page,owner,errors,assertEntered,script}) {
   assert.ok(entryScripts.includes(script));
   const button = page.getByLabel('Enter macOS Fullscreen',{exact:true});
-  const deadline=Math.min(Number(process.env.GMT_UI_EVIDENCE_DEADLINE),Number(process.env.GMT_FULLSCREEN_SCRIPT_DEADLINE));
+  const partitionDeadline=Number(process.env.GMT_UI_EVIDENCE_DEADLINE);
+  const scriptDeadline=Number(process.env.GMT_FULLSCREEN_SCRIPT_DEADLINE);
+  const deadline=Math.min(partitionDeadline,scriptDeadline);
   const end=performance.now() + deadline-Date.now();
+  function budgets() {
+    const monotonicRemaining=end-performance.now();
+    const wallNow=Date.now();
+    return {remaining:Math.min(monotonicRemaining,deadline-wallNow),
+      scriptRemainingMs:scriptDeadline-wallNow,partitionRemainingMs:partitionDeadline-wallNow};
+  }
   let recovered=false;
   async function observe() {
     const [raw,renderer,status]=await Promise.all([
@@ -100,17 +155,23 @@ export function nativeEntry({app,page,owner,errors,assertEntered,script}) {
           if (!recovery) return assertEntered();
           await Promise.all([assertEntered(),expect.poll(()=>app.evaluate(()=>globalThis.__gmtReadFullscreenFailure?.().entries),{timeout:15000}).toBe(1)]);
         },
-        emit,
+        emit,script,
         saveOriginal:error=>writeFile('test-results/'+script+'.first-entry-error.txt',String(error.stack),{flag:'wx',mode:0o600}),
         inspect:()=>boundedRead(async()=>{
           // Playwright trial performs real hit-testing without delivering a click.
           const actionable=await button.click({trial:true,timeout:350}).then(()=>true,()=>false);
           const {raw,renderer,status,s}=await observe();
-          return {cancelObserved:raw.native?.failures>0,matchedCancellation:raw.native?.orderedFailure===true && s.outcome==='appkit-entry-cancelled' && s.visible===true &&
+          return {orderedFailure:raw.native?.orderedFailure,sameOwner:s.sameWindow,window:raw.window,
+            enterCalls:raw.enterCalls,exitCalls:raw.exitCalls,entries:raw.entries,leaves:raw.leaves,
+            beginnings:raw.native?.beginnings,failures:raw.native?.failures,
+            failureMs:raw.native?.failures===1?raw.native.failureMs:null,
+            rendererPending:renderer?.pending,controllerPending:status?.transitioning,
+            elapsedMs:raw.elapsed,clicked:renderer?.clicked,sawPending:renderer?.sawPending,
+            visible:raw.visible,electronFull:raw.full,cancelObserved:raw.native?.failures>0,matchedCancellation:raw.native?.orderedFailure===true && s.outcome==='appkit-entry-cancelled' && s.visible===true &&
               Number.isFinite(raw.native?.failureMs),
             oneWindow:raw.oneWindow,clicks:renderer?.clicks,pending:status?.transitioning===false && renderer?.pending===false ? false : null,
             controllerFull:status?.fullscreen,nativeFull:raw.native?.fullscreen,windowValid:!page.isClosed() && owner?.pid===app.process().pid,
-            actionable,healthy:errors.length===0,used:recoveryUsed,remaining:Math.min(end-performance.now(),deadline-Date.now())};
+            actionable,healthy:errors.length===0,used:recoveryUsed,...budgets()};
         }),
         claim:()=>{if(recoveryUsed)return false;recoveryUsed=true;recovered=true;return true;},
       });
