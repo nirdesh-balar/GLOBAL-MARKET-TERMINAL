@@ -4,7 +4,7 @@ import { boundedNativeOperation, CLEANUP_BUDGET_MS } from './native-cleanup.mjs'
 import { nativeScriptBudget } from './native-script-runner.mjs';
 
 // This helper is called only from a failing test. Detailed state stays on the runner.
-export async function captureFailure({ script, directory, error, context, page, observations, errors, consoleErrors }) {
+export async function captureFailure({ script, directory, error, context, page, observations, errors, consoleErrors, screenshotPath }) {
   const started = performance.now();
   // Reserve directory creation, record persistence and the B4 summary before cleanup.
   const reserve = CLEANUP_BUDGET_MS + 600;
@@ -19,12 +19,12 @@ export async function captureFailure({ script, directory, error, context, page, 
   try {
     await boundedNativeOperation('Prepare failure directory', () => mkdir(directory,{recursive:true}), 100);
     await Promise.all(Object.entries({
-      screenshot:() => page.screenshot({path:join(directory,'failure.png'),timeout:Math.floor(budget)}),
+      screenshot:() => page.screenshot({path:screenshotPath ?? join(directory,'failure.png'),timeout:Math.floor(budget)}),
       ...observations,
     }).map(async ([key, operation]) => {
       try {
         const value = await boundedNativeOperation(key, operation, budget);
-        record[key] = key === 'screenshot' ? 'failure.png' : value;
+        record[key] = key === 'screenshot' ? (screenshotPath ?? 'failure.png') : value;
       } catch {
         record.unavailable.push(key);
       }
@@ -32,6 +32,7 @@ export async function captureFailure({ script, directory, error, context, page, 
     record.elapsedMs = Math.round(performance.now() - started);
     await boundedNativeOperation('Write failure record', () =>
       writeFile(join(directory,'failure.json'),JSON.stringify(record,null,2),{mode:0o600}), 250);
+    return record;
   } catch {
     console.error('GMT local evidence unavailable: failure record could not be written');
   }
@@ -65,4 +66,14 @@ export function crosshairSnapshot({time,id}) {
     visibleTime:scale?.getVisibleRange(), scroll:scale?.scrollPosition(), chart:host?.getBoundingClientRect().toJSON(),
     panes:chart?.panes().map((p,i)=>({size:chart.paneSize(i),bounds:p.getHTMLElement()?.getBoundingClientRect().toJSON()})),
     dockTime:dock?.dataset.candleTime,reading:output?.getAttribute('data-value'),formatted:output?.textContent};
+}
+
+// If both the test and close fail, preserve the original thrown assertion.
+// isolated-electron independently journals the cleanup error for runner acceptance.
+export async function closeAfterDiagnostic(app, primaryError) {
+  try { await app?.close(); }
+  catch (error) {
+    if (!primaryError) throw error;
+    console.error('GMT native diagnostic cleanup also failed');
+  }
 }

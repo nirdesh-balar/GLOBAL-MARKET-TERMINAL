@@ -1,0 +1,63 @@
+// Runs in the test-owned Electron main process. The original window method is
+// invoked exactly once per real caller, with the original receiver and arguments.
+export function observeFullscreen({BrowserWindow}, addonPath) {
+  const windows = BrowserWindow.getAllWindows();
+  if (windows.length !== 1) return;
+  const w = windows[0];
+  let observer, enterCalls = 0, exitCalls = 0, entries = 0, leaves = 0;
+  const original = w.setFullScreen;
+  const descriptor = Object.getOwnPropertyDescriptor(w,'setFullScreen');
+  let first = null;
+  if (addonPath) {
+    try {
+      const module = {exports:{}};
+      process.dlopen(module,addonPath);
+      if (module.exports.install(w.getNativeWindowHandle())) observer = module.exports;
+    } catch { /* leave native cancellation evidence unavailable */ }
+  }
+  function enter() { entries++; }
+  function leave() { leaves++; }
+  w.on('enter-full-screen',enter);
+  w.on('leave-full-screen',leave);
+  w.setFullScreen = function(target) {
+    if (target === true) {
+      enterCalls++;
+      if (enterCalls === 1) {
+        first = {visible:w.isVisible(),focused:w.isFocused(),ms:performance.now()};
+        observer?.arm();
+      }
+    } else if (target === false) {
+      exitCalls++;
+      observer?.stop();
+    }
+    return original.apply(this,arguments);
+  };
+  globalThis.__gmtReadFullscreenFailure = () => ({
+    pid:process.pid,window:w.id,enterCalls,exitCalls,entries,leaves,
+    full:w.isFullScreen(),visible:w.isVisible(),focused:w.isFocused(),
+    requestVisible:first?.visible,requestFocused:first?.focused,
+    elapsed:first ? performance.now()-first.ms : null,native:observer?.snapshot(),
+  });
+  w.once('closed',()=>{
+    observer?.stop();
+    w.off('enter-full-screen',enter);
+    w.off('leave-full-screen',leave);
+    if (descriptor) Object.defineProperty(w,'setFullScreen',descriptor);
+    else delete w.setFullScreen;
+    delete globalThis.__gmtReadFullscreenFailure;
+  });
+  return {pid:process.pid,window:w.id};
+}
+
+// Record the actual click and controller broadcasts through the normal preload API.
+export function watchFullscreenButton() {
+  let clicked = false, pending = null, sawPending = false;
+  document.addEventListener('click',event=>{
+    if (event.target.closest('button[aria-label="Enter macOS Fullscreen"]')) clicked=true;
+  },{capture:true,passive:true});
+  window.terminal.onWindowState(state=>{
+    pending=state.transitioning;
+    if (clicked && pending) sawPending=true;
+  });
+  window.__gmtReadFullscreenButton = () => ({clicked,pending,sawPending});
+}

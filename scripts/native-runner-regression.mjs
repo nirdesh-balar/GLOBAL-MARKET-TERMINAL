@@ -1,3 +1,4 @@
+import {uiDiagnosticRegressions} from './ui-diagnostic-regressions.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -553,3 +554,5 @@ assert.equal(sparse.cleanup_outcome,'unverified');
 console.log('PASS native failure reporting: journal agreement, ambiguity, incomplete fields, bounded output and closed sink');
 assert.equal(results.length,10);
 console.log('PASS native runner regression cases 10/10 '+JSON.stringify({results,unrelatedSentinelProtected:true}));
+
+await uiDiagnosticRegressions();

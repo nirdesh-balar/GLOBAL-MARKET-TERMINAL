@@ -53,3 +53,22 @@ The reference is OpenAlgo Charts at `c21afe49e927bac265203309e9903780c68fe923`, 
 EFI is measured in price times reported volume units. Its first possible default reading is at index 13. Both engines accumulate the finite force seed exactly before rounding its mean, including when opposite maximum forces leave a subnormal residual. Any unknown force clears the running EMA. NETVOL has provider volume units and requires valid current volume even on an unchanged close or the first loaded candle. Index and FX zero placeholders remain unknown. This differs from the reference treatment of missing volume and gapped EMA state. Neither study infers trade-side classification.
 
 The B4 oracle constructs decimal and rational values from the actual binary64 inputs. It independently verifies composite-price cancellation, a small-deviation ratio and exact and near-cancelling recursive Force updates in both engines. The exact %B fallback operates on at most 500 bars and locates the rounded binary64 result by comparing squared quantities. The ordinary fast path uses floating-point translated moments. A flat window or an unrepresentable result is unavailable. EFI and NETVOL report invalid historical input separately from healthy startup. The momentum and volume math scripts run the oracle alongside the existing vectors. The B4 native script verifies financial coordinates, actual pane pixels, historical crosshair readings, nondefault settings, preset replacement and restart.
+
+### Focused native failure diagnostics
+
+In a disposable official-origin checkout, build the exact clean commit, then run
+`node scripts/diagnose-native-ui.mjs global-ui.mjs <commit> <tree>` or use
+`trend-stage67e1-ui.mjs` in the same command. Each invocation runs one original
+script through the native runner. Prepare the locked dependencies first. The
+launcher checks the source and embedded revision, prepares its local output
+and records session ownership and cleanup in an exclusive result directory.
+
+Global failure output describes the post-failure hit test and up to 32 recent
+events from the test renderer. Dialog and backdrop identities are local to that
+document. Trend observes the owned window's actual fullscreen calls and events.
+A test-only AppKit observer forwards the real delegate callback and attributes a
+failure only to a single matching entry. Inaccessible native evidence is unknown.
+A controller timeout, cleanup, or a successful later run cannot establish that an
+earlier transition was cancelled. The mandatory native entry and both Escape
+assertions retain their original meaning. Detailed records and screenshots stay
+in ignored test-results. Failure capture reserves the existing cleanup budget.
