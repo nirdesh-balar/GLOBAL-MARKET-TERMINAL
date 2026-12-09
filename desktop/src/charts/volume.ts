@@ -1,3 +1,4 @@
+import {exactMean,weightedForce} from './b4Arithmetic';
 /** E3A causal volume math. Financial definitions/units: PHASE67E3A_FORMULAS.md. */
 import type {Candle,IndicatorConfig,MarketMetadata} from '../types';
 import type {Study} from './indicators';
@@ -20,47 +21,20 @@ function rawForce(close:number,previous:number,volume:number):N {
  const force=finite(change)?change*volume:((close/2-previous/2)*volume)*2;
  return finite(force)?force:null;
 }
-// Compute the seed once per uninterrupted run. Binary64 values are signed
-// integer multiples of 2^-1074, including subnormals. Summing in those units
-// preserves small residuals after cancellation and allows an overflowing sum.
-function forceSeedMean(seed:number[]):number {
- const bits=new DataView(new ArrayBuffer(8));
- const hiddenBit=1n<<52n;
- let total=0n;
- for(const value of seed){
-   bits.setFloat64(0,value);
-   const encoded=bits.getBigUint64(0);
-   const exponent=Number((encoded>>52n)&0x7ffn);
-   const fraction=encoded&(hiddenBit-1n);
-   const units=exponent===0?fraction:(hiddenBit+fraction)<<BigInt(exponent-1);
-   total+=value<0?-units:units;
- }
- const magnitude=total<0n?-total:total;
- const count=BigInt(seed.length);
- // Choose a representable spacing, then round the quotient to nearest-even.
- const shift=Math.max(0,(magnitude/count).toString(2).length-53);
- const divisor=count<<BigInt(shift);
- let significand=magnitude/divisor;
- const twiceRemainder=2n*(magnitude%divisor);
- if(twiceRemainder>divisor || (twiceRemainder===divisor && (significand&1n)===1n))significand++;
- const mean=Number(significand)*2**(shift-1074);
- return total<0n && mean!==0?-mean:mean;
-}
 function forceAverage(state:{seed:number[];last:N},raw:N,length:number):N {
  if(raw===null){state.seed=[];return state.last=null;}
  if(length===1)return state.last=raw;
  if(state.last===null){
    state.seed.push(raw);
    if(state.seed.length<length)return null;
-   state.last=forceSeedMean(state.seed);
+   state.last=exactMean(state.seed);
    state.seed=[];
    return state.last;
  }
- const alpha=2/(length+1),scale=Math.max(Math.abs(raw),Math.abs(state.last));
- return state.last=scale?scale*((raw/scale)*alpha+(state.last/scale)*(1-alpha)):0;
+ return state.last=weightedForce(raw,state.last,length);
 }
 export const volumeGood=(r:Candle|undefined,ctx:VolumeContext={}):r is Candle=>!!r&&['open','high','low','close','volume'].every(k=>finite(r[k as 'open']))&&r.volume!>=0&&!(ctx.zero_volume_is_missing&&r.volume===0)&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high);
-export interface VolumeState {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;total?:N;broken?:boolean;invalidSeen?:boolean}
+export interface VolumeState {smooth:Record<string,{seed:number[];last:N}>;windows:Record<string,N[]>;total?:N;broken?:boolean;invalidSeen?:boolean;forceOverflow?:boolean}
 const fresh=():VolumeState=>({smooth:{},windows:{}});
 export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContext={},start=0,initial:VolumeState=fresh()){
  const state=structuredClone(initial),values:N[]=Array(rows.length).fill(null);let beforeLast=fresh();const k=c.kind,n=c.length;
@@ -80,6 +54,7 @@ export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContex
    }
   }else if(k==='EFI'){
    const force=ok && validPrices(old)?rawForce(r.close,old.close,v!):null;
+   if(ok && validPrices(old) && force===null)state.forceOverflow=true;
    value=forceAverage(state.smooth.force??(state.smooth.force={seed:[],last:null}),force,n);
   }else if(['OBV','ADL','NVI','PVI','PVT'].includes(k)){
    if(!ok)state.broken=true;
@@ -101,3 +76,11 @@ export function volumeCalculate(rows:Candle[],c:IndicatorConfig,ctx:VolumeContex
 export function volumeStudies(rows:Candle[],c:IndicatorConfig,values:N[],ctx:VolumeContext={}):Study[]{const o=c.line_options?.[c.kind]??{};if(o.visible===false)return [];return [{id:c.id,name:c.kind,pane:'e3a:'+c.id,histogram:c.kind==='NETVOL',linear_scale:true,units:volumeUnits(c,ctx),color:o.color??c.color,width:o.width??c.width,style:o.style??c.style,opacity:o.opacity??c.opacity??1,levels:c.reference_levels??volumeLevels[c.kind]??[],points:rows.map((r,i)=>({time:r.time,value:values[i]}))}];}
 export function volumeWarning(rows:Candle[],c:IndicatorConfig,ctx:VolumeContext={}){return rows.some(r=>!volumeGood(r,ctx))?`${c.id}: Missing/invalid volume or OHLC; unknown volume is not zero. Cumulative studies remain unavailable after an unknown contribution; rolling studies require complete windows.`:`${c.id}: Volume study unavailable: insufficient history or undefined denominator/return.`;}
 export const volumeAliases:Record<string,string[]>={NETVOL:['Signed Volume'],ADL:['A/D','AD','Accumulation Distribution'],VO:['PVO','Percentage Volume Oscillator'],EOM:['EMV'],PVT:['VPT','Volume Price Trend'],TMF:['Twiggs']};
+
+export function b4VolumeWarning(kind:'EFI'|'NETVOL',state:VolumeState):string|null {
+ if(state.invalidSeen)return kind==='NETVOL'
+   ? 'Net Volume: Missing or invalid price/volume. Readings resume with valid inputs.'
+   : 'Elder Force Index: Missing or invalid price/volume. EFI reseeds on consecutive valid Force values.';
+ if(kind==='EFI' && state.forceOverflow)return 'Elder Force Index: Force exceeds the numeric range. EFI reseeds on consecutive valid Force values.';
+ return null;
+}

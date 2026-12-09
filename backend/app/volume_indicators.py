@@ -3,6 +3,7 @@ Cumulative values never silently restart after an unknown contribution.
 """
 import math
 from fractions import Fraction
+from .b4_arithmetic import weighted_force
 from .indicators import rolling,smooth,source
 from .momentum_indicators import valid
 KINDS=('OBV','CMF','MFI','ADL','VO','EOM','NVI','PVI','PVT','TMF','VROC','EFI','NETVOL')
@@ -29,7 +30,6 @@ def elder_force(rows, volumes, length):
     output = []
     seed = []
     last = None
-    alpha = 2 / (length + 1)
     for i, row in enumerate(rows):
         raw = None
         if i and volumes[i] is not None and valid(rows[i-1]):
@@ -47,9 +47,7 @@ def elder_force(rows, volumes, length):
                 last = float(sum(map(Fraction, seed)) / length)
                 seed.clear()
         else:
-            scale = max(abs(raw), abs(last))
-            if scale:
-                last = scale * ((raw / scale) * alpha + (last / scale) * (1-alpha))
+            last = weighted_force(raw,last,length)
         output.append(last)
     return output
 
@@ -113,3 +111,13 @@ def volume_studies(rows,c,context=None):
 def warning(rows,c,context=None):
     if any(not good(r,context) for r in rows):return f"{c['id']}: Missing/invalid volume or OHLC; unknown volume is not zero. Cumulative studies remain unavailable after an unknown contribution; rolling studies require complete windows."
     return f"{c['id']}: Volume study unavailable: insufficient history or undefined denominator/return."
+
+def b4_volume_warning(rows, config, context):
+    kind = config['kind']
+    if any(not good(row,context) for row in rows):
+        if kind=='NETVOL':
+            return 'Net Volume: Missing or invalid price/volume. Readings resume with valid inputs.'
+        return 'Elder Force Index: Missing or invalid price/volume. EFI reseeds on consecutive valid Force values.'
+    if kind=='EFI' and any(raw_force(b['close'],a['close'],b['volume']) is None for a,b in zip(rows,rows[1:])):
+        return 'Elder Force Index: Force exceeds the numeric range. EFI reseeds on consecutive valid Force values.'
+    return None

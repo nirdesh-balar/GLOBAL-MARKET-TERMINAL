@@ -2,6 +2,7 @@
 No transport, signals or persistence. Existing SMA/WMA/EMA/Wilder helpers are reused.
 """
 import math
+from .b4_arithmetic import composite_mean, percent_b
 from .indicators import rolling,smooth,source
 KINDS=('STOCH','CCI','ROC','AO','MOM','WILLR','ULTOSC','TSI','FISHER','PPO','KST','COPPOCK','CKS','KC','DC','STDDEV','HV','CHAIKIN_VOL','CHOP','MASS','BOP','BBP')
 OVERLAYS=('CKS','KC','DC')
@@ -12,20 +13,6 @@ LEVELS={'BBP':[0,.5,1],'BOP':[0],'STOCH':[20,80],'CCI':[-100,0,100],'ROC':[0],'A
 def valid(r):
     return all(isinstance(r.get(k),(float,int)) and not isinstance(r[k],bool) and math.isfinite(r[k]) for k in ('open','high','low','close')) and r['high']>=max(r['open'],r['close'],r['low']) and r['low']<=min(r['open'],r['close'],r['high'])
 def ratio(a,b,factor=1):return None if a is None or b is None or b==0 else factor*a/b
-
-def percent_b(window, multiplier):
-    origin = window[0]
-    offsets = [value - origin for value in window]
-    if any(not math.isfinite(value) for value in offsets):
-        offsets = [value / 2 - origin / 2 for value in window]
-    scale = max(map(abs, offsets))
-    if scale == 0:
-        return None
-    normalized = [offset / scale for offset in offsets]
-    center = math.fsum(normalized) / len(window)
-    sigma = math.sqrt(math.fsum((value - center)**2 for value in normalized) / len(window))
-    return .5 + ((normalized[-1] - center) / sigma) * .5 / multiplier
-
 
 def balance_of_power(row):
     span = row['high'] - row['low']
@@ -73,12 +60,9 @@ def calculate_momentum(rows,c,interval='1d'):
             mean=sum(w)/n;dev=sum(abs(v-mean) for v in w)/n;values.append(ratio(w[-1]-mean,dev,.015**-1))
         add('CCI',values)
     elif kind=='BBP':
-        for i, value in enumerate(x):
-            if value is not None and not math.isfinite(value):
-                keys = {'HL2': ('high','low'), 'HLC3': ('high','low','close'), 'OHLC4': ('open','high','low','close')}[c['source']]
-                prices = [rows[i][key] for key in keys]
-                scale = max(map(abs, prices))
-                x[i] = math.fsum(price / scale for price in prices) / len(prices) * scale
+        keys = {'HL2': ('high','low'), 'HLC3': ('high','low','close'), 'OHLC4': ('open','high','low','close')}.get(c['source'])
+        if keys:
+            x = [composite_mean([row[k] for k in keys]) if good else None for row,good in zip(rows,ok)]
         add(NAMES[kind], [percent_b(w, c['deviation']) if w else None for w in windows(x,n)])
     elif kind=='BOP':
         add(NAMES[kind], [balance_of_power(r) if good else None

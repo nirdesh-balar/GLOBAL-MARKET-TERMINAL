@@ -1,3 +1,4 @@
+import {compositeMean,percentB} from './b4Arithmetic';
 /** E2 causal bar-indexed studies. See PHASE67E2_FORMULAS.md for warmups/units.
  * Recursive state resumes BEFORE a forming bar; derived windows are bounded.
  */
@@ -15,25 +16,14 @@ const fresh=():E2State=>({smooth:{},windows:{}});
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
 const valid=(r:Candle|undefined):r is Candle=>!!r&&['open','high','low','close'].every(k=>finite(r[k as 'open']))&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close,r.high);
 const get=(r:Candle|undefined,c:IndicatorConfig):N=>!valid(r)?null:c.source==='HL2'?(r.high+r.low)/2:c.source==='HLC3'?(r.high+r.low+r.close)/3:c.source==='OHLC4'?(r.open+r.high+r.low+r.close)/4:r[c.source];
-// Translate before scaling to retain small representable changes at a large offset.
-function percentB(values:number[], deviation:number):N {
-  const origin=values[0];
-  let offsets=values.map(value=>value-origin);
-  if(offsets.some(value=>!Number.isFinite(value)))offsets=values.map(value=>value/2-origin/2);
-  const scale=Math.max(...offsets.map(Math.abs));
-  if(scale===0)return null;
-  const normalized=offsets.map(value=>value/scale);
-  const center=mean(normalized);
-  const sigma=Math.sqrt(mean(normalized.map(value=>(value-center)**2)));
-  const result=.5+((normalized[normalized.length-1]-center)/sigma)*.5/deviation;
-  return Number.isFinite(result)?result:null;
-}
 function percentSource(row:Candle,config:IndicatorConfig):N {
-  const value=get(row,config);
-  if(value===null||Number.isFinite(value))return value;
-  const components=config.source==='HL2'?[row.high,row.low]:config.source==='HLC3'?[row.high,row.low,row.close]:[row.open,row.high,row.low,row.close];
-  const scale=Math.max(...components.map(Math.abs));
-  return mean(components.map(price=>price/scale))*scale;
+  if(!valid(row))return null;
+  switch(config.source){
+    case 'HL2':return compositeMean([row.high,row.low]);
+    case 'HLC3':return compositeMean([row.high,row.low,row.close]);
+    case 'OHLC4':return compositeMean([row.open,row.high,row.low,row.close]);
+    default:return row[config.source];
+  }
 }
 function balanceOfPower(row:Candle):N {
   let span = row.high - row.low;

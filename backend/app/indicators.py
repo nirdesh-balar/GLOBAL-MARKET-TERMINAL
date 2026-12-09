@@ -46,7 +46,7 @@ def atr(rows,p):
 class IndicatorCalculator:
     @staticmethod
     def calculate(rows,configs,interval='1d',market_timezone='Asia/Kolkata',volume_context=None,reference_context=None):
-        from .volume_indicators import KINDS as VOLUME,volume_studies,warning,good
+        from .volume_indicators import KINDS as VOLUME,volume_studies,warning,good,b4_volume_warning
         from .models import IndicatorConfig
         from .trend_indicators import KINDS,trend_studies
         from .momentum_indicators import KINDS as E2,momentum_studies
@@ -62,7 +62,11 @@ class IndicatorCalculator:
                 result,notices=custom_studies(rows,cfg,interval,{**(reference_context or {}),**(volume_context or {})});series.extend(result);warnings.extend(f'{id}: {v}' for v in notices);continue
             if kind in VOLUME:
                 result=volume_studies(rows,cfg,volume_context);series.extend(result)
-                if any(not good(r,volume_context) for r in rows) or not any(p['value'] is not None for s in result for p in s['points']):warnings.append(warning(rows,cfg,volume_context))
+                if kind in ('EFI','NETVOL'):
+                    notice = b4_volume_warning(rows,cfg,volume_context)
+                    if notice:
+                        warnings.append(notice)
+                elif any(not good(r,volume_context) for r in rows) or not any(p['value'] is not None for s in result for p in s['points']):warnings.append(warning(rows,cfg,volume_context))
                 continue
             if kind in E2:
                 result=momentum_studies(rows,cfg,interval);series.extend(result)

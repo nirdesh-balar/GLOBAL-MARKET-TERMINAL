@@ -2,7 +2,7 @@ import type {Presentable} from './studyPresentation';
 import {rolling,smooth,rsi} from './math';
 export {rolling,smooth,sma,ema,rsi} from './math';
 import {isCustom,customNames,customDefaults,customStudies,customStyleOutputs,validateCustom,type CustomContext} from './custom';
-import {isVolume,volumeNames,volumeDefaults,volumeCalculate,volumeStudies,volumeWarning,volumeGood,type VolumeContext} from './volume';
+import {isVolume,volumeNames,volumeDefaults,volumeCalculate,volumeStudies,b4VolumeWarning,volumeWarning,volumeGood,type VolumeContext} from './volume';
 import {isMomentum,momentumNames,e2Defaults,e2Levels,momentumCalculate,momentumStudies} from './momentum';
 import {isTrend,trendNames,trendCalculate,type TrendField} from './trend';
 import {marketDay} from '../services/marketTime';
@@ -67,7 +67,18 @@ export function calculateIndicators(rows:Candle[],configs:IndicatorConfig[],inte
  if(rows.some((r,i)=>!Number.isFinite(r.time)||(i>0&&r.time<=rows[i-1].time)))return {series,warnings:['Invalid candle timestamps: require finite, unique, chronological UTC times.']};
  for(const cfg of configs){if(!cfg.visible)continue;const validation=validateIndicator(cfg);if(validation){warnings.push(`${cfg.id}: ${validation}`);continue;}
  if(isCustom(cfg.kind)){const output=customStudies(rows,cfg,interval,{...referenceContext,...volumeContext});series.push(...output.series);warnings.push(...output.warnings.map(w=>cfg.id+': '+w));continue;}
- if(isVolume(cfg.kind)){const result=volumeStudies(rows,cfg,volumeCalculate(rows,cfg,volumeContext).values,volumeContext);series.push(...result);if(rows.some(r=>!volumeGood(r,volumeContext))||!result.some(s=>s.points.some(p=>p.value!==null)))warnings.push(volumeWarning(rows,cfg,volumeContext));continue;}
+ if(isVolume(cfg.kind)){
+   const output=volumeCalculate(rows,cfg,volumeContext);
+   const result=volumeStudies(rows,cfg,output.values,volumeContext);
+   series.push(...result);
+   if(cfg.kind==='EFI'||cfg.kind==='NETVOL'){
+     const notice=b4VolumeWarning(cfg.kind,output.state);
+     if(notice)warnings.push(notice);
+   }else if(rows.some(r=>!volumeGood(r,volumeContext))||!result.some(s=>s.points.some(p=>p.value!==null))){
+     warnings.push(volumeWarning(rows,cfg,volumeContext));
+   }
+   continue;
+ }
  if(isMomentum(cfg.kind)){const result=momentumStudies(rows,cfg,momentumCalculate(rows,cfg,interval).fields);series.push(...result);if(!result.some(s=>s.points.some(p=>p.value!==null)))warnings.push(`${cfg.id}: Insufficient candles or undefined values for these parameters.`);continue;}
  if(isTrend(cfg.kind)){const result=trendStudies(rows,cfg,trendCalculate(rows,cfg).fields);series.push(...result);if(!result.some(s=>s.points.some(p=>p.value!==null)))warnings.push(`${cfg.id}: Insufficient candles or undefined values for these parameters.`);continue;}
  const kind=cfg.kind,id=cfg.id,values=source(rows,cfg.source),length=cfg.length,period=cfg.period;const pane=['RSI','MACD','STOCHRSI','ATR'].includes(kind)?id:'main';

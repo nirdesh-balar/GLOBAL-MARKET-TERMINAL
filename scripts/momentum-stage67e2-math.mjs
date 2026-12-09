@@ -1,4 +1,4 @@
-import {verifyB4Cases} from './b4-reference-cases.mjs';
+import {verifyB4Cases,verifyB4NumericalReference} from './b4-reference-cases.mjs';
 import{pythonExecutable}from'./platform-paths.mjs';
 import {build} from 'esbuild';import assert from 'node:assert/strict';import {readFile,mkdir,writeFile} from 'node:fs/promises';import {spawnSync} from 'node:child_process';
 const compile=async path=>{const r=await build({entryPoints:[path],bundle:true,platform:'node',format:'esm',write:false});return import('data:text/javascript;base64,'+Buffer.from(r.outputFiles[0].text).toString('base64'));};const {calculateIndicators,defaultIndicator,indicatorCatalog,validateIndicator,studyLineNames}=await compile('desktop/src/charts/indicators.ts'),{LiveIndicators}=await compile('desktop/src/streams/indicators.ts'),{momentumNames,annualFactor}=await compile('desktop/src/charts/momentum.ts');
@@ -59,3 +59,4 @@ console.log('BOP',JSON.stringify(bopEvidence));
 let perfRows=make(5000),perfCache=new LiveIndicators();const t=performance.now();perfCache.evaluate(perfRows,configs,'1m','UTC',false);const initial=performance.now()-t,times=[];for(let i=0;i<30;i++){perfRows=[...perfRows.slice(0,-1),{...perfRows.at(-1),close:perfRows.at(-1).close+.0001}];const t=performance.now();perfCache.evaluate(perfRows,configs,'1m','UTC',true);times.push(performance.now()-t);}await mkdir('test-results',{recursive:true});await writeFile('test-results/stage67e2-math.json',JSON.stringify({checks,bopEvidence,kinds,registry:indicatorCatalog,scenarios:Object.keys(scenarios),stream_revisions:true,older_corrections:true,replay:true,perf:{initial_all_studies_5000_ms:initial,revision_avg_ms:times.reduce((a,b)=>a+b,0)/times.length,revision_max_ms:Math.max(...times)}},null,2));console.log('PASS E2 math:',checks,'point comparisons;',kinds.length,'studies;',indicatorCatalog.length,'unique registry entries;',initial,'ms initial; mean',times.reduce((a,b)=>a+b,0)/times.length,'ms revision.');
 
 verifyB4Cases(['BBP'],calculateIndicators,defaultIndicator,pythonExecutable);
+verifyB4NumericalReference(['BBP'],calculateIndicators,defaultIndicator,pythonExecutable);

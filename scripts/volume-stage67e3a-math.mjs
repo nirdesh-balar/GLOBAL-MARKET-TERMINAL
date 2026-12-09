@@ -1,4 +1,4 @@
-import {verifyB4Cases} from './b4-reference-cases.mjs';
+import {verifyB4Cases,verifyB4NumericalReference,verifyB4Warnings,verifyB4Transitions} from './b4-reference-cases.mjs';
 import{pythonExecutable}from'./platform-paths.mjs';
 import {build} from 'esbuild';import assert from 'node:assert/strict';import {mkdir,writeFile} from 'node:fs/promises';import {spawnSync} from 'node:child_process';
 const compile=async p=>{const r=await build({entryPoints:[p],bundle:true,platform:'node',format:'esm',write:false});return import('data:text/javascript;base64,'+Buffer.from(r.outputFiles[0].text).toString('base64'));};const {calculateIndicators,defaultIndicator,indicatorCatalog,validateIndicator}=await compile('desktop/src/charts/indicators.ts'),{LiveIndicators}=await compile('desktop/src/streams/indicators.ts'),{volumeNames,volumeContext}=await compile('desktop/src/charts/volume.ts');const kinds=Object.keys(volumeNames),configs=kinds.map(k=>defaultIndicator(k,k));let checks=0;assert.equal(indicatorCatalog.length,74);assert.equal(new Set(indicatorCatalog.map(r=>r.kind)).size,74);
@@ -13,6 +13,11 @@ let perfRows=make(5000),live=new LiveIndicators(),t=performance.now();live.evalu
 await mkdir('test-results',{recursive:true});await writeFile('test-results/stage67e3a-math.json',JSON.stringify({checks,kinds,total:indicatorCatalog.length,scenarios:Object.keys(scenarios),forming_revisions:true,append:true,corrections:true,reconciliation:true,replay:true,timeframes:9,perf:{bars:5000,studies:kinds.length,initial_ms:initial,revision_avg_ms:revision.reduce((a,b)=>a+b)/revision.length,revision_max_ms:Math.max(...revision),full_avg_ms:full.reduce((a,b)=>a+b)/full.length}},null,2));console.log('PASS E3A math:',checks,'point comparisons;',kinds.length,'volume studies;',indicatorCatalog.length,'total;initial',initial,'ms,revision avg',revision.reduce((a,b)=>a+b)/revision.length);
 
 verifyB4Cases(['EFI','NETVOL'],calculateIndicators,defaultIndicator,pythonExecutable);
+verifyB4NumericalReference(['EFI','NETVOL'],calculateIndicators,defaultIndicator,pythonExecutable);
+
+verifyB4Warnings(calculateIndicators,defaultIndicator,LiveIndicators,pythonExecutable);
+
+verifyB4Transitions(calculateIndicators,defaultIndicator,LiveIndicators);
 
 const b4Timings=[];
 function elapsed(action){

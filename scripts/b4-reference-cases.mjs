@@ -72,3 +72,78 @@ print(json.dumps(out,allow_nan=False))`;
   }
   console.log('B4 independent fixtures',JSON.stringify(counts));
 }
+
+export function verifyB4NumericalReference(kinds, calculate, defaults, python) {
+  const oracle=spawnSync(python,['backend/tests/b4_numerical_reference.py'],{encoding:'utf8'});
+  assert.equal(oracle.status,0,oracle.stderr);
+  const cases=JSON.parse(oracle.stdout).filter(c=>kinds.includes(c.kind));
+  const program=`import sys,json
+sys.path.insert(0,'backend')
+from app.indicators import IndicatorCalculator
+out=[]
+for c in json.load(sys.stdin):
+ rows=[{k:(float(v) if v is not None and k!='time' else v) for k,v in row.items()} for row in c['rows']]
+ s,=IndicatorCalculator.calculate(rows,[dict(id='study',kind=c['kind'],**c['settings'])])['series']
+ out.append([p['value'] for p in s['points']])
+print(json.dumps(out,allow_nan=False))`;
+  const peer=spawnSync(python,['-c',program],{input:JSON.stringify(cases),encoding:'utf8'});
+  assert.equal(peer.status,0,peer.stderr);
+  const py=JSON.parse(peer.stdout), failures=[], counts={};
+  function matches(got,want) {
+    if(want===null||want===0||Math.abs(want)<1e-300)return got===want;
+    return Number.isFinite(got)&&Math.abs(got-want)<=Math.abs(want)*1e-13;
+  }
+  for(const [i,c] of cases.entries()){
+    const s=calculate(c.rows,[{...defaults(c.kind,'study'),...c.settings}]).series[0];
+    assert.equal(s.points.length,c.expected.length);
+    for(const [j,want] of c.expected.entries()){
+      const ts=s.points[j].value, backend=py[i][j];
+      if(!matches(ts,want)||!matches(backend,want)||!matches(ts,backend))
+        failures.push({case:c.name,index:j,want,ts,backend});
+      counts[c.kind]=(counts[c.kind]??0)+1;
+    }
+  }
+  console.log('B4 added independent-oracle points per language and parity',counts);
+  assert.deepEqual(failures,[]);
+}
+
+export function verifyB4Warnings(calculate,defaults,LiveIndicators,python) {
+  const oracle=spawnSync(python,['backend/tests/b4_numerical_reference.py','warnings'],{encoding:'utf8'});
+  assert.equal(oracle.status,0,oracle.stderr);
+  const cases=JSON.parse(oracle.stdout);
+  for(const c of cases){
+    const config={...defaults(c.kind,'7ea22b91-2c19-4358-84ab-c4c20d0b2484'),...c.settings};
+    const actual=calculate(c.rows,[config],'1d','UTC',c.context);
+    const live=new LiveIndicators().evaluate(c.rows,[config],'1d','UTC',true,c.context);
+    assert.deepEqual(actual.warnings,c.warnings,c.kind+' '+c.name);
+    assert.deepEqual(live.warnings,c.warnings,c.kind+' incremental '+c.name);
+  }
+  console.log('B4 warning cases',cases.length,'cold and streaming assertions',2*cases.length);
+}
+
+export function verifyB4Transitions(calculateIndicators,defaultIndicator,LiveIndicators){
+  const cache=new LiveIndicators();
+
+  let cfg=['BBP','EFI','NETVOL'].map(k=>defaultIndicator(k,k));
+  let interval='15m',ctx={volume_unit:'shares',zero_volume_is_missing:false};
+  const original=Array.from({length:65},(_,i)=>{const close=100+i%7;return {time:1740000000+900*i,open:close,high:close+3,low:close-3,close,volume:i%9===0?0:2+i};});
+  let rows=structuredClone(original);const cases=[];let points=0;
+  function check(name){
+   const got=cache.evaluate(rows,cfg,interval,'UTC',true,ctx),expected=calculateIndicators(rows,cfg,interval,'UTC',ctx);
+   assert.equal(got.series.length,3);
+   for(const [i,s] of got.series.entries()){assert.deepEqual(s.points,expected.series[i].points,name+' '+s.name);assert.equal(s.units,expected.series[i].units);}
+   points+=got.series.reduce((n,s)=>n+s.points.length,0); cases.push(name);
+  }
+  check('initial');
+  for(const close of [103,100,104]){rows=rows.map((r,i)=>i===64?{...r,high:110,low:90,close}:r);check('forming price '+close);}
+  for(const volume of [0,null,17]){rows=rows.map((r,i)=>i===64?{...r,volume}:r);check('forming volume '+volume);}
+  rows=[...rows,{...rows.at(-1),time:rows.at(-1).time+900}];check('append');
+  for(const close of [null,100]){rows=rows.map((r,i)=>i===22?{...r,close}:r);check('prior close '+close);}
+  for(const volume of [null,0,12]){rows=rows.map((r,i)=>i===31?{...r,volume}:r);check('prior volume '+volume);}
+  cfg=cfg.map(c=>c.kind==='BBP'?{...c,length:7,source:'HL2',deviation:1}:c.kind==='EFI'?{...c,length:4}:c);check('changed study parameters');
+  ctx={volume_unit:'index volume (provider units unconfirmed)',zero_volume_is_missing:true};check('changed volume context');
+  interval='1h';check('changed timeframe');rows=rows.slice(12);check('trim from beginning');
+  const retained=structuredClone(rows);rows=rows.slice(0,9);check('enter replay');rows=retained.slice(0,10);check('advance replay');rows=retained;check('restore full history');
+  rows=original.map(r=>({...r,close:r.close+2,time:r.time+31536000}));check('replacement history');
+  console.log('B4 incremental/full transitions',cases.length,'aligned point comparisons',points);
+}
