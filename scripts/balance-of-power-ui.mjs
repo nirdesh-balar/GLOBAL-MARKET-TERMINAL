@@ -3,13 +3,15 @@ import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
+import {captureFailure} from './native-ui-failure-evidence.mjs';
+import {paneHistoryState, startHistoryProbe, readBopEvidence, reportBopFailure} from './bop-history-evidence.mjs';
 import {moveCrosshairToCandle} from './chart-crosshair.mjs';
 import {openInspectionTab,selectChartStyle} from './chart-menu-controls.mjs';
 
 const profile = await mkdtemp(join(tmpdir(), 'gmt-bop-'));
 const output = 'test-results/balance-of-power';
 const errors = [];
-let app, page;
+let app, page, functionalError;
 const button = name => page.getByRole('button', {name, exact:true});
 const canvas = () => page.getByTestId('pane-0').locator('.chart-canvas');
 const request = path => page.evaluate(p => window.terminal.request(p), path);
@@ -227,8 +229,23 @@ try {
   await assertLevels(violet,[]);await assertLevels(teal,[0]);await assertStyle(violet,2,1,'cc');
   await expect(legend(first).locator('.study-legend-name')).toHaveText(name);
   await expect(legend(second).locator('.study-legend-name')).toHaveText(name);
-  await button('Active timeframe 1d').click();
-  await expect(canvas()).toHaveAttribute('data-history-interval','1d');await expect.poll(()=>rendered(violet)).toEqual([]);
+  const before = await readBopEvidence(() => page.evaluate(paneHistoryState));
+  await readBopEvidence(() => app.evaluate(startHistoryProbe));
+  const stopProbe = () => app.evaluate(() => globalThis.__gmtBopProbe?.() ?? null);
+  const started = performance.now();
+  let phase = 'click';
+  try {
+    await button('Active timeframe 1d').click();
+    phase = 'history-assertion';
+    await expect(canvas()).toHaveAttribute('data-history-interval','1d');
+  } catch (error) {
+    await reportBopFailure(error, {phase, before, rendererErrors:errors.length, elapsedMs:Math.round(performance.now()-started)}, async () => {
+      const [after, network] = await Promise.all([page.evaluate(paneHistoryState).catch(() => null), stopProbe().catch(() => null)]);
+      return {after, network};
+    });
+  }
+  await readBopEvidence(stopProbe);
+  await expect.poll(()=>rendered(violet)).toEqual([]);
   await assertPoints(teal,await bars());
   await button('Active timeframe menu').click();await button('Add custom interval').click();
   await page.getByLabel('Interval unit').selectOption('m');await page.getByLabel('Interval count').fill('10');
@@ -253,9 +270,16 @@ try {
   assert.deepEqual(errors,[]);
   console.log('PASS BOP numerical rendering, lines, style, themes, visibility, defaults, independent instances, preset, inspection, replay, projection, lifecycle and restart.');
 } catch(error) {
-  if(page && !page.isClosed())await shot('failure');
-  throw error;
+  functionalError = error;
+  try {
+    await captureFailure({script:'balance-of-power-ui.mjs',directory:output,error,page,errors,observations:{}});
+  } finally { throw error; }
 } finally {
-  await writeFile(join(output,'renderer.json'),JSON.stringify({...report,errors},null,2));
-  try { await app?.close(); } finally { await rm(profile,{recursive:true,force:true}); }
+  try {
+    try { await writeFile(join(output,'renderer.json'),JSON.stringify({...report,errors},null,2)); }
+    finally { try { await app?.close(); } finally { await rm(profile,{recursive:true,force:true}); } }
+  } catch (cleanupError) {
+    if (!functionalError) throw cleanupError;
+    console.error('GMT BOP finalization incomplete');
+  }
 }

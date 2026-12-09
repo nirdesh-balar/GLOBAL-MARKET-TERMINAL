@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { bopHistorySummary, reportBopFailure, startHistoryProbe } from './bop-history-evidence.mjs';
+import { channel } from 'node:diagnostics_channel';
 import { captureFailure } from './native-ui-failure-evidence.mjs';
 import { officialEvidence, suiteSelection } from './verify-macos.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -330,6 +332,58 @@ process.stdin.resume();setInterval(()=>{},60000);
     console.log('PASS failure evidence fixture '+JSON.stringify({captureMode,elapsedMs:Math.round(performance.now()-started)}));
   }
 
+
+  // Exercise the real passive probe with synthetic events, without a network request.
+  startHistoryProbe();
+  const createChannel = channel('undici:request:create'), responseChannel = channel('undici:request:headers');
+  const request = {origin:'http://127.0.0.1:12345',path:'/api/history?symbol=yahoo%3AICICIBANK.NS%3ANSE%3Aequity&interval=1d'};
+  createChannel.publish({request:{...request,origin:'https://example.invalid'}});
+  responseChannel.publish({request});
+  createChannel.publish({request});
+  assert.deepEqual(globalThis.__gmtBopProbe(), {requests:1,headersObserved:false});
+  startHistoryProbe();
+  createChannel.publish({request});
+  responseChannel.publish({request});
+  assert.deepEqual(globalThis.__gmtBopProbe(), {requests:1,headersObserved:true});
+  assert.equal(globalThis.__gmtBopProbe, undefined);
+
+  const secret = 'private-fixture-token';
+  const state = {selected:'1d',accepted:'1d',absent:false,creations:2,raw:secret};
+  for (const [label, observation, budget, expected] of [
+    ['available', () => ({after:state,network:{requests:1,headersObserved:true}}), 100, ['observed','1d',false,true]],
+    ['missing interval', () => ({after:{...state,accepted:null,absent:true},network:{requests:1,headersObserved:false}}), 100, ['observed',null,true,false]],
+    ['different interval', () => ({after:{...state,accepted:'15m'},network:null}), 100, ['partial','15m',false,null]],
+    ['missing observation', () => null, 100, ['unavailable',null,null,null]],
+    ['capture throws', () => {throw Error(secret);}, 100, ['unavailable',null,null,null]],
+    ['late observation', () => sleep(60).then(()=>({after:state})), 10, ['unavailable',null,null,null]],
+    ['budget', () => {assert.fail('capture ran without budget');}, 0, ['budget',null,null,null]],
+  ]) {
+    const lines=[];let cleaned=false, invoked=false;
+    await assert.rejects(async () => {
+      try {
+        await reportBopFailure(originalFailure,{phase:'history-assertion',before:{accepted:'15m'},elapsedMs:5010,rendererErrors:0},
+          () => {invoked=true;return observation();}, line=>lines.push(line),budget);
+      } finally { cleaned=true; }
+    }, error=>error===originalFailure);
+    assert.ok(cleaned);assert.equal(invoked,budget>0);assert.equal(lines.length,1);
+    const prefix='GMT BOP history failure ';
+    assert.ok(lines[0].startsWith(prefix));assert.ok(Buffer.byteLength(lines[0])<=640);assert.ok(!lines[0].includes(secret));
+    const value=JSON.parse(lines[0].slice(prefix.length));
+    assert.deepEqual(Object.keys(value).sort(),[
+      'test','phase','capture','requested','previous','selected','accepted','attributeAbsent','dailyIdentity',
+      'requestObserved','matchingRequests','responseHeadersObserved','requestOrder','responseInterval','responseCandles',
+      'loading','waiting','error','creations','rendererErrors','elapsedMs',
+    ].sort());
+    assert.deepEqual([value.capture,value.accepted,value.attributeAbsent,value.responseHeadersObserved],expected,label);
+    assert.equal(value.previous,'15m');assert.equal(value.elapsedMs,5010);
+    if(label==='missing interval')assert.equal(value.requestObserved,true);
+    if(label==='different interval')assert.equal(value.selected,'1d');
+  }
+  const hostile=bopHistorySummary({phase:secret,capture:secret,elapsedMs:Infinity,before:{accepted:secret},
+    after:{selected:secret,accepted:secret,absent:secret,creations:-1},network:{requests:secret,headersObserved:secret},rendererErrors:secret});
+  assert.ok(!JSON.stringify(hostile).includes(secret));assert.equal(hostile.phase,null);assert.equal(hostile.creations,null);
+  await assert.rejects(reportBopFailure(originalFailure,{},()=>null,()=>{throw Error(secret);}),error=>error===originalFailure);
+  console.log('PASS bounded BOP history reporting, missing and delayed observations, privacy, original error and cleanup');
 
   const original={pid:101,start:'old',group:10,executable:'/tmp/test',state:'S'};
   const members=new Set([101]);

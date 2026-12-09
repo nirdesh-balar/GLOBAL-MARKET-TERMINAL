@@ -162,7 +162,7 @@ export async function runSuite({ mode, selected, official, resume, rerun, failFa
     console.log('RUN ' + process.platform + ' ' + script);
     const events = [];
     const checkpoint = official ? event => { mark(event); events.push(event); } : mark;
-    const evidenceEnv = ['watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs'].includes(script)
+    const evidenceEnv = ['watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs','balance-of-power-ui.mjs'].includes(script)
       ? { ...process.env, GMT_UI_EVIDENCE_DEADLINE:String(deadline) } : process.env;
     const row = await runNativeScript(script, { mark:checkpoint, deadline, interrupted:interrupted.signal, forward:!official, env:evidenceEnv });
     if (official) {

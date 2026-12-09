@@ -36,6 +36,8 @@ Gate A creates metadata in memory inside pytest and the development UI fixture l
 
 Gate B fetches both official CSVs on its own runner. It checks the independent column, metadata and unique-coverage rules (1,000 Mainboard and 100 SME) before writing either file into its temporary directory. The log contains bounded response metadata, a hash and an allowlisted sample. A response cut short by a size limit has a prefix digest only. Raw NSE files stay on that runner. The backend and native tests use those exact validated files without another fetch. An outage blocks overall acceptance while Gate A can finish.
 
+On failure of the first post-restart BOP daily click or history assertion, the native test emits one bounded `GMT BOP history failure` JSON line. The selected and accepted intervals are independent DOM readings. The request count and header flag observe matching daily fixture HTTP traffic from Electron main during the probe. A header does not establish renderer receipt or snapshot acceptance. Internal request order, decoded response interval and candle count are unavailable. Null means unavailable; `attributeAbsent` requires an observed canvas. Diagnostics share the existing deadline and reserve ordinary cleanup time. Detailed captures stay local.
+
 ### Module B4 studies
 
 The existing momentum and volume calculation scripts run independent fixtures and compare both implementations. The volume script records separate single-study, combined and eight-pane calculation timings in `test-results/b4-benchmarks.json`. Each sample uses 500, 2,500 or 5,000 source candles. These timings describe the calculation engine. Native warm restore has its own acceptance measurement.
