@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {boundedNativeOperation} from './native-cleanup.mjs';
+import {captureFailure,crosshairSnapshot} from './native-ui-failure-evidence.mjs';
 import {candlePointerTarget,moveCrosshairToCandle} from './chart-crosshair.mjs';
 import {openInspectionTab,selectChartStyle} from './chart-menu-controls.mjs';
 import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
@@ -12,7 +14,7 @@ const profile=await mkdtemp(join(tmpdir(),'gmt-b4-'));
 const studies=[{kind:'BBP',name:'Bollinger Bands %B',color:'#2962ff',levels:[0,.5,1],type:'Line'},
   {kind:'EFI',name:'Elder Force Index',color:'#f44336',levels:[0],type:'Line'},
   {kind:'NETVOL',name:'Net Volume',color:'#2196f3',levels:[],type:'Histogram'}];
-let app,page;
+let app,page,crosshairContext,functionalError;
 const errors=[], evidence={}, ids=new Map();
 const button=name=>page.getByRole('button',{name,exact:true});
 const canvas=()=>page.getByTestId('pane-0').locator('.chart-canvas');
@@ -96,7 +98,8 @@ try{
       await canvas().evaluate(el=>el.__chart.timeScale().fitContent());
       for(const [label,target] of [['above-one',Math.max(...values)],['below-zero',Math.min(...values)]]){
         const time=[...points].find(([,value])=>value===target)[0];
-        await moveCrosshairToCandle(page,canvas(),time);
+        crosshairContext={label,time,id,expectedValue:target,sourceIndex:source.findIndex(bar=>bar.time===time)};
+        await moveCrosshairToCandle(page,canvas(),time,position=>{crosshairContext.pointerTarget=position;});
         await expect(page.getByTestId('chart-data-window')).toHaveAttribute('data-candle-time',String(time));
         await expect(page.locator('[data-inspected-study="'+id+'"] [data-output]')).toHaveAttribute('data-value',String(target));
         const y=await canvas().evaluate((el,{color,target})=>{
@@ -106,6 +109,7 @@ try{
         },{color:study.color,target});
         assert.ok(Number.isFinite(y.coordinate)&&y.coordinate>=0&&y.coordinate<y.height,'out-of-band point visible '+label);
         await shot('BBP-'+label);
+        crosshairContext=undefined;
       }
       await button('Close inspection dock').click();
       evidence.percentB={readings:values.length,min:Math.min(...values),max:Math.max(...values)};
@@ -371,7 +375,8 @@ try{
     assert.equal(bars[i].time,time);assert.equal(bars[i].close,closeValue);
     assert.deepEqual(studies.map(s=>new Map(native[s.kind]).get(time)??null),values);
     const start=await dock.evaluate(el=>el.b4Readings.length);
-    const at=await candlePointerTarget(canvas(),time);await page.mouse.move(at.x,at.y);
+    crosshairContext={label:'historical Data Window',time,id:ids.get('BBP'),sourceIndex:i};
+    const at=await candlePointerTarget(canvas(),time);crosshairContext.pointerTarget=at;await page.mouse.move(at.x,at.y);
     const snapshots=()=>dock.evaluate((el,{time,start})=>el.b4Readings.slice(start).filter(v=>v.time===time),{time,start});
     await expect.poll(async()=>(await snapshots()).length).toBeGreaterThan(0);
     const readings=await snapshots();
@@ -384,6 +389,7 @@ try{
       }
     }
     evidence.historical.push(readings.at(-1));
+    crosshairContext=undefined;
   }
   await dock.evaluate(el=>el.b4Observer.disconnect());
   await button('Close inspection dock').click();
@@ -505,8 +511,20 @@ try{
   }
   await expect.poll(styled).toEqual(target);
   assert.deepEqual(errors,[]);
-} catch(error){if(page&&!page.isClosed())await shot('failure');throw error;}
-finally{
-  await writeFile(join(output,'results.json'),JSON.stringify({...evidence,errors},null,2));
-  try{await app?.close();}finally{await rm(profile,{recursive:true,force:true});}
+} catch(error){
+  functionalError=error;
+  await captureFailure({script:'b4-indicators-ui.mjs',directory:output,error,page,errors,
+    context:crosshairContext,observations:crosshairContext ? {chart:()=>page.evaluate(crosshairSnapshot,crosshairContext)} : {}});
+  throw error;
+} finally {
+  try {
+    const save=()=>writeFile(join(output,'results.json'),JSON.stringify({...evidence,errors},null,2));
+    if (functionalError) await boundedNativeOperation('B4 local summary',save,250);
+    else await save();
+  } catch (error) {
+    if (!functionalError) throw error;
+    console.error('GMT local B4 result file unavailable');
+  } finally {
+    try{await app?.close();}finally{await rm(profile,{recursive:true,force:true});}
+  }
 }

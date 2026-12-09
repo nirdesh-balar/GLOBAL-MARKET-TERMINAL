@@ -33,6 +33,10 @@ interactions.push('performance-diagnostics-ui.mjs');
 calculations.push('object-inspection-math.mjs');
 interactions.push('object-inspection-ui.mjs','b1-settings-ui.mjs','envelope-ui.mjs','balance-of-power-ui.mjs','b4-indicators-ui.mjs');
 export function suiteSelection(args, hosted) {
+  const failFast = args.includes('--fail-fast');
+  if (failFast && (hosted || args.length !== 2 || !args.includes('--ui'))) {
+    throw Error('--fail-fast requires a fresh complete local --ui run');
+  }
   const official = args.includes('--official-ui');
   if ((official && args.length !== 1) ||
       (hosted && (args.length > 1 || args.some(arg => !['--official-ui','--math','--ui'].includes(arg))))) {
@@ -47,7 +51,7 @@ export function suiteSelection(args, hosted) {
     'custom-stage67e3b-ui.mjs', 'volume-legend-ui.mjs', 'analysis-stage67d-ui.mjs',
     'volume-stage67e3a-ui.mjs', 'custom-stage67e3b-ui.mjs', 'layout-stage67f-ui.mjs',
   ] : mode === 'math' ? calculations : mode === 'ui' ? interactions : [...calculations, ...interactions];
-  return { mode, selected, official, resume, rerun };
+  return { mode, selected, official, resume, rerun, failFast };
 }
 
 async function requireOfficialInputs() {
@@ -122,8 +126,7 @@ export async function officialEvidence(row, events, runId, seenLaunches) {
     cleanup:cleanupVerified ? 'verified' : 'unverified', acceptance:passed ? 'PASS' : 'FAIL' };
 }
 
-async function main() {
-  const { mode, selected, official, resume, rerun } = suiteSelection(process.argv.slice(2), process.env.GITHUB_ACTIONS === 'true');
+export async function runSuite({ mode, selected, official, resume, rerun, failFast }) {
   if (official) await requireOfficialInputs();
   const seenLaunches = new Set();
   const file = 'test-results/macos-' + mode + '.json';
@@ -144,6 +147,7 @@ async function main() {
   const saveResults = complete => persistNativeResult(file, {
     run_id:runId, complete, expected_scripts:selected.length,
     host_platform:process.platform, host_architecture:process.arch,
+    ...(failFast ? { fail_fast:true, undispatched:selected.slice(results.length) } : {}),
     results, fixtures_not_live_market_acceptance:true,
   });
   await saveResults(false);
@@ -158,7 +162,9 @@ async function main() {
     console.log('RUN ' + process.platform + ' ' + script);
     const events = [];
     const checkpoint = official ? event => { mark(event); events.push(event); } : mark;
-    const row = await runNativeScript(script, { mark:checkpoint, deadline, interrupted:interrupted.signal, forward:!official });
+    const evidenceEnv = ['watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs'].includes(script)
+      ? { ...process.env, GMT_UI_EVIDENCE_DEADLINE:String(deadline) } : process.env;
+    const row = await runNativeScript(script, { mark:checkpoint, deadline, interrupted:interrupted.signal, forward:!official, env:evidenceEnv });
     if (official) {
       const evidence = await officialEvidence(row, events, runId, seenLaunches);
       row.official_evidence = evidence;
@@ -173,6 +179,7 @@ async function main() {
     results.push(row);
     await saveResults(false);
     mark({ event:'result-persisted', at:Date.now(), script, exit_code:row.exit_code });
+    if (failFast && row.exit_code !== 0) break;
     if (row.failure && row.failure.kind !== 'child-nonzero') break;
   }
   const complete = results.length === selected.length;
@@ -187,4 +194,6 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runSuite(suiteSelection(process.argv.slice(2), process.env.GITHUB_ACTIONS === 'true'));
+}

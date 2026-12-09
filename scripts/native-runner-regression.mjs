@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { captureFailure } from './native-ui-failure-evidence.mjs';
 import { officialEvidence, suiteSelection } from './verify-macos.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -213,6 +214,122 @@ try {
   await writeFile(lock, 'fixture');
   assert.equal((await assess(events)).acceptance, 'FAIL');
   console.log('PASS official native selection, input restrictions and fail-closed lifecycle evidence');
+
+  const fast = suiteSelection(['--ui','--fail-fast'],false);
+  assert.deepEqual(fast.selected,ui);
+  assert.equal(fast.resume,false);
+  for (const args of [['--fail-fast'],['--math','--fail-fast'],['--official-ui','--fail-fast'],
+    ['--ui','--fail-fast','--resume'],['--ui','--fail-fast','--rerun=smoke.mjs'],['--cleanup-focused','--fail-fast']]) {
+    assert.throws(()=>suiteSelection(args,false));
+  }
+  assert.throws(()=>suiteSelection(['--ui','--fail-fast'],true));
+
+  // Drive the same dispatch/persistence loop with disposable Node children.
+  // The CLI inventory is tested above. Fixture names are supplied only by this test.
+  const suiteDriver = join(root,'suite-fixture.mjs');
+  const suiteModule = new URL('./verify-macos.mjs',import.meta.url).href;
+  await writeFile(suiteDriver,`
+import {runSuite,suiteSelection} from ${JSON.stringify(suiteModule)};
+const config=suiteSelection(process.argv.slice(2),false);
+await runSuite({...config,selected:['before.mjs','middle.mjs','after.mjs']});
+`);
+  for(const name of ['before','after']) await writeFile(join(scripts,name+'.mjs'),"console.log('PASS fixture')");
+  await writeFile(join(scripts,'middle.mjs'),"process.exitCode=Number(process.env.GMT_FIXTURE_EXIT)");
+  for(const [flag,code,count] of [[true,0,3],[true,7,2],[false,7,3]]) {
+    const child=spawnSync(process.execPath,[suiteDriver,'--ui',...(flag?['--fail-fast']:[])],
+      {cwd:root,encoding:'utf8',timeout:15000,env:{...process.env,GMT_FIXTURE_EXIT:String(code)}});
+    assert.equal(child.status,code?1:0,child.stderr);
+    const doc=JSON.parse(await readFile(join(root,'test-results/macos-ui.json'),'utf8'));
+    const journal=(await readFile(join(root,'test-results/macos-ui-checkpoints.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    const names=['before.mjs','middle.mjs','after.mjs'].slice(0,count);
+    assert.equal(doc.complete,count===3);
+    assert.deepEqual(doc.results.map(r=>r.script),names);
+    assert.deepEqual(journal.filter(e=>e.event==='dispatch').map(e=>e.script),names);
+    assert.deepEqual(journal.filter(e=>e.event==='result-persisted').map(e=>[e.script,e.exit_code]),
+      names.map(name=>[name,name==='middle.mjs'?code:0]));
+    assert.equal(doc.results[1].exit_code,code);
+    if(code)assert.equal(doc.results[1].failure.kind,'child-nonzero');
+    if(flag)assert.deepEqual(doc.undispatched,count===2?['after.mjs']:[]);
+    for(const row of doc.results){
+      assert.deepEqual(row.remaining_owned,[]);assert.deepEqual(row.ambiguous_processes,[]);assert.equal(row.forcedCleanup,false);
+      await rm(row.sessionRoot,{recursive:true,force:true});
+    }
+    console.log('PASS local dispatch fixture '+JSON.stringify({failFast:flag,middleExit:code,count,complete:doc.complete}));
+  }
+
+  const abort=new AbortController(), seen=[];
+  const reservationScript='reservation-fixture.mjs';
+  await writeFile(join(scripts,reservationScript),`
+import {mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {nativeCheckpoint} from ${JSON.stringify(cleanupLibrary)};
+const profile=join(process.env.GMT_NATIVE_SESSION_ROOT,'reserved');
+mkdirSync(profile);
+const lock=join(profile,'.imt-test-owner.json');
+writeFileSync(lock,JSON.stringify({pid:process.pid,token:'reservation-fixture'}),{flag:'wx'});
+nativeCheckpoint('launch-reserved',{id:'reserved-fixture',profile,lock,executable:process.execPath});
+process.stdin.resume();setInterval(()=>{},60000);
+`);
+  const reservation=await runNativeScript(reservationScript,{cwd:root,deadline:Date.now()+10000,
+    interrupted:abort.signal,forward:false,mark:e=>{
+      seen.push(e);
+      if(e.event==='launch-reserved')abort.abort('fixture-reserved');
+    }});
+  const marker=seen.find(e=>e.event==='launch-reserved');
+  const reservationFile=join(root,'reservation-result.json');
+  await persistNativeResult(reservationFile,{id:marker.id,result:reservation,events:seen,markerRetained:!!await lstat(marker.lock)});
+  const stored=JSON.parse(await readFile(reservationFile,'utf8'));
+  assert.equal(stored.id,'reserved-fixture');
+  assert.deepEqual(stored.events.filter(e=>e.id===stored.id).map(e=>e.event),['launch-reserved']);
+  assert.equal(stored.result.exit_code,1);
+  assert.equal(stored.result.failure.kind,'runner-interrupted');
+  assert.equal(stored.result.failure_report.acceptance,'FAIL');
+  assert.equal(stored.result.forcedCleanup,true);
+  assert.equal(stored.result.failure_report.forced_cleanup,true);
+  const signals=seen.filter(e=>e.event==='owned-signal');
+  const pid=JSON.parse(await readFile(marker.lock,'utf8')).pid;
+  assert.equal(pid,seen.find(e=>e.event==='child-spawn').pid);
+  assert.ok(signals.length && signals.every(e=>e.process.pid===pid && pid!==sentinel.pid));
+  assert.ok(seen.some(e=>e.event==='owned-process-exit-observed' && e.process.pid===pid));
+  assert.ok(reservation.childClose);
+  assert.deepEqual(reservation.remaining_owned,[]);
+  assert.deepEqual(reservation.ambiguous_processes,[]);
+  process.kill(sentinel.pid,0);
+  await releaseNativeMarker(marker.lock,'reservation-fixture',pid);
+  await rm(reservation.sessionRoot,{recursive:true,force:true});
+  console.log('PASS interrupted reservation fixture '+JSON.stringify({id:stored.id,verified:0,
+    normalCleanups:0,exit:reservation.exit_code,forced:reservation.forcedCleanup,
+    retainedMarkerAtExit:stored.markerRetained,owned:0,ambiguous:0,sentinelAlive:true,elapsedMs:reservation.elapsed_ms}));
+
+  const originalFailure=Object.assign(new Error('controlled locator timeout'),{log:['waiting for fixture choice']});
+  for(const captureMode of ['available','unavailable','stalled','unwritable']){
+    const directory=join(root,'capture-'+captureMode);
+    if(captureMode==='unwritable')await writeFile(directory,'not a directory');
+    const started=performance.now();let closed=false;
+    const page={screenshot:({path})=>writeFile(path,'fixture screenshot placeholder')};
+    try{
+      try{throw originalFailure;}catch(error){
+        await captureFailure({script:'watchlist-refresh-race-ui.mjs',directory,error,page,context:{target:'us'},errors:[],
+          observations:{state:()=>{
+            if(captureMode==='stalled')return new Promise(()=>{});
+            if(captureMode==='unavailable')throw Error('disconnected');
+            return {expanded:false};
+          }}});
+        throw error;
+      }finally{closed=true;}
+    }catch(error){assert.equal(error,originalFailure);}
+    assert.equal(closed,true);
+    if(captureMode!=='unwritable'){
+      const record=JSON.parse(await readFile(join(directory,'failure.json'),'utf8'));
+      assert.deepEqual(record.callLog,originalFailure.log);
+      assert.equal(record.phase,'post-failure');assert.equal(record.context.target,'us');
+      assert.equal(record.screenshot,'failure.png');
+      assert.deepEqual(record.unavailable,captureMode==='available'?[]:['state']);
+      if(captureMode==='available')assert.equal(record.state.expanded,false);
+    }
+    console.log('PASS failure evidence fixture '+JSON.stringify({captureMode,elapsedMs:Math.round(performance.now()-started)}));
+  }
+
 
   const original={pid:101,start:'old',group:10,executable:'/tmp/test',state:'S'};
   const members=new Set([101]);
