@@ -46,10 +46,22 @@ export function compositeMean(values: number[]): number {
 
 export function weightedForce(raw: number, previous: number, length: number): number {
   const weight = length - 1;
-  const numerator = 2 * raw + weight * previous;
-  if (Number.isFinite(numerator) && (raw * Math.sign(previous) >= 0 ||
-      (Number.isSafeInteger(previous) && Number.isSafeInteger(weight * previous)))) {
-    return numerator / (length + 1) || 0;
+  const current = 2 * raw, prior = weight * previous;
+  const numerator = current + prior;
+  if (Number.isFinite(numerator)) {
+    // For opposing terms more than a factor of two apart the condition number
+    // of the sum is at most three. Near cancellation, retain the product tail.
+    if (raw * Math.sign(previous) >= 0 || Math.abs(current) < Math.abs(prior) / 2 ||
+        Math.abs(prior) < Math.abs(current) / 2) return numerator / (length + 1) || 0;
+    bits.setFloat64(0, previous);
+    bits.setUint32(4, 0);
+    const high = bits.getFloat64(0);
+    // 21 leading and 32 trailing significand bits each multiply exactly by the
+    // at-most-nine-bit integer weight. Sterbenz gives the exact first difference.
+    const leading = high * weight;
+    if (Math.abs(current) >= Math.abs(leading) / 2 && Math.abs(leading) >= Math.abs(current) / 2) {
+      return ((current + leading) + (previous - high) * weight) / (length + 1) || 0;
+    }
   }
   return roundedMean(2n * units(raw) + BigInt(weight) * units(previous), length + 1);
 }

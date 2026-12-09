@@ -18,11 +18,18 @@ def composite_mean(values):
 
 def weighted_force(raw, previous, length):
     weight = length-1
-    term = previous*weight
-    numerator = 2*raw + term
-    if math.isfinite(numerator) and (raw*math.copysign(1,previous)>=0 or
-            (float(previous).is_integer() and abs(term)<2**53)):
-        return numerator/(length+1) or 0.
+    current, prior = 2*raw, previous*weight
+    numerator = current + prior
+    if math.isfinite(numerator):
+        if (raw*math.copysign(1,previous)>=0 or abs(current)<abs(prior)/2
+                or abs(prior)<abs(current)/2):
+            return numerator/(length+1) or 0.
+        # Split into exact products of at most 21+9 and 32+9 bits.
+        mantissa, exponent = math.frexp(previous)
+        high = math.ldexp(math.trunc(mantissa*2**21), exponent-21)
+        leading = high*weight
+        if abs(current)>=abs(leading)/2 and abs(leading)>=abs(current)/2:
+            return ((current+leading) + (previous-high)*weight)/(length+1) or 0.
     return float((2*Fraction(raw)+weight*Fraction(previous))/(length+1))
 
 
