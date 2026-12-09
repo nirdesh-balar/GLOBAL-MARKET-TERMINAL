@@ -41,6 +41,9 @@ class UIFixture(FixtureProvider):
   if interval in ('1m','2m','5m','15m','30m','1h'):
    rows=[];minutes={'1m':1,'2m':2,'5m':5,'15m':15,'30m':30,'1h':60}[interval]
    zone=ZoneInfo(security.get('timezone','Asia/Kolkata'));now=datetime.now(zone)
+   # Keep the audited historical B4 candle timestamps reproducible on any day.
+   if os.environ.get('IMT_B4_UI')=='1' and security['base_symbol']=='ICICIBANK':
+    now=datetime(2026,12,8,12,tzinfo=zone)
    kind=security.get('kind','equity');start=(0,0) if kind=='crypto' else (9,30) if security.get('country')=='United States' and kind not in ('future','forex') else (9,15)
    length=1440 if kind in ('crypto','forex','future') else 390 if start==(9,30) else 375
    for ago in range(6,0,-1):

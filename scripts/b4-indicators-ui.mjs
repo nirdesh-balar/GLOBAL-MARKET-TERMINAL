@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {moveCrosshairToCandle} from './chart-crosshair.mjs';
+import {candlePointerTarget,moveCrosshairToCandle} from './chart-crosshair.mjs';
 import {openInspectionTab,selectChartStyle} from './chart-menu-controls.mjs';
 import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
 
@@ -99,12 +99,20 @@ try{
         await moveCrosshairToCandle(page,canvas(),time);
         await expect(page.getByTestId('chart-data-window')).toHaveAttribute('data-candle-time',String(time));
         await expect(page.locator('[data-inspected-study="'+id+'"] [data-output]')).toHaveAttribute('data-value',String(target));
+        const y=await canvas().evaluate((el,{color,target})=>{
+          const p=el.__chart.panes().find(p=>p.getSeries().some(s=>s.options().color?.startsWith(color)));
+          const s=p.getSeries().find(s=>s.options().color?.startsWith(color));
+          return {coordinate:s.priceToCoordinate(target),height:p.getHeight()};
+        },{color:study.color,target});
+        assert.ok(Number.isFinite(y.coordinate)&&y.coordinate>=0&&y.coordinate<y.height,'out-of-band point visible '+label);
         await shot('BBP-'+label);
       }
       await button('Close inspection dock').click();
       evidence.percentB={readings:values.length,min:Math.min(...values),max:Math.max(...values)};
     }
     if(study.kind==='EFI'){
+      await expect(page.locator('.indicator-warning')).toHaveText('Elder Force Index: Missing or invalid price/volume. EFI reseeds on consecutive valid Force values.');
+      await shot('efi-warning');
       const values=new Map(s.data.map(p=>[p.time,p.value]));
       const seed=[];let last;
       for(let i=0;i<source.length;i++){
@@ -119,6 +127,13 @@ try{
       evidence.efi={first:s.data.find(p=>p.value!==undefined)?.time,last};
     }
     if(study.kind==='NETVOL'){
+      await openInspectionTab(page,'Object Tree');
+      const efi=page.locator('[data-object-id="'+ids.get('EFI')+'"]');
+      await efi.getByRole('button',{name:/^Hide /}).click();
+      await expect(page.locator('.indicator-warning')).toHaveText('Net Volume: Missing or invalid price/volume. Readings resume with valid inputs.');
+      await shot('net-volume-warning');
+      await efi.getByRole('button',{name:/^Show /}).click();
+      await button('Close inspection dock').click();
       assert.equal(s.base,0);
       const points=new Map(s.data.map(p=>[p.time,p]));
       for(let i=0;i<source.length;i++){
@@ -262,6 +277,233 @@ try{
   await expect(canvas()).toHaveAttribute('data-history-interval','10m');
   for(const study of studies)await expect.poll(async()=>(await rendered(study.color))[0]?.data.some(p=>Number.isFinite(p.value))).toBe(true);
   await shot('custom-10m');
+  const go=async frame=>{
+    await button('Active timeframe menu').click();await button('Select '+frame+' interval').click();
+    await expect(canvas()).toHaveAttribute('data-history-interval',frame);
+  };
+  await go('15m');
+  await expect.poll(plots).toEqual(initial);
+  const refreshIds=async()=>{
+    const configs=(await request('/workspace')).panes[0].indicators;
+    for(const study of studies){
+      const matching=configs.filter(c=>c.kind===study.kind);
+      assert.equal(matching.length,1);
+      ids.set(study.kind,matching[0].id);
+    }
+  };
+  await refreshIds();
+  const edit=async study=>{await button('Indicators').click();await manager();await openSettings(ids.get(study.kind));};
+  const finish=async()=>{await apply();await close();};
+  const display=async(study,color=study.color)=>{
+    const [plot]=await rendered(color);
+    return plot && {...plot,data:plot.data.map(p=>[p.time,p.value??null])};
+  };
+  const label=s=>s.kind==='BBP'?s.name:s.kind;
+  const header=s=>page.locator('[data-study-header="'+ids.get(s.kind)+'"]');
+  const palette=['#b342aa','#0b8897','#ba5326'];
+  const levels=[-.25,.4,1.25];
+  async function band(phase,color,fill,alpha,expectedLevels){
+    const sample=await canvas().evaluate(async(el,{color,fill,alpha})=>{
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const panes=el.__chart.panes(),pane=panes.find(p=>p.getSeries().some(s=>s.options().color?.startsWith(color)));
+      const series=pane.getSeries().find(s=>s.options().color?.startsWith(color));
+      const canvas=pane.getHTMLElement().querySelector('canvas'),rect=canvas.getBoundingClientRect();
+      const {width,height}=canvas, scale=height/rect.height;
+      const pixels=canvas.getContext('2d').getImageData(0,0,width,height).data;
+      const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+      const base=rgb(el.__chart.options().layout.background.color);
+      const tint=rgb(fill).map((c,k)=>Math.round(alpha*c+(1-alpha)*base[k]));
+      function matching(y,target,tolerance){
+        if(y<0||y>=height)return 0;
+        let n=0;for(let x=2;x<width-2;x+=3){
+          const at=(y*width+x)*4;
+          if(target.every((c,k)=>Math.abs(c-pixels[at+k])<=tolerance))n++;
+        }
+        return n/Math.floor((width-4)/3);
+      }
+      const top=series.priceToCoordinate(1)*scale,bottom=series.priceToCoordinate(0)*scale;
+      const inspect=(y,expected)=>matching(Math.round(y),expected,2);
+      const lines=series.priceLines().map(line=>{
+        const {price,color}=line.options(),y=series.priceToCoordinate(price)*scale;
+        const coverage=Math.max(...[-2,-1,0,1,2].map(d=>matching(Math.round(y)+d,rgb(color),5)));
+        return {price,y,coverage};
+      });
+      // Locate interior rows clear of dashed reference lines. A line covers alternating
+      // pixels and cannot be used to measure the opacity of the fill beneath it.
+      const clearInterior=[.1,.25,.65,.85,.9].map(f=>Math.round(top+(bottom-top)*f))
+        .filter(y=>lines.every(line=>Math.abs(y-line.y)>2*scale));
+      return {height,width,top,bottom,base,tint,inside:clearInterior.map(y=>inspect(y,tint)),
+        outside:[top-4,bottom+4].filter(y=>y>=0&&y<height).map(y=>inspect(y,base)),lines};
+    },{color,fill,alpha});
+    (evidence.band??={})[phase]=sample;
+    assert.ok(sample.top>=0 && sample.bottom>sample.top+6 && sample.bottom<sample.height,phase+' oscillator scale '+JSON.stringify(sample));
+    assert.ok(sample.inside.length>=2 && sample.inside.every(v=>v>.55)&&sample.outside.length>0&&sample.outside.every(v=>v>.55),phase+' fill '+JSON.stringify(sample));
+    assert.deepEqual(sample.lines.map(x=>x.price),expectedLevels);
+    for(const line of sample.lines.filter(l=>l.y>=0&&l.y<sample.height))assert.ok(line.coverage>.1,phase+' reference '+JSON.stringify(line));
+  }
+  await band('light-default',studies[0].color,'#2962ff',.1,[0,.5,1]);
+  await button('Toggle theme').click();await expect.poll(plots).toEqual(initial);
+  await band('dark-default',studies[0].color,'#2962ff',.1,[0,.5,1]);
+
+  // Verify all five oracle values against the native plot, original candle and one DOM commit.
+  for(const study of studies.slice(0,2)){
+    await edit(study);await field('Length').fill(study.kind==='BBP'?'2':'1');
+    if(study.kind==='BBP')await field('Standard deviation multiplier').fill('1');
+    await finish();
+  }
+  await openInspectionTab(page,'Data Window');
+  await canvas().evaluate(async el=>{el.__chart.timeScale().fitContent();await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));});
+  const dock=page.getByTestId('chart-data-window');
+  await dock.evaluate((el,ids)=>{
+    el.b4Readings=[];
+    el.b4Observer=new MutationObserver(()=>{
+      el.b4Readings.push({time:Number(el.dataset.candleTime),
+        crosshair:Number(document.querySelector('[data-testid="pane-0"] .chart-canvas').dataset.crosshairTime),
+        cells:ids.map(id=>Array.from(el.querySelectorAll('[data-inspected-study="'+id+'"] [data-output]'),c=>[c.getAttribute('data-value'),c.textContent]))});
+    });
+    el.b4Observer.observe(el,{subtree:true,attributes:true,childList:true,characterData:true});
+  },studies.map(s=>ids.get(s.kind)));
+  evidence.historical=[];
+  const native=await plots(), bars=await canvas().evaluate(el=>el.__mainSeries.data());
+  const oracle=[[12,null,null,0],[10,0,null,null],[10,null,0,0],[7,0,-3450,-1150],[12,1,6000,1200]];
+  for(const [i,[closeValue,...values]] of oracle.entries()){
+    const time=1796183100+i*900;
+    assert.equal(bars[i].time,time);assert.equal(bars[i].close,closeValue);
+    assert.deepEqual(studies.map(s=>new Map(native[s.kind]).get(time)??null),values);
+    const start=await dock.evaluate(el=>el.b4Readings.length);
+    const at=await candlePointerTarget(canvas(),time);await page.mouse.move(at.x,at.y);
+    const snapshots=()=>dock.evaluate((el,{time,start})=>el.b4Readings.slice(start).filter(v=>v.time===time),{time,start});
+    await expect.poll(async()=>(await snapshots()).length).toBeGreaterThan(0);
+    const readings=await snapshots();
+    for(const sample of readings){
+      assert.equal(sample.crosshair,time);
+      for(const [j,cells] of sample.cells.entries()){
+        assert.equal(cells.length,1);
+        assert.equal(cells[0][0],values[j]===null?null:String(values[j]));
+        if(values[j]===null)assert.equal(cells[0][1],'Unavailable');
+      }
+    }
+    evidence.historical.push(readings.at(-1));
+  }
+  await dock.evaluate(el=>el.b4Observer.disconnect());
+  await button('Close inspection dock').click();
+
+  for(const [i,s] of studies.entries()){
+    const key=label(s), color=palette[i];
+    await edit(s);await tab('Style');await field(key+' color').fill(color);
+    await dialog().press('Escape');await openSettings(ids.get(s.kind));await tab('Style');
+    await expect(field(key+' color')).toHaveValue(s.color);
+    await field(key+' color').fill(color);await button('Defaults').click();await button('Reset settings').click();
+    await tab('Style');await expect(field(key+' color')).toHaveValue(s.color);
+    await field('Precision').selectOption('5');await button('Defaults').click();await button('Save as default').click();
+    await apply();await manager();await page.getByLabel('Search indicators').fill(s.kind);await button('Add '+s.name).click();await manager();
+    const duplicate=(await page.locator('.active-indicators .indicator-row').last().getAttribute('data-testid')).slice(10);
+    await openSettings(duplicate);await tab('Style');await expect(field('Precision')).toHaveValue('5');
+    await button('Cancel').click();await button('Delete '+duplicate).click();await close();
+    await edit(s);
+    if(s.kind!=='NETVOL'){
+      await field('Length').fill(s.kind==='BBP'?'7':'4');
+      await field('Reference levels').fill(s.kind==='BBP'?levels.join(', '):'0, 25');
+    }
+    if(s.kind==='BBP'){await field('Indicator source').selectOption('HL2');await field('Standard deviation multiplier').fill('0.5');}
+    await tab('Style');await field(key+' color').fill(color);await field(key+' opacity').fill('0.6');
+    if(s.type==='Line'){await field(key+' width').selectOption('3');await field(key+' style').selectOption('2');}
+    if(s.kind==='BBP'){await field('Background color').fill('#18ad72');await field('Background opacity').fill('0.4');}
+    await field('Precision').selectOption('4');await field('Labels on price scale').check();
+    await tab('Visibility');await field('Days').uncheck();await finish();
+    const current=await display(s,color);
+    assert.ok(current?.scaleLabel);assert.equal(current.precision,4);assert.equal(current.color,color+'99');
+    const valueCell=header(s).locator('[data-study-output]');
+    await expect(valueCell).toHaveCount(1);
+    const raw=Number(await valueCell.getAttribute('data-value'));await expect(valueCell).toHaveText(raw.toFixed(4));
+    const param=header(s).locator('.study-legend-parameters');
+    await expect(param).toHaveCount(s.kind==='NETVOL'?0:1);
+    await edit(s);await tab('Style');await field('Values in status line').uncheck();
+    if(s.kind==='NETVOL')await expect(field('Inputs in status line')).toHaveCount(0);
+    else await field('Inputs in status line').uncheck();
+    await field('Labels on price scale').uncheck();await finish();
+    await expect(valueCell).toHaveCount(0);await expect(param).toHaveCount(0);
+    const muted=await display(s,color);assert.equal(muted.scaleLabel,false);assert.deepEqual(muted.data,current.data);
+    await edit(s);await tab('Style');await field('Show '+key).uncheck();await finish();
+    await expect.poll(()=>rendered(color)).toEqual([]);
+    await edit(s);await tab('Style');await field('Show '+key).check();await finish();
+    await expect.poll(async()=>(await display(s,color))?.data).toEqual(current.data);
+    await openInspectionTab(page,'Object Tree');
+    const object=page.locator('[data-object-id="'+ids.get(s.kind)+'"]');
+    await object.getByRole('button',{name:/^Hide /}).click();await expect.poll(()=>rendered(color)).toEqual([]);
+    await object.getByRole('button',{name:/^Show /}).click();await expect.poll(async()=>(await rendered(color)).length).toBe(1);
+    await object.getByRole('button',{name:/^Edit /}).click();await tab('Visibility');await expect(field('Days')).not.toBeChecked();
+    await field('Days').check();await button('Cancel').click();await button('Close inspection dock').click();
+  }
+  const styled=async()=>Promise.all(studies.map((s,i)=>display(s,palette[i])));
+  const target=await styled();
+  for(const frame of ['1h','1d','1w','15m']){
+    await go(frame);
+    for(const color of palette)await expect.poll(async()=>(await rendered(color)).length).toBe(frame==='1d'?0:1);
+  }
+  await expect.poll(styled).toEqual(target);
+  const checkedBand=phase=>band(phase,palette[0],'#18ad72',.4,levels);
+  await checkedBand('custom');
+  await page.setViewportSize({width:1360,height:900});await checkedBand('resized');
+  await canvas().evaluate(el=>el.__chart.timeScale().setVisibleLogicalRange({from:12,to:68}));await checkedBand('zoom');
+  await canvas().evaluate(el=>el.__chart.timeScale().setVisibleLogicalRange({from:23,to:79}));await checkedBand('pan');
+  await button('Historical replay').click();await expect(canvas()).toHaveAttribute('data-replay','true');
+  for(const index of [1,2,19,source.length-5,source.length-4]){
+    await page.getByLabel('Replay position').fill(String(index));
+    await expect(canvas()).toHaveAttribute('data-last-rendered-time',String(source[index].time));
+    if(index===source.length-5){
+      await canvas().evaluate(el=>el.__chart.timeScale().fitContent());
+      await expect.poll(async()=>(await display(studies[0],palette[0])).data.filter(([,v])=>Number.isFinite(v)).length).toBeGreaterThan(10);
+      await checkedBand('replay');
+    }
+    for(const [i,s] of studies.entries()){
+      const finite=ps=>ps.filter(([,v])=>Number.isFinite(v));
+      await expect.poll(async()=>finite((await display(s,palette[i]))?.data??[])).toEqual(finite(target[i].data.filter(([t])=>t<=source[index].time)));
+    }
+  }
+  await button('Exit replay').click();await expect.poll(styled).toEqual(target);
+  await button('Indicators').click();await manager();await page.getByLabel('Preset name').fill('B4 custom');
+  await button('Save preset').click();await close();
+  const config=async()=>(await request('/workspace')).panes[0].indicators.filter(c=>studies.some(s=>s.kind===c.kind));
+  await expect.poll(async()=>(await request('/workspace')).presets.some(p=>p.name==='B4 custom')).toBe(true);
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
+  const intended=await config();
+  for(const [i,s] of studies.entries()){
+    await edit(s);if(s.kind!=='NETVOL')await field('Length').fill('3');
+    await tab('Style');await field(label(s)+' color').fill(s.color);await field('Precision').selectOption('2');
+    if(s.kind==='BBP')await field('Show middle background').uncheck();
+    await finish();
+    const alternate=await display(s);assert.equal(alternate.precision,2);
+    if(s.kind==='NETVOL')assert.deepEqual(alternate.data,target[i].data);
+    else assert.notDeepEqual(alternate.data,target[i].data);
+  }
+  await button('Indicators').click();await manager();await page.getByLabel('Load indicator preset').selectOption({label:'B4 custom'});
+  await button('Load preset').click();await close();await expect.poll(styled).toEqual(target);
+  const semantic=configs=>configs.map(({id,...rest})=>rest);
+  await expect.poll(async()=>semantic(await config())).toEqual(semantic(intended));
+  await checkedBand('restored-preset');
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
+  // Loading a preset allocates new instance IDs. Confirm those exact live instances are durable.
+  const liveIds=await page.locator('[data-study-header]').evaluateAll(rows=>rows.map(r=>r.dataset.studyHeader));
+  await expect.poll(async()=>(await config()).every(c=>liveIds.includes(c.id)&&!intended.some(old=>old.id===c.id))).toBe(true);
+  const persisted=await config();
+  await app.close();app=null;await launch();await expect.poll(styled).toEqual(target);
+  assert.deepEqual(await config(),persisted);await refreshIds();
+  for(const s of studies){await expect(header(s).locator('[data-study-output],.study-legend-parameters')).toHaveCount(0);}
+  await checkedBand('restart');await shot('nondefault-restored');
+  evidence.persisted=persisted;
+  for(const s of studies){
+    await edit(s);await tab('Style');await field('Show '+label(s)).uncheck();await finish();
+  }
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
+  await expect.poll(async()=>(await config()).every(c=>c.line_options[label(studies.find(s=>s.kind===c.kind))]?.visible===false)).toBe(true);
+  await app.close();app=null;await launch();await expect(canvas()).toHaveAttribute('data-history-interval','15m');
+  for(const [i,s] of studies.entries()){
+    await expect.poll(()=>rendered(palette[i])).toEqual([]);
+    await edit(s);await tab('Style');await expect(field('Show '+label(s))).not.toBeChecked();
+    await field('Show '+label(s)).check();await finish();
+  }
+  await expect.poll(styled).toEqual(target);
   assert.deepEqual(errors,[]);
 } catch(error){if(page&&!page.isClosed())await shot('failure');throw error;}
 finally{
