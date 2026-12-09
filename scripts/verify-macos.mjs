@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { CLEANUP_BUDGET_MS, inside } from './native-cleanup.mjs';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
-import { runNativeScript,persistNativeResult } from './native-script-runner.mjs';
+import { runNativeScript,persistNativeResult,nativeScriptBudget } from './native-script-runner.mjs';
+import {entryScripts,entryClassification} from './native-entry-recovery.mjs';
 import { calculations, interactions, partitions, officialScripts, expectedLaunches } from './acceptance-inventory.mjs';
 import { checkoutIdentity, requirePartitionEnvironment, verifiedReceipt } from './ci-acceptance.mjs';
 export function suiteSelection(args, hosted) {
@@ -152,7 +153,8 @@ export async function runSuite({ mode, selected, official, resume, rerun, failFa
     console.log('RUN ' + process.platform + ' ' + script);
     const events = [];
     const checkpoint = official || partition ? event => { mark(event); events.push(event); } : mark;
-    const evidenceEnv = ['watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs','balance-of-power-ui.mjs','global-ui.mjs','trend-stage67e1-ui.mjs'].includes(script)
+    const entryCheck = entryScripts.includes(script);
+    const evidenceEnv = entryCheck ? {...process.env,GMT_UI_EVIDENCE_DEADLINE:String(deadline),GMT_FULLSCREEN_SCRIPT_DEADLINE:String(Date.now()+nativeScriptBudget(script))} : ['watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs','balance-of-power-ui.mjs','global-ui.mjs','trend-stage67e1-ui.mjs'].includes(script)
       ? { ...process.env, GMT_UI_EVIDENCE_DEADLINE:String(deadline) } : process.env;
     const row = await runNativeScript(script, { mark:checkpoint, deadline, interrupted:interrupted.signal, forward:!official, env:evidenceEnv });
     if (official || partition) {
@@ -166,6 +168,14 @@ export async function runSuite({ mode, selected, official, resume, rerun, failFa
       }
       const warm = row.output.match(/^Warm eight-chart restore: (\d+)ms$/m);
       if (official && script === 'terminal-ui.mjs' && warm) console.log('Warm eight-chart restore: ' + warm[1] + 'ms');
+    }
+    if (entryCheck) {
+      row.native_entry = entryClassification(row.output,row.exit_code===0);
+      console.log('GMT fullscreen result '+script+' '+row.native_entry);
+      if (row.exit_code===0 && !row.native_entry.startsWith('PASS_')) {
+        row.exit_code=1;
+        row.failure={kind:'fullscreen-evidence-unverified'};
+      }
     }
     results.push(row);
     await saveResults(false);

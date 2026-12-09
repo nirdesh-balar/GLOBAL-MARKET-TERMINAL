@@ -8,7 +8,67 @@ import {modalSummary,fullscreenSummary} from './ui-diagnostic-summary.mjs';
 import {prepareDiagnosticOutput,verifyDiagnosticSource} from './native-diagnostic-setup.mjs';
 import {observeFullscreen} from './fullscreen-failure-evidence.mjs';
 
+import {exerciseEntry,entryClassification} from './native-entry-recovery.mjs';
+
+async function recoveryRegressions() {
+  const original=Object.assign(Error('native entry assertion'),{matcherResult:{
+    name:'toBe',pass:false,message:'Expected: true\nReceived: false\nTimeout 15000ms exceeded while waiting on the predicate',
+  }});
+  const settled={matchedCancellation:true,cancelObserved:true,oneWindow:true,clicks:1,pending:false,
+    controllerFull:false,nativeFull:false,windowValid:true,actionable:true,healthy:true,used:false,remaining:40000};
+  async function trial({firstFails=true,secondFails=false,state=settled,persist=true}={}) {
+    const clicks=[],attempts=[],events=[];
+    let saved,thrown;
+    try {
+      await exerciseEntry({
+        click:async second=>clicks.push(second),
+        assertEntered:async(second=false)=>{
+          attempts.push(second);
+          if (second && secondFails) throw Error('second');
+          if (!second && firstFails) throw original;
+        },
+        saveOriginal:async error=>{if (!persist) throw Error('disk full');saved=error;},
+        inspect:async()=>state,claim:()=>true,emit:event=>events.push('GMT native entry '+event),
+      });
+    } catch (error) { thrown=error; }
+    assert.deepEqual(attempts,clicks);
+    const output=events.join('\n');
+    return {clicks,saved,thrown,classify:(passed,finished=true)=>entryClassification(output+(finished?'\nGMT native entry transitions-verified':''),passed)};
+  }
+  const first=await trial({firstFails:false});
+  assert.deepEqual(first.clicks,[false]);assert.equal(first.saved,undefined);
+  assert.equal(first.classify(true),'PASS_FIRST_ATTEMPT');
+  const recovered=await trial();
+  assert.deepEqual(recovered.clicks,[false,true]);assert.equal(recovered.saved,original);
+  assert.equal(recovered.thrown,undefined);
+  assert.equal(recovered.classify(true),'PASS_WITH_CONFIRMED_NATIVE_ENTRY_RECOVERY');
+  assert.equal(recovered.classify(true,false),'FAIL_SUBSEQUENT_ASSERTION');
+  for (const stage of ['escape','exit','restart','cleanup']) {
+    const check=async()=>{throw Error(stage);};
+    await assert.rejects(check(),new RegExp(stage));
+    assert.equal(recovered.classify(false),'FAIL_SUBSEQUENT_ASSERTION');
+  }
+  const failed=await trial({secondFails:true});
+  assert.equal(failed.thrown.cause,original);assert.equal(failed.thrown.errors.length,2);
+  assert.deepEqual(failed.clicks,[false,true]);assert.equal(failed.classify(false),'FAIL_RECOVERY_ATTEMPT');
+  for (const change of [{matchedCancellation:false},{oneWindow:false},{clicks:2},{pending:true},
+    {nativeFull:true},{controllerFull:true},{windowValid:false},{actionable:false},{healthy:false},
+    {used:true},{remaining:36499},{remaining:NaN}]) {
+    const rejected=await trial({state:{...settled,...change}});
+    assert.deepEqual(rejected.clicks,[false]);assert.equal(rejected.thrown,original);
+    assert.equal(rejected.classify(false),'FAIL_RECOVERY_INELIGIBLE');
+  }
+  for (const options of [{state:null},{persist:false},{state:{...settled,matchedCancellation:false,cancelObserved:false}}]) {
+    const rejected=await trial(options);
+    assert.deepEqual(rejected.clicks,[false]);assert.equal(rejected.thrown,original);
+    assert.equal(rejected.classify(false),'FAIL_UNATTRIBUTED_ENTRY_TIMEOUT');
+  }
+  assert.equal(entryClassification('private text',true),'FAIL_SUBSEQUENT_ASSERTION');
+  console.log('PASS bounded entry policy, initial error identity, attempt counts, eligibility and final lifecycle classifications');
+}
+
 export async function uiDiagnosticRegressions() {
+  await recoveryRegressions();
   const root=await realpath(await mkdtemp(join(tmpdir(),'gmt-ui-preflight-')));
   try {
     const prepare=()=>prepareDiagnosticOutput(root,'global');

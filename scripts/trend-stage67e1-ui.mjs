@@ -1,3 +1,4 @@
+import {nativeEntry} from './native-entry-recovery.mjs';
 import {prepareDiagnosticLaunch,buildFullscreenObserver} from './native-diagnostic-setup.mjs';
 import {observeFullscreen,watchFullscreenButton} from './fullscreen-failure-evidence.mjs';
 import {fullscreenSummary} from './ui-diagnostic-summary.mjs';
@@ -43,12 +44,14 @@ try{
  if (identity?.pid===app.process().pid) nativeOwner=identity;
 await pane().getByTestId('pane-maximize-0').click();await expect(page.locator('.chart-pane:visible')).toHaveCount(1);assert.ok(await canvas().evaluate(e=>window.__e1Canvas===e.querySelector('canvas')));await page.screenshot({path:'test-results/stage67e1-ichimoku.png'});
  phase='enter';
- await page.getByLabel('Enter macOS Fullscreen',{exact:true}).click();await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),{timeout:15000}).toBe(true);phase='after-entry';await expect(page.getByLabel('Exit macOS Fullscreen',{exact:true})).toBeEnabled({timeout:15000});await page.keyboard.press('Escape');await expect(page.locator('.chart-pane:visible')).toHaveCount(8);assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),true);await page.keyboard.press('Escape');await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),{timeout:15000}).toBe(false);
+ const entry=nativeEntry({app,page,owner:nativeOwner,errors,script:'trend-stage67e1-ui.mjs',assertEntered:async()=>{await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),{timeout:15000}).toBe(true);}});
+ await entry.enter();phase='after-entry';await expect(page.getByLabel('Exit macOS Fullscreen',{exact:true})).toBeEnabled({timeout:15000});await page.keyboard.press('Escape');await expect(page.locator('.chart-pane:visible')).toHaveCount(8);assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),true);await page.keyboard.press('Escape');await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),{timeout:15000}).toBe(false);
  await expect(page.locator('.chart-pane:visible')).toHaveCount(8);assert.deepEqual((await request('/workspace')).panes,beforeMax.panes);
  // Freeze a prefix; live updates in the other seven panes cannot alter its studies.
  await pane().evaluate(e=>window.dispatchEvent(new CustomEvent('terminal-command',{detail:{id:'0',action:'replay'}})));await expect(pane().getByLabel('Replay controls')).toBeVisible();await pane().getByLabel('Replay position',{exact:true}).fill('70');await expect(canvas()).toHaveAttribute('data-rendered-bars','71');const frozen=await canvas().getAttribute('data-study-series'),rendered=await canvas().getAttribute('data-last-rendered-time');const other=page.getByTestId('pane-1').locator('.chart-canvas'),otherRev=Number(await other.getAttribute('data-render-revision'));await expect.poll(async()=>Number(await other.getAttribute('data-render-revision'))).toBeGreaterThan(otherRev);assert.equal(await canvas().getAttribute('data-study-series'),frozen);assert.equal(await canvas().getAttribute('data-last-rendered-time'),rendered);await pane().getByLabel('Step replay',{exact:true}).click();await expect(canvas()).toHaveAttribute('data-rendered-bars','72');await pane().getByLabel('Exit replay',{exact:true}).click();await expect(canvas()).toHaveAttribute('data-replay','false');
  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');const [saved,native,button]=await Promise.all([request('/workspace'),app.evaluate(()=>globalThis.__gmtReadFullscreenFailure?.()),page.evaluate(()=>window.__gmtReadFullscreenButton?.())]);
  const observation=fullscreenSummary(native,button,nativeOwner,phase);
+ await entry.finish();
  assert.equal(await page.locator('.symbol-details,[data-testid="stock-details"]').count(),0);await app.close();app=await launch();await ready();assert.deepEqual(await request('/workspace'),saved);
  expect((await savedIndicators()).find(c=>c.id===ich.id)).toMatchObject(editedIchimoku);
  assert.deepEqual(errors,[]);

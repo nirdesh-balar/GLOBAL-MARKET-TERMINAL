@@ -38,26 +38,32 @@ export function observeFullscreen({BrowserWindow}, addonPath) {
     requestVisible:first?.visible,requestFocused:first?.focused,
     elapsed:first ? performance.now()-first.ms : null,native:observer?.snapshot(),
   });
-  w.once('closed',()=>{
+  function dispose() {
     observer?.stop();
+    const removed = observer ? observer.snapshot().removed : null;
+    w.off('closed',dispose);
     w.off('enter-full-screen',enter);
     w.off('leave-full-screen',leave);
     if (descriptor) Object.defineProperty(w,'setFullScreen',descriptor);
     else delete w.setFullScreen;
     delete globalThis.__gmtReadFullscreenFailure;
-  });
+    delete globalThis.__gmtDisposeFullscreenObserver;
+    return {installed:!!observer,removed};
+  }
+  globalThis.__gmtDisposeFullscreenObserver = dispose;
+  w.once('closed',dispose);
   return {pid:process.pid,window:w.id};
 }
 
 // Record the actual click and controller broadcasts through the normal preload API.
 export function watchFullscreenButton() {
-  let clicked = false, pending = null, sawPending = false;
+  let clicked = false, clicks = 0, pending = null, sawPending = false;
   document.addEventListener('click',event=>{
-    if (event.target.closest('button[aria-label="Enter macOS Fullscreen"]')) clicked=true;
+    if (event.target.closest('button[aria-label="Enter macOS Fullscreen"]')) { clicked=true; clicks++; }
   },{capture:true,passive:true});
   window.terminal.onWindowState(state=>{
     pending=state.transitioning;
     if (clicked && pending) sawPending=true;
   });
-  window.__gmtReadFullscreenButton = () => ({clicked,pending,sawPending});
+  window.__gmtReadFullscreenButton = () => ({clicked,clicks,pending,sawPending});
 }

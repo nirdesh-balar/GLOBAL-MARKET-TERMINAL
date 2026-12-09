@@ -72,3 +72,22 @@ A controller timeout, cleanup, or a successful later run cannot establish that a
 earlier transition was cancelled. The mandatory native entry and both Escape
 assertions retain their original meaning. Detailed records and screenshots stay
 in ignored test-results. Failure capture reserves the existing cleanup budget.
+
+#### Indicator fullscreen entry on macOS
+
+Trend 67E1 and Momentum 67E2 retain their original toolbar click and 15-second
+native entry assertion. A timeout saves the original assertion locally. Only
+one additional click per script is eligible, after observing one matching
+AppKit failure after the same window began its sole transition, settled native
+and controller state, an actionable original button, a healthy renderer, and
+enough time for another entry and ordinary cleanup within both original budgets.
+Unknown evidence fails closed. A second entry requires a real Electron entry
+event as well as the native flag. Exit, Escape, replay, restart, and cleanup
+retain their original assertions. The persisted worker result and job log
+distinguish first-attempt success from confirmed recovery after lifecycle
+verification. Aggregate receipts retain their existing schema and inventory.
+
+Chart Grid exercises a simulated window-state notification. The 67B five-second
+entry, 67F layout and keyboard contract, other fullscreen scenarios, Gate B,
+and controller coordination tests retain their original first-attempt rules.
+A recovered run does not establish first-attempt reliability or close P03.

@@ -10,7 +10,7 @@ import {inside} from './native-cleanup.mjs';
 
 // Reject redirects, non-directories and non-writable ledgers before Electron owns a window.
 export async function prepareDiagnosticOutput(root, category) {
-  assert.ok(['global','trend'].includes(category));
+  assert.ok(['global','trend','momentum'].includes(category));
   const results = join(root,'test-results');
   const destination = join(results,category);
   for (const directory of [results,destination]) {

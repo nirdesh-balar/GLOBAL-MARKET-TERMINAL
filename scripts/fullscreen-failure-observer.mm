@@ -8,7 +8,7 @@
 static __weak NSWindow *watched;
 static IMP original;
 static Class delegateType;
-static bool armed;
+static bool armed, removed, orderedFailure;
 static unsigned failures, beginnings;
 static double elapsed;
 static NSTimeInterval start;
@@ -16,7 +16,10 @@ static id notification;
 
 static void failed(id delegate, SEL selector, NSWindow *window) {
     if (armed && window == watched) {
-        if (!failures) elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
+        if (!failures) {
+            elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
+            orderedFailure = beginnings == 1;
+        }
         failures++;
     }
     ((void (*)(id, SEL, NSWindow *))original)(delegate, selector, window);
@@ -58,6 +61,9 @@ static napi_value snapshot(napi_env env,napi_callback_info info) {
     napi_create_object(env,&out);
     napi_create_uint32(env,failures,&value); napi_set_named_property(env,out,"failures",value);
     napi_create_uint32(env,beginnings,&value); napi_set_named_property(env,out,"beginnings",value);
+    napi_get_boolean(env,watched && (watched.styleMask & NSWindowStyleMaskFullScreen),&value); napi_set_named_property(env,out,"fullscreen",value);
+    napi_get_boolean(env,orderedFailure,&value); napi_set_named_property(env,out,"orderedFailure",value);
+    napi_get_boolean(env,removed,&value); napi_set_named_property(env,out,"removed",value);
     napi_create_double(env,elapsed,&value); napi_set_named_property(env,out,"failureMs",value);
     return out;
 }
@@ -68,6 +74,7 @@ static napi_value stop(napi_env env,napi_callback_info info) {
     Method method = delegateType ? class_getInstanceMethod(delegateType,@selector(windowDidFailToEnterFullScreen:)) : nullptr;
     if (method && method_getImplementation(method) == (IMP)failed)
         method_setImplementation(method,original);
+    removed = method && method_getImplementation(method) == original && !notification;
     watched = nil;
     return nullptr;
 }
