@@ -109,3 +109,7 @@ remaining time also includes the existing monotonic cap. The required allowance
 is 36,500 ms. Independent lifecycle and other functional failures are evaluated
 elsewhere and are unknown at decision time. An unsuccessful evidence write
 produces an explicit failure marker while the original interactions continue.
+
+### Indicator library discovery
+
+The Stage 67F library calculation checks all 75 IDs in display order, display names, descriptive names, aliases, placement categories and the 20-entry recency limit. The reference analysis native script exercises keyboard search, clearing, focus return, compact-window results, canonical study addition and persistence. Its presentation checks compare chart creation, stream subscription and request counters across search interactions.
