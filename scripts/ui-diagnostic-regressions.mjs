@@ -8,7 +8,7 @@ import {modalSummary,fullscreenSummary} from './ui-diagnostic-summary.mjs';
 import {prepareDiagnosticOutput,verifyDiagnosticSource} from './native-diagnostic-setup.mjs';
 import {observeFullscreen} from './fullscreen-failure-evidence.mjs';
 
-import {exerciseEntry,entryClassification} from './native-entry-recovery.mjs';
+import {exerciseEntry,entryClassification,nativeEntry,synchronizeNativeExit} from './native-entry-recovery.mjs';
 
 async function recoveryRegressions() {
   const original=Object.assign(Error('native entry assertion'),{matcherResult:{
@@ -115,7 +115,45 @@ async function recoveryRegressions() {
   console.log('PASS bounded entry policy, initial error identity, attempt counts, eligibility and final lifecycle classifications');
 }
 
+async function exitRegressions() {
+  const owner={pid:21,window:7};
+  const complete={...owner,oneWindow:true,enterCalls:1,entries:1,exitCalls:1,leaves:1,
+    exitRequestedAt:110,leftAt:220,full:false};
+  const settled={fullscreen:false,transitioning:false};
+  async function trial(samples, pressMs=10) {
+    let time=100, presses=0, reads=0;
+    try {
+      return await synchronizeNativeExit({owner,expectedEnterCalls:1,now:()=>time,
+        pressEscape:async()=>{presses++;time+=pressMs;},
+        read:async()=>{
+          assert.ok(reads<samples.length, 'Unexpected extra exit sample');
+          const [at,raw,status]=samples[reads++];
+          time=at;
+          return {raw:{...complete,...raw},status:{...settled,...status}};
+        }});
+    } finally { assert.equal(presses,1); }
+  }
+  const waiting={fullscreen:true,transitioning:true};
+  const early={leaves:0,leftAt:null};
+  const result=await trial([[180,early,waiting],[221,{},waiting],[250,{},{}]]);
+  assert.deepEqual(result,{window:7,requestMs:10,windowedMs:80,leaveMs:120,settledMs:150});
+  for (const [raw,message] of [
+    [{window:8},/lost its window/],[{pid:22},/lost its window/],[{oneWindow:false},/lost its window/],
+    [{leaves:2},/Duplicate/],[{exitCalls:2},/Duplicate/],[{exitRequestedAt:99},/Stale/],
+    [{leftAt:109},/Unmatched/],[{exitCalls:0},/Unmatched/],
+  ]) await assert.rejects(trial([[250,raw,{}]]),message);
+  for (const [raw,status] of [[early,waiting],[{},waiting],[{full:true},{}]]) {
+    await assert.rejects(trial([[15099,raw,status],[15101,{},{}]]),/original Escape deadline/);
+  }
+  await assert.rejects(trial([[15101,{leftAt:15101},{}]],14990),/original Escape deadline/);
+  await assert.rejects(trial([],15001),/original Escape deadline/);
+  const entry=nativeEntry({app:{},page:{getByLabel:()=>({})},owner,errors:[],script:'momentum-stage67e2-ui.mjs'});
+  await assert.rejects(entry.finish(),/Cannot finalize/);
+  console.log('PASS shared native exit, event order and ownership, controller settlement, one Escape deadline and finalization guard');
+}
+
 export async function uiDiagnosticRegressions() {
+  await exitRegressions();
   await recoveryRegressions();
   const root=await realpath(await mkdtemp(join(tmpdir(),'gmt-ui-preflight-')));
   try {

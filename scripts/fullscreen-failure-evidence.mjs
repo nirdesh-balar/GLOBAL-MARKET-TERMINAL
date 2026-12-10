@@ -7,7 +7,8 @@ export function observeFullscreen({BrowserWindow}, addonPath) {
   let observer, enterCalls = 0, exitCalls = 0, entries = 0, leaves = 0;
   const original = w.setFullScreen;
   const descriptor = Object.getOwnPropertyDescriptor(w,'setFullScreen');
-  let first = null;
+  let first = null, exitRequestedAt = null, leftAt = null;
+  const monotonicMs = () => Number(process.hrtime.bigint()) / 1e6;
   if (addonPath) {
     try {
       const module = {exports:{}};
@@ -16,7 +17,7 @@ export function observeFullscreen({BrowserWindow}, addonPath) {
     } catch { /* leave native cancellation evidence unavailable */ }
   }
   function enter() { entries++; }
-  function leave() { leaves++; }
+  function leave() { leaves++; leftAt = monotonicMs(); }
   w.on('enter-full-screen',enter);
   w.on('leave-full-screen',leave);
   w.setFullScreen = function(target) {
@@ -28,12 +29,13 @@ export function observeFullscreen({BrowserWindow}, addonPath) {
       }
     } else if (target === false) {
       exitCalls++;
+      if (exitCalls === 1 && entries === 1 && leaves === 0) exitRequestedAt = monotonicMs();
       observer?.stop();
     }
     return original.apply(this,arguments);
   };
   globalThis.__gmtReadFullscreenFailure = () => ({
-    pid:process.pid,window:w.id,enterCalls,exitCalls,entries,leaves,
+    pid:process.pid,window:w.id,enterCalls,exitCalls,entries,leaves,exitRequestedAt,leftAt,
     full:w.isFullScreen(),visible:w.isVisible(),focused:w.isFocused(),
     requestVisible:first?.visible,requestFocused:first?.focused,
     elapsed:first ? performance.now()-first.ms : null,native:observer?.snapshot(),

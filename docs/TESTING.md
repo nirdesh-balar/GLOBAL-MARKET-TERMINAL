@@ -87,6 +87,12 @@ retain their original assertions. The persisted worker result and job log
 distinguish first-attempt success from confirmed recovery after lifecycle
 verification. Aggregate receipts retain their existing schema and inventory.
 
+For Momentum and Trend, the second Escape starts one monotonic 15-second exit
+budget. The same owned window must receive one exit request and one subsequent
+leave-full-screen event, report windowed, and have a settled windowed controller
+within that budget. The worker logs timings relative to Escape. Later observer
+finalization retains the original count and cleanup assertions.
+
 Chart Grid exercises a simulated window-state notification. The 67B five-second
 entry, 67F layout and keyboard contract, other fullscreen scenarios, Gate B,
 and controller coordination tests retain their original first-attempt rules.

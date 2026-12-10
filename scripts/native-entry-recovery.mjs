@@ -119,6 +119,55 @@ async function boundedRead(read) {
   finally { clearTimeout(timer); }
 }
 
+// Electron main and the Node worker share the host's monotonic hrtime clock.
+const monotonicMs = () => Number(process.hrtime.bigint()) / 1e6;
+const exitBudgetMs = 15000;
+
+export async function synchronizeNativeExit({pressEscape, read, owner, expectedEnterCalls, now = monotonicMs}) {
+  assert.ok(Number.isInteger(owner?.pid) && Number.isInteger(owner?.window), 'Missing exit observer identity');
+  const start = now();
+  const deadline = start + exitBudgetMs;
+  let timer, evidence, windowedMs = null;
+  function remaining() {
+    const ms = deadline - now();
+    assert.ok(ms > 0, 'Native exit exceeded the original Escape deadline');
+    return ms;
+  }
+  async function exit() {
+    await pressEscape();
+    await expect.poll(async () => {
+      remaining();
+      const {raw, status} = await read();
+      remaining();
+      assert.ok(raw?.oneWindow && raw.pid === owner.pid && raw.window === owner.window, 'Exit observer lost its window');
+      assert.equal(raw.enterCalls, expectedEnterCalls);
+      assert.equal(raw.entries, 1);
+      assert.ok(raw.exitCalls === 0 || raw.exitCalls === 1, 'Duplicate or invalid native exit request');
+      assert.ok(raw.leaves === 0 || raw.leaves === 1, 'Duplicate or invalid native leave event');
+      if (raw.exitCalls) {
+        assert.ok(Number.isFinite(raw.exitRequestedAt) && raw.exitRequestedAt >= start, 'Stale or out-of-order exit request');
+      }
+      if (raw.leaves) {
+        assert.ok(raw.exitCalls === 1 && Number.isFinite(raw.leftAt) &&
+          raw.leftAt >= raw.exitRequestedAt && raw.leftAt <= now(), 'Unmatched leave event');
+      }
+      if (raw.full === false && windowedMs === null) windowedMs = now() - start;
+      if (raw.leaves === 0 || raw.full !== false || status?.fullscreen !== false || status.transitioning !== false) return false;
+      evidence = {window:owner.window, requestMs:raw.exitRequestedAt-start, windowedMs,
+        leaveMs:raw.leftAt-start, settledMs:now()-start};
+      return true;
+    }, {timeout:remaining(), message:'Same-window native exit event and settled controller after Escape'}).toBe(true);
+    remaining();
+    return evidence;
+  }
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('Native exit exceeded the original Escape deadline')), remaining());
+    });
+    return await Promise.race([exit(), timeout]);
+  } finally { clearTimeout(timer); }
+}
+
 export function nativeEntry({app,page,owner,errors,assertEntered,script}) {
   assert.ok(entryScripts.includes(script));
   const button = page.getByLabel('Enter macOS Fullscreen',{exact:true});
@@ -132,16 +181,18 @@ export function nativeEntry({app,page,owner,errors,assertEntered,script}) {
     return {remaining:Math.min(monotonicRemaining,deadline-wallNow),
       scriptRemainingMs:scriptDeadline-wallNow,partitionRemainingMs:partitionDeadline-wallNow};
   }
-  let recovered=false;
+  let recovered=false, exitStarted=false, exitEvidence;
+  const readWindow=()=>app.evaluate(({BrowserWindow})=>{
+    const w=BrowserWindow.getAllWindows();
+    const sample=globalThis.__gmtReadFullscreenFailure?.();
+    return {...sample,oneWindow:w.length===1 && !w[0].isDestroyed() && w[0].id===sample?.window};
+  });
+  const readController=()=>page.evaluate(()=>window.terminal.windowControl('status'));
   async function observe() {
     const [raw,renderer,status]=await Promise.all([
-      app.evaluate(({BrowserWindow})=>{
-        const w=BrowserWindow.getAllWindows();
-        const sample=globalThis.__gmtReadFullscreenFailure?.();
-        return {...sample,oneWindow:w.length===1 && !w[0].isDestroyed() && w[0].id===sample?.window};
-      }),
+      readWindow(),
       page.evaluate(()=>window.__gmtReadFullscreenButton?.()),
-      page.evaluate(()=>window.terminal.windowControl('status')),
+      readController(),
     ]);
     const s=fullscreenSummary(raw,renderer,owner,'enter');
     console.log('GMT fullscreen observation '+JSON.stringify({...s,elapsedMs:bounded(raw.elapsed),controllerFull:typeof status?.fullscreen==='boolean'?status.fullscreen:null}));
@@ -176,9 +227,23 @@ export function nativeEntry({app,page,owner,errors,assertEntered,script}) {
         claim:()=>{if(recoveryUsed)return false;recoveryUsed=true;recovered=true;return true;},
       });
     },
+    async exitWithEscape() {
+      assert.ok(!exitStarted, 'Only one native exit operation is permitted');
+      exitStarted=true;
+      exitEvidence=await synchronizeNativeExit({
+        pressEscape:()=>page.keyboard.press('Escape'), owner, expectedEnterCalls:recovered?2:1,
+        read:async()=>{
+          const [raw,status]=await Promise.all([readWindow(),readController()]);
+          return {raw,status};
+        },
+      });
+      console.log('GMT native exit synchronized '+JSON.stringify(exitEvidence));
+    },
     async finish() {
+      assert.ok(exitEvidence, 'Cannot finalize before native exit synchronization');
       const {raw,status,s}=await boundedRead(observe);
       assert.equal(s.sameWindow,true);
+      assert.equal(raw.oneWindow,true);
       assert.equal(raw.enterCalls,recovered?2:1);
       assert.equal(raw.entries,1);
       assert.equal(raw.exitCalls,1);
