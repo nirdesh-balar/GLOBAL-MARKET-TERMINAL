@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
+import { openChartData, closeChartData } from './chart-menu-controls.mjs';
 import { _electron as electron, expect, sourceElectron } from './isolated-electron.mjs';
 
 const output = resolve(process.env.GMT_PERFORMANCE_OUTPUT || 'test-results/stage2a');
@@ -44,6 +45,40 @@ const settled = () => expect.poll(async () => {
   const { active, queued } = await request('/api/history/status');
   return active + queued;
 }).toBe(0);
+async function withIsolatedChartRefresh(measure) {
+  const toggle = page.getByLabel('Automatic refresh pane 0', { exact: true });
+  await openChartData(page);
+  const original = await toggle.isChecked();
+  report.paneRefresh = { original };
+  let measurementFailed = false;
+  try {
+    await toggle.uncheck();
+    await expect(toggle).not.toBeChecked();
+    report.paneRefresh.during = await toggle.isChecked();
+    await closeChartData(page);
+    await settled();
+    await expect(canvas()).toHaveAttribute('data-history-symbol', 'yahoo:ICICIBANK.NS:NSE:equity');
+    await expect(canvas()).toHaveAttribute('data-history-interval', '15m');
+    const start = await history();
+    console.log('Diagnostics measurement start', { original, automatic: report.paneRefresh.during, ...start });
+    await measure(start);
+  } catch (error) {
+    measurementFailed = true;
+    throw error;
+  } finally {
+    try {
+      if (await settings().isVisible()) await button('Close settings').click();
+      await openChartData(page);
+      await toggle.setChecked(original);
+      await expect(toggle).toBeChecked({ checked: original });
+      report.paneRefresh.restored = await toggle.isChecked();
+      await closeChartData(page);
+    } catch (error) {
+      if (!measurementFailed) throw error;
+      console.error('Pane refresh restoration also failed:', error);
+    }
+  }
+}
 async function launch() {
   app = await electron.launch({ executablePath: sourceElectron, args: ['.'], timeout: 60000,
     env: { ...process.env, IMT_TEST_DATA_DIR: profile, IMT_UI_FIXTURE: '1', IMT_OFFLINE: '1',
@@ -147,62 +182,66 @@ try {
   }
   if (!baseline) {
     await screenshot('icicibank-15m');
-    await openSettings();
-    await expect(readings()).toHaveCount(0);
-    assert.equal(await sampledCalls(), 0);
-    const start = await history();
-    cdp = await page.context().newCDPSession(page);
-    await cdp.send('Performance.enable');
-    for (let iteration = 0; iteration < 3; iteration++) {
-      await windowSample('collapsed');
-      const calls = await sampledCalls();
+    await withIsolatedChartRefresh(async start => {
+      await openSettings();
+      await expect(readings()).toHaveCount(0);
+      assert.equal(await sampledCalls(), 0);
+      cdp = await page.context().newCDPSession(page);
+      await cdp.send('Performance.enable');
+      for (let iteration = 0; iteration < 3; iteration++) {
+        await windowSample('collapsed');
+        const calls = await sampledCalls();
+        await summary().click();
+        await expect(readings()).toHaveAttribute('data-sampled-at', /^\d+$/);
+        if (iteration === 0) {
+          await expect(metric('Active charts')).toHaveText('1');
+          await expect(metric('Active Grid charts')).toHaveText('0');
+          await expect(metric('Last Charts restore')).toContainText('ms');
+          await expect(metric('GMT version')).toHaveText('1.1.0-rc.8');
+          await expect(metric('Source SHA')).toHaveText(expectedRevision ?? /^(Unavailable|[a-f0-9]{40})$/);
+          for (const name of ['Main', 'Renderer', 'Backend']) {
+            await expect(metric(name)).toHaveText(/^\d+\.\d MiB · CPU Unavailable$/);
+          }
+        }
+        await windowSample('expanded');
+        await expect.poll(async () => (await sampledCalls()) - calls, { timeout: 11000 }).toBeGreaterThanOrEqual(2);
+        await expect(metric('CPU measurement window')).toHaveText(/^\d+\.\d s$/);
+        for (const name of ['Main', 'Renderer', 'Backend']) {
+          await expect(metric(name)).toHaveText(/^\d+\.\d MiB · CPU \d+\.\d %$/);
+        }
+        await screenshot('performance-diagnostics');
+        await summary().click();
+        await expect(readings()).toHaveCount(0);
+        assert.deepEqual(await history(), start);
+      }
       await summary().click();
       await expect(readings()).toHaveAttribute('data-sampled-at', /^\d+$/);
-      if (iteration === 0) {
-        await expect(metric('Active charts')).toHaveText('1');
-        await expect(metric('Active Grid charts')).toHaveText('0');
-        await expect(metric('Last Charts restore')).toContainText('ms');
-        await expect(metric('GMT version')).toHaveText('1.1.0-rc.8');
-        await expect(metric('Source SHA')).toHaveText(expectedRevision ?? /^(Unavailable|[a-f0-9]{40})$/);
-        for (const name of ['Main', 'Renderer', 'Backend']) {
-          await expect(metric(name)).toHaveText(/^\d+\.\d MiB · CPU Unavailable$/);
-        }
-      }
-      await windowSample('expanded');
-      await expect.poll(async () => (await sampledCalls()) - calls, { timeout: 11000 }).toBeGreaterThanOrEqual(2);
-      await expect(metric('CPU measurement window')).toHaveText(/^\d+\.\d s$/);
-      for (const name of ['Main', 'Renderer', 'Backend']) {
-        await expect(metric(name)).toHaveText(/^\d+\.\d MiB · CPU \d+\.\d %$/);
-      }
-      await screenshot('performance-diagnostics');
-      await summary().click();
+      // Simulate browser visibility transitions without moving macOS focus away from the fixture.
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      });
+      const hidden = await sampledCalls();
+      await sleep(5500);
+      assert.equal(await sampledCalls(), hidden);
+      await page.evaluate(() => {
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      });
+      await expect.poll(sampledCalls).toBeGreaterThan(hidden);
+      await button('Close settings').click();
       await expect(readings()).toHaveCount(0);
-      assert.deepEqual(await history(), start);
-    }
-    await summary().click();
-    await expect(readings()).toHaveAttribute('data-sampled-at', /^\d+$/);
-    // Simulate browser visibility transitions without moving macOS focus away from the fixture.
-    await page.evaluate(() => {
-      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-      document.dispatchEvent(new Event('visibilitychange'));
+      const closed = await sampledCalls();
+      await sleep(5500);
+      assert.equal(await sampledCalls(), closed);
+      const end = await history();
+      console.log('Diagnostics measurement end', end);
+      assert.deepEqual(end, start);
+      report.historyAfterToggling = end;
+      report.historyWhileToggling = start;
+      report.sampling = { hidden, closed };
+      await cdp.detach();
     });
-    const hidden = await sampledCalls();
-    await sleep(5500);
-    assert.equal(await sampledCalls(), hidden);
-    await page.evaluate(() => {
-      delete document.hidden;
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await expect.poll(sampledCalls).toBeGreaterThan(hidden);
-    await button('Close settings').click();
-    await expect(readings()).toHaveCount(0);
-    const closed = await sampledCalls();
-    await sleep(5500);
-    assert.equal(await sampledCalls(), closed);
-    assert.deepEqual(await history(), start);
-    report.historyWhileToggling = start;
-    report.sampling = { hidden, closed };
-    await cdp.detach();
 
     await button('Chart Grid workspace').click();
     const grid = page.getByTestId('chart-grid-workspace');
@@ -221,6 +260,12 @@ try {
     await expect(canvas()).toHaveAttribute('data-history-interval', '15m');
   }
 
+  if (!baseline) {
+    const beforeCrypto = await page.getByLabel('Automatic refresh pane 0', { exact: true }).isChecked();
+    assert.equal(beforeCrypto, report.paneRefresh.original);
+    report.paneRefresh.beforeCrypto = beforeCrypto;
+    console.log('Pane refresh before BTC selection', report.paneRefresh);
+  }
   await activateCrypto();
   const orderFlow = page.getByTestId('order-flow-panel');
   await button('Order Flow').click();
