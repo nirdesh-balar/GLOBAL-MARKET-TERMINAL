@@ -20,7 +20,11 @@ For native updates use two separately approved Developer ID signed and notarized
 
 ## Source CI and official NSE directory integration
 
-The exact-head dispatch, pull request merge preview and main push use the same workflow. Each checkout starts two independent jobs. The final `source` job accepts only two successful dependency results on that run. Configure it as a required status check on main to enforce this rule in GitHub. A failed, cancelled or skipped dependency cannot satisfy the final job.
+The exact-head dispatch, pull request merge preview and main push use the same workflow. Each checkout starts four required macOS ARM64 jobs. Deterministic Gate A runs the backend, build, configuration and all 37 calculations. Two independent jobs build their own checkout and run the fixed commands `npm run test:macos -- --ui-partition=1` (29 scripts) and `npm run test:macos -- --ui-partition=2` (30 scripts). Gate B keeps its validated official directory, dedicated backend collection and two native scripts. The required `source` job checks all four results on the event commit, Git tree, run ID and attempt. A PR tests GitHub's merge preview.
+
+The rows in `scripts/acceptance-inventory.mjs` define the original native order, each script's fixed partition and its verified Electron launch count. The CSV file-dialog boundary test uses local stubs and launches zero windows. The runner validates actual dispatches, persisted successful results, process exits, closed pipes, matching launch and cleanup records, and marker removal. Each job publishes a bounded receipt with the ordered digest of its completed scripts. The aggregate recomputes the expected digests from its own checkout. Missing jobs or evidence, stale attempts, failed or incomplete results block `source`. Rerunning only failed jobs of a previous attempt cannot satisfy the same-attempt contract.
+
+Each native partition has its own 48-minute native budget inside a 60-minute job. The complete local `--ui` suite keeps its single 48-minute budget, including when used with local `--fail-fast`. Each partition requires offline synthetic source fixtures, a fresh run and its own result and journal files. The per-script and cleanup deadlines apply unchanged.
 
 | Previous responsibility | Mandatory path |
 | --- | --- |
@@ -29,12 +33,14 @@ The exact-head dispatch, pull request merge preview and main push use the same w
 | `test_full_official_directory` and `test_no_index_restriction_and_atomic_import` | B runs both original assertions against independently parsed official inputs, with every installed record compared, atomic rejection, known company/ISIN searches and no startup history fetch. |
 | Full screener universes, stale exclusions, 100-symbol batch, cancellation, cache and provider-limited universes | A uses fixture expectations. B reruns the complete screener backend file and native Stage 5 script using official expected records. |
 | Terminal native manual directory import and watchlist quote preservation | A verifies rejection of a short directory pair, retained workspace and quote. B verifies successful import of both complete official files, saved state and retained quote. Both run the original subsequent chart and workspace assertions. |
-| Full source build, macOS/Windows platform configuration, packaging configuration, version and release unit tests, calculations and all 49 native scripts | A retains the full original commands, including all 16 styles, indicators, drawings, fullscreen/Escape, warm restore and Grid limits. |
+| Full source build, macOS/Windows platform configuration, packaging configuration, version and release unit tests, calculations and all 59 native scripts | Deterministic Gate A and the two partitions retain all 19 styles, indicators, drawings, fullscreen/Escape, warm restore and Grid limits. |
 | Production catalogue refresh, candidate preparation, packaging and bhavcopy | Production uses its existing launcher and resource paths. Neither test fixture mode is reachable from the production launcher. |
 
 Gate A creates metadata in memory inside pytest and the development UI fixture launcher. The fixture includes enough records to exercise the 200-result search cap and scanner pagination. It carries a synthetic header and metadata provenance. The real importer rejects it below the production coverage floors. Fixture code is under `backend/tests`, outside the Electron and backend packaging inputs.
 
 Gate B fetches both official CSVs on its own runner. It checks the independent column, metadata and unique-coverage rules (1,000 Mainboard and 100 SME) before writing either file into its temporary directory. The log contains bounded response metadata, a hash and an allowlisted sample. A response cut short by a size limit has a prefix digest only. Raw NSE files stay on that runner. The backend and native tests use those exact validated files without another fetch. An outage blocks overall acceptance while Gate A can finish.
+
+On failure of the first post-restart BOP daily click or history assertion, the native test emits one bounded `GMT BOP history failure` JSON line. The selected and accepted intervals are independent DOM readings. The request count and header flag observe matching daily fixture HTTP traffic from Electron main during the probe. A header does not establish renderer receipt or snapshot acceptance. Internal request order, decoded response interval and candle count are unavailable. Null means unavailable; `attributeAbsent` requires an observed canvas. Diagnostics share the existing deadline and reserve ordinary cleanup time. Detailed captures stay local.
 
 ### Module B4 studies
 
@@ -47,3 +53,59 @@ The reference is OpenAlgo Charts at `c21afe49e927bac265203309e9903780c68fe923`, 
 EFI is measured in price times reported volume units. Its first possible default reading is at index 13. Both engines accumulate the finite force seed exactly before rounding its mean, including when opposite maximum forces leave a subnormal residual. Any unknown force clears the running EMA. NETVOL has provider volume units and requires valid current volume even on an unchanged close or the first loaded candle. Index and FX zero placeholders remain unknown. This differs from the reference treatment of missing volume and gapped EMA state. Neither study infers trade-side classification.
 
 The B4 oracle constructs decimal and rational values from the actual binary64 inputs. It independently verifies composite-price cancellation, a small-deviation ratio and exact and near-cancelling recursive Force updates in both engines. The exact %B fallback operates on at most 500 bars and locates the rounded binary64 result by comparing squared quantities. The ordinary fast path uses floating-point translated moments. A flat window or an unrepresentable result is unavailable. EFI and NETVOL report invalid historical input separately from healthy startup. The momentum and volume math scripts run the oracle alongside the existing vectors. The B4 native script verifies financial coordinates, actual pane pixels, historical crosshair readings, nondefault settings, preset replacement and restart.
+
+### Focused native failure diagnostics
+
+In a disposable official-origin checkout, build the exact clean commit, then run
+`node scripts/diagnose-native-ui.mjs global-ui.mjs <commit> <tree>` or use
+`trend-stage67e1-ui.mjs` in the same command. Each invocation runs one original
+script through the native runner. Prepare the locked dependencies first. The
+launcher checks the source and embedded revision, prepares its local output
+and records session ownership and cleanup in an exclusive result directory.
+
+Global failure output describes the post-failure hit test and up to 32 recent
+events from the test renderer. Dialog and backdrop identities are local to that
+document. Trend observes the owned window's actual fullscreen calls and events.
+A test-only AppKit observer forwards the real delegate callback and attributes a
+failure only to a single matching entry. Inaccessible native evidence is unknown.
+A controller timeout, cleanup, or a successful later run cannot establish that an
+earlier transition was cancelled. The mandatory native entry and both Escape
+assertions retain their original meaning. Detailed records and screenshots stay
+in ignored test-results. Failure capture reserves the existing cleanup budget.
+
+#### Indicator fullscreen entry on macOS
+
+Trend 67E1 and Momentum 67E2 retain their original toolbar click and 15-second
+native entry assertion. A timeout saves the original assertion locally. Only
+one additional click per script is eligible, after observing one matching
+AppKit failure after the same window began its sole transition, settled native
+and controller state, an actionable original button, a healthy renderer, and
+enough time for another entry and ordinary cleanup within both original budgets.
+Unknown evidence fails closed. A second entry requires a real Electron entry
+event as well as the native flag. Exit, Escape, replay, restart, and cleanup
+retain their original assertions. The persisted worker result and job log
+distinguish first-attempt success from confirmed recovery after lifecycle
+verification. Aggregate receipts retain their existing schema and inventory.
+
+For Momentum and Trend, the second Escape starts one monotonic 15-second exit
+budget. The same owned window must receive one exit request and one subsequent
+leave-full-screen event, report windowed, and have a settled windowed controller
+within that budget. The worker logs timings relative to Escape. Later observer
+finalization retains the original count and cleanup assertions.
+
+Chart Grid exercises a simulated window-state notification. The 67B five-second
+entry, 67F layout and keyboard contract, other fullscreen scenarios, Gate B,
+and controller coordination tests retain their original first-attempt rules.
+A recovered run does not establish first-attempt reliability or close P03.
+
+The worker output retains one version-1 `GMT fullscreen recovery decision`
+JSON line for the original transition of each applicable script. Read it
+alongside that script's functional events and launch journal. It records the
+sample used by the predicate and the result of its single conditional claim.
+A null claim means it was never called. A first-attempt pass has no decision
+inputs. Unobserved or unrepresentable fields are null. The individual budget
+fields give wall-clock time left at the sampling instant. The effective
+remaining time also includes the existing monotonic cap. The required allowance
+is 36,500 ms. Independent lifecycle and other functional failures are evaluated
+elsewhere and are unknown at decision time. An unsuccessful evidence write
+produces an explicit failure marker while the original interactions continue.

@@ -16,10 +16,14 @@ jobs:
     if: github.repository == 'nirdesh-balar/GLOBAL-MARKET-TERMINAL'
     runs-on: macos-15
     timeout-minutes: 60
+    outputs:
+      receipt: ${{ steps.accepted.outputs.receipt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Verify workflow checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.19.0
@@ -34,15 +38,87 @@ jobs:
         run: npm exec --no -- install-electron
       - run: python -m venv backend/.venv
       - run: backend/.venv/bin/python -m pip install -r backend/requirements-lock.txt
-      - run: backend/.venv/bin/python -m pytest backend/tests -q -m 'not official_directory'
+      - name: Verify backend acceptance
+        shell: bash
+        run: |
+          set -eo pipefail
+          backend/.venv/bin/python -m pytest backend/tests -q -m 'not official_directory' | tee "$RUNNER_TEMP/backend-summary.log"
+          grep -Eq '^2866 passed, 1 skipped, 2 deselected(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
       - run: npm run build
       - run: npm run test:platform
       - run: npm run test:package:config
       - run: node scripts/version-consistency-test.mjs
       - run: npm run test:macos -- --math
-      - run: caffeinate -di npm run test:macos -- --ui
-      # Candidate binaries and raw test output remain on the ephemeral runner.
-      # No artifact upload is permitted until a separate evidence policy is reviewed.
+      - id: accepted
+        run: node scripts/ci-acceptance.mjs math
+
+  native-1:
+    name: Native partition 1
+    env:
+      IMT_OFFLINE: '1'
+      GMT_SYNTHETIC_DIRECTORY: '1'
+    if: github.repository == 'nirdesh-balar/GLOBAL-MARKET-TERMINAL'
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      receipt: ${{ steps.accepted.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify workflow checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.19.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          # Cached on macos-15-arm64 and published as a Darwin arm64 release asset.
+          python-version: '3.11.9'
+          architecture: arm64
+      - run: npm ci
+      - name: Install the locked Electron runtime
+        run: npm exec --no -- install-electron
+      - run: python -m venv backend/.venv
+      - run: backend/.venv/bin/python -m pip install -r backend/requirements-lock.txt
+      - run: npm run build
+      - run: caffeinate -di npm run test:macos -- --ui-partition=1
+      - id: accepted
+        run: node scripts/ci-acceptance.mjs ui-partition-1
+
+  native-2:
+    name: Native partition 2
+    env:
+      IMT_OFFLINE: '1'
+      GMT_SYNTHETIC_DIRECTORY: '1'
+    if: github.repository == 'nirdesh-balar/GLOBAL-MARKET-TERMINAL'
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      receipt: ${{ steps.accepted.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify workflow checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.19.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          # Cached on macos-15-arm64 and published as a Darwin arm64 release asset.
+          python-version: '3.11.9'
+          architecture: arm64
+      - run: npm ci
+      - name: Install the locked Electron runtime
+        run: npm exec --no -- install-electron
+      - run: python -m venv backend/.venv
+      - run: backend/.venv/bin/python -m pip install -r backend/requirements-lock.txt
+      - run: npm run build
+      - run: caffeinate -di npm run test:macos -- --ui-partition=2
+      - id: accepted
+        run: node scripts/ci-acceptance.mjs ui-partition-2
 
   official-nse:
     name: Gate B - official NSE integration
@@ -51,10 +127,14 @@ jobs:
     timeout-minutes: 60
     env:
       IMT_OFFLINE: '1'
+    outputs:
+      receipt: ${{ steps.accepted.outputs.receipt }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Verify workflow checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.19.0
@@ -69,23 +149,30 @@ jobs:
           GMT_OFFICIAL_TEST_DIRECTORY="$RUNNER_TEMP/gmt-official-nse" node scripts/verify-official-test-directory.mjs
       - run: python -m venv backend/.venv
       - run: backend/.venv/bin/python -m pip install -r backend/requirements-lock.txt
-      - run: backend/.venv/bin/python -m pytest -q backend/tests/test_direct_history.py backend/tests/test_screener.py
+      - name: Verify backend acceptance
+        shell: bash
+        run: |
+          set -eo pipefail
+          backend/.venv/bin/python -m pytest -q backend/tests/test_direct_history.py backend/tests/test_screener.py | tee "$RUNNER_TEMP/backend-summary.log"
+          grep -Eq '^257 passed(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
       - run: npm ci
       - run: npm exec --no -- install-electron
       - run: npm run build
       - name: Verify official NSE native UI and cleanup
         run: caffeinate -di npm run test:macos -- --official-ui
+      - id: accepted
+        run: node scripts/ci-acceptance.mjs official-ui
 
   source:
-    needs: [deterministic, official-nse]
+    needs: [deterministic, native-1, native-2, official-nse]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require both gates on this workflow revision
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify all required jobs on the current checkout
         env:
-          SOURCE_RESULT: ${{ needs.deterministic.result }}
-          OFFICIAL_RESULT: ${{ needs.official-nse.result }}
-        run: |
-          echo "revision=$GITHUB_SHA deterministic=$SOURCE_RESULT official=$OFFICIAL_RESULT"
-          test "$SOURCE_RESULT" = success && test "$OFFICIAL_RESULT" = success
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-acceptance.mjs aggregate
