@@ -3,7 +3,8 @@ import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {boundedNativeOperation} from './native-cleanup.mjs';
-import {captureFailure,crosshairSnapshot} from './native-ui-failure-evidence.mjs';
+import {startBbpEvidence} from './bbp-crosshair-evidence.mjs';
+import {captureFailure,crosshairSnapshot,closeAfterDiagnostic} from './native-ui-failure-evidence.mjs';
 import {candlePointerTarget,moveCrosshairToCandle} from './chart-crosshair.mjs';
 import {openInspectionTab,selectChartStyle} from './chart-menu-controls.mjs';
 import {_electron, expect, sourceElectron} from './isolated-electron.mjs';
@@ -14,7 +15,7 @@ const profile=await mkdtemp(join(tmpdir(),'gmt-b4-'));
 const studies=[{kind:'BBP',name:'Bollinger Bands %B',color:'#2962ff',levels:[0,.5,1],type:'Line'},
   {kind:'EFI',name:'Elder Force Index',color:'#f44336',levels:[0],type:'Line'},
   {kind:'NETVOL',name:'Net Volume',color:'#2196f3',levels:[],type:'Histogram'}];
-let app,page,crosshairContext,functionalError;
+let app,page,crosshairContext,functionalError,bbpObserver;
 const errors=[], evidence={}, ids=new Map();
 const button=name=>page.getByRole('button',{name,exact:true});
 const canvas=()=>page.getByTestId('pane-0').locator('.chart-canvas');
@@ -95,12 +96,18 @@ try{
       }
       assert.ok(Math.min(...values)<0 && Math.max(...values)>1);
       await openInspectionTab(page,'Data Window');
+      bbpObserver=await startBbpEvidence(page,id);
       await canvas().evaluate(el=>el.__chart.timeScale().fitContent());
       for(const [label,target] of [['above-one',Math.max(...values)],['below-zero',Math.min(...values)]]){
         const time=[...points].find(([,value])=>value===target)[0];
         crosshairContext={label,time,id,expectedValue:target,sourceIndex:source.findIndex(bar=>bar.time===time)};
-        await moveCrosshairToCandle(page,canvas(),time,position=>{crosshairContext.pointerTarget=position;});
+        await moveCrosshairToCandle(page,canvas(),time,position=>{
+          crosshairContext.pointerTarget=position;
+          bbpObserver.mark('target',crosshairContext,position);
+        });
+        bbpObserver.mark('chart-time-pass',crosshairContext);
         await expect(page.getByTestId('chart-data-window')).toHaveAttribute('data-candle-time',String(time));
+        bbpObserver.mark('dock-time-pass',crosshairContext);
         await expect(page.locator('[data-inspected-study="'+id+'"] [data-output]')).toHaveAttribute('data-value',String(target));
         const y=await canvas().evaluate((el,{color,target})=>{
           const p=el.__chart.panes().find(p=>p.getSeries().some(s=>s.options().color?.startsWith(color)));
@@ -108,9 +115,14 @@ try{
           return {coordinate:s.priceToCoordinate(target),height:p.getHeight()};
         },{color:study.color,target});
         assert.ok(Number.isFinite(y.coordinate)&&y.coordinate>=0&&y.coordinate<y.height,'out-of-band point visible '+label);
+        bbpObserver.mark('values-pass',crosshairContext);
+        bbpObserver.mark('shot-start',crosshairContext);
         await shot('BBP-'+label);
+        bbpObserver.mark('shot-end',crosshairContext);
         crosshairContext=undefined;
       }
+      evidence.bbpObserver=await bbpObserver.finish(false);
+      bbpObserver=undefined;
       await button('Close inspection dock').click();
       evidence.percentB={readings:values.length,min:Math.min(...values),max:Math.max(...values)};
     }
@@ -513,8 +525,10 @@ try{
   assert.deepEqual(errors,[]);
 } catch(error){
   functionalError=error;
+  bbpObserver?.mark('assertion-failed',crosshairContext);
   await captureFailure({script:'b4-indicators-ui.mjs',directory:output,error,page,errors,
-    context:crosshairContext,observations:crosshairContext ? {chart:()=>page.evaluate(crosshairSnapshot,crosshairContext)} : {}});
+    context:crosshairContext,observations:{...(crosshairContext && {chart:()=>page.evaluate(crosshairSnapshot,crosshairContext)}),
+      ...(bbpObserver && {bbpContinuous:()=>bbpObserver.finish(true)})}}).catch(()=>console.error('GMT local failure evidence unavailable'));
   throw error;
 } finally {
   try {
@@ -525,6 +539,6 @@ try{
     if (!functionalError) throw error;
     console.error('GMT local B4 result file unavailable');
   } finally {
-    try{await app?.close();}finally{await rm(profile,{recursive:true,force:true});}
+    try{await closeAfterDiagnostic(app,functionalError);}finally{await rm(profile,{recursive:true,force:true});}
   }
 }

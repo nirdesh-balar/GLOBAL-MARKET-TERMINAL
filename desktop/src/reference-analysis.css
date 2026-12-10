@@ -68,8 +68,9 @@
 @media (max-width: 1150px) { .chart-data-window { width: 248px; flex-basis: 248px; } }
 .terminal-shell .indicator-manager { display: flex; flex-direction: column; width: min(780px, calc(100vw - 32px)); max-height: 91dvh; }
 .terminal-shell .indicator-manager > header { padding: 9px 16px; }
-.indicator-navigation { padding: 9px 16px; border-bottom: 1px solid var(--border); }
-.indicator-navigation > input { width: 100%; padding: 8px 10px; }
+.indicator-navigation { position: relative; padding: 9px 16px; border-bottom: 1px solid var(--border); }
+.indicator-navigation > input { width: 100%; padding: 8px 34px 8px 10px; }
+.clear-indicator-search { position: absolute; inset-inline-end: 20px; top: 50%; transform: translateY(-50%); }
 .indicator-library-layout { display: grid; grid-template-columns: minmax(112px, 154px) minmax(0,1fr); min-height: 0; height: min(520px, 65dvh); }
 .indicator-library-nav { padding: 11px 8px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; overflow: auto; }
 .indicator-library-nav small { margin: 6px 8px 4px; color: var(--muted); }

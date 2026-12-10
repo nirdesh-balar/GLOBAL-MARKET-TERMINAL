@@ -2,6 +2,8 @@
 
 Run `npm ls --all`, `npm run build`, `npm test`, `npm run test:platform`, `npm run test:release` and `node scripts/verify-macos.mjs`. The verification runner supports `--math` and `--ui`; GUI suites run serially on one desktop. Existing indicator, drawing, provider, screener, watchlist/CSV, alert, refresh, fullscreen and replay suites are retained. Controlled fixtures do not establish live-provider availability or native notification receipt.
 
+Performance Diagnostics simulates browser visibility by dispatching a bubbling `visibilitychange` from `document`. Diagnostics listens on `document` and the refresh lifecycle listens on `window`. The Stage 67C stream fixture exercises both delivery paths with one BTC chart. With a window `online` signal while hidden, a non-bubbling restore leaves the visible renderer paused with zero consumers. A bubbling restore returns it to live with one connection, subscription and consumer. The extra online signal belongs to this control. Its occurrence in the historical Performance Diagnostics failure is unverified.
+
 Use unique temporary profiles and the guarded launcher. Never open an archived preview or normal userData. For packaged tests supply the exact NEW candidate executable in GMT_MAC_TEST_EXE. The guard checks bundle identity, temporary-directory containment, symlink escapes and actual userData before interaction. Tests must preserve all established protected profile and release hashes.
 
 The macOS source runner writes a per-script lifecycle journal and atomically replaces the incremental result JSON. A fresh run initializes an incomplete result before dispatch. Hosted acceptance rejects resume, rerun and focused flags. A script passes after a zero exit and close, EOF and close on both pipes, and verification that the disposable launch markers and owned processes are gone. A cleanup timeout, ambiguous ownership, or any forced cleanup fails the script. The journal records failure before sending signals.
@@ -109,3 +111,13 @@ remaining time also includes the existing monotonic cap. The required allowance
 is 36,500 ms. Independent lifecycle and other functional failures are evaluated
 elsewhere and are unknown at decision time. An unsuccessful evidence write
 produces an explicit failure marker while the original interactions continue.
+
+### Indicator library discovery
+
+The Stage 67F library calculation checks all 75 IDs in display order, display names, descriptive names, aliases, placement categories and the 20-entry recency limit. The reference analysis native script exercises keyboard search, clearing, focus return, compact-window results, canonical study addition and persistence. Its presentation checks compare chart creation, stream subscription and request counters across search interactions.
+
+### B4 historical BBP failure evidence
+
+The mandatory B4 test observes pane 0 from immediately before the initial fit through the two BBP screenshots. On failure, the existing local `failure.json` can include `bbpContinuous`. Renderer rows distinguish passive trusted plot-area pointer delivery, its hit test and scale mapping, crosshair callbacks (including null), emitted range changes, resize and sampled chart/dock attributes. A displayed latest candle can follow a null callback. DOM observations may coalesce. Diagnostic identities are local to one observer. The host markers identify the target returned by the original sampler, completed assertions, and screenshot boundaries. No extra mouse action or renderer round trip occurs between target receipt and mouse dispatch.
+
+Times are monotonic milliseconds from the start of each observer. To compare timelines, the renderer origin relative to the host origin lies between minus `rendererElapsedAtHandshake` and `roundTripMs - rendererElapsedAtHandshake`. Events closer than this uncertainty can only be ordered within their own clock. Renderer history holds up to 96 records and 24,576 compact JSON bytes. The host holds up to 16 markers. The complete formatted evidence field is capped at 65,536 bytes. Drops, diagnostic errors, missing observations and disposal failures are reported. A successful observation releases events and retains only counts, timing and status. Existing screenshot, functional, cleanup and timeout contracts apply. Controlled shifted-range and covering-element fixtures verify reporting. The cause of the recurring native timestamp mismatch remains unresolved.

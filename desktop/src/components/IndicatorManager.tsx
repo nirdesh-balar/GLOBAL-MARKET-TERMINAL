@@ -1,9 +1,9 @@
-import {useContext} from 'react';
+import {useContext,type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import {StudyDefaults} from './StudyDefaults';
 import {LocalStudyLibrary} from '../studies/LocalStudyLibrary';
 import type {LocalStudy,RecipeRule,StudyRecipe} from '../studies/recipes';
 import type {PineScript} from '../studies/pineScripts';
-import {overlayKinds,searchLibrary} from './indicatorLibrary';
+import {overlayKinds,recordRecent,searchLibrary} from './indicatorLibrary';
 import {isVolume} from '../charts/volume';
 import {tools as drawingTools,type DrawingKind} from '../drawings/registry';
 import {useState,useMemo,useEffect,useRef} from 'react';
@@ -40,7 +40,7 @@ export function IndicatorManager({
  const toggleFavorite=(kind:StudyLibraryKind)=>onLibrary({...library,favorites:library.favorites.includes(kind)?
    library.favorites.filter(value=>value!==kind):[...library.favorites,kind]});
  const addIndicator=(kind:StudyLibraryKind)=>{
-   onLibrary({...library,recent:[kind,...library.recent.filter(value=>value!==kind)].slice(0,20)});
+   onLibrary({...library,recent:recordRecent(kind,library.recent)});
    if(kind==='VOLUME')onVolumeChange({...defaultVolumeSettings,...defaults.volume,visible:true});
    else onChange([...indicators,{...defaultIndicator(kind),...defaults.indicators[kind]}]);
  };
@@ -52,12 +52,28 @@ export function IndicatorManager({
    return available;
  },[query,displayType,view,library]);const dialog=useRef<HTMLElement>(null);
  useEffect(()=>{const old=document.activeElement as HTMLElement|null;dialog.current?.querySelector<HTMLInputElement>('[aria-label="Search indicators"]')?.focus();const key=(e:KeyboardEvent)=>{if(e.key!=='Tab'||document.querySelector('.nested-modal'))return;const nodes=[...dialog.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,[tabindex="0"]')].filter(e=>e.getClientRects().length);const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}};window.addEventListener('keydown',key);return()=>{window.removeEventListener('keydown',key);old?.focus();};},[]);
+ const searchInput=useRef<HTMLInputElement>(null);
+ const navigateResults=(event:ReactKeyboardEvent<HTMLElement>)=>{
+   if(manage||event.nativeEvent.isComposing||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||
+      (event.key!=='ArrowDown'&&event.key!=='ArrowUp'))return;
+   const target=event.target;
+   const actions=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(
+     '.indicator-catalog button[data-result-action]:enabled, .local-study-library .script-name'));
+   const current=actions.findIndex(button=>button===target);
+   if(!actions.length||(target!==searchInput.current&&current<0))return;
+   event.preventDefault();
+   event.stopPropagation();
+   const next=current<0?(event.key==='ArrowDown'?0:actions.length-1):
+     Math.min(actions.length-1,Math.max(0,current+(event.key==='ArrowDown'?1:-1)));
+   actions[next].focus();
+ };
  const reorder=(from:number,to:number)=>{if(to<0||to>=indicators.length)return;const next=[...indicators];next.splice(to,0,next.splice(from,1)[0]);onChange(next);};
  return <div className="modal-backdrop" onClick={onClose}>
- <section ref={dialog} className="indicator-manager" data-view={view} role="dialog" aria-label="Indicator manager" aria-modal="true" onClick={e=>e.stopPropagation()}>
+ <section ref={dialog} className="indicator-manager" data-view={view} role="dialog" aria-label="Indicator manager" aria-modal="true" onKeyDown={navigateResults} onClick={e=>e.stopPropagation()}>
   <header><h2>Indicators</h2><button aria-label="Close indicators" onClick={onClose}><X size={20}/></button></header>
   <div className="indicator-navigation">
-   <input aria-label="Search indicators" placeholder={view==='scripts'?'Search saved scripts':'Search indicators'} value={query} onChange={e=>setQuery(e.target.value)}/>
+   <input ref={searchInput} aria-label="Search indicators" placeholder={view==='scripts'?'Search saved scripts':'Search indicators'} value={query} onChange={e=>setQuery(e.target.value)}/>
+   {query&&<button className="clear-indicator-search" aria-label="Clear indicator search" onClick={()=>{setQuery('');searchInput.current?.focus();}}><X size={14}/></button>}
   </div>
   <div className="indicator-library-layout">
    <nav className="indicator-library-nav" aria-label="Indicator library views">
@@ -79,7 +95,7 @@ export function IndicatorManager({
     </div>
     {!manage&&(view==='scripts'?<LocalStudyLibrary scripts={scripts} legacy={legacy} query={query} onOpen={onOpenScript}
      onLegacy={onOpenLegacy} onNew={onNewScript} onApply={onScriptApply} onRemove={onScriptRemove} onLegacyApply={onStudyApply} onAlert={onStudyAlert}/>:<>
-     <p className="library-results" role="status">{results.length} matching studies</p>
+     <p className="library-results" role="status">{results.length ? results.length+' matching studies' : 'No matching studies'}</p>
      <div className="indicator-catalog">
       {results.map(c=>{
        const isNativeVolume=c.kind==='VOLUME';
@@ -87,7 +103,7 @@ export function IndicatorManager({
        const added=isNativeVolume&&!!volume;
        const atLimit=!isNativeVolume&&indicators.length>=20;
        return <div className="study-catalog-entry" key={c.kind}>
-        <button aria-label={`Add ${c.name}`} title={added?'Volume is already on this chart':unavailable?'Requires valid provider volume on this chart':atLimit?'20 indicators per chart maximum':`Add ${c.name} to chart ${Number(paneId)+1}`}
+        <button data-result-action aria-label={`Add ${c.name}`} title={added?'Volume is already on this chart':unavailable?'Requires valid provider volume on this chart':atLimit?'20 indicators per chart maximum':`Add ${c.name} to chart ${Number(paneId)+1}`}
          disabled={added||atLimit||unavailable} onClick={()=>addIndicator(c.kind)}>
          <span><b>{c.name}</b>{added&&<small>{volume?.visible?'On this chart':'Hidden on this chart'}</small>}{unavailable&&<small>Valid volume unavailable</small>}</span><Plus size={14}/>
         </button>
@@ -96,7 +112,7 @@ export function IndicatorManager({
        </div>;
       })}
       {view==='built-in'&&displayType!=='oscillators'&&onDrawing&&drawingTools.filter(t=>t.enabled&&['anchored_vwap','fixed_volume_profile','anchored_volume_profile'].includes(t.id)&&(t.name.toLowerCase().includes(query.toLowerCase())||t.id.includes(query.toLowerCase().replaceAll(' ','_')))).map(t=>
-       <button key={t.id} aria-label={'Draw '+t.name} disabled={!volumeAvailable} title={t.description} onClick={()=>onDrawing(t.id as DrawingKind)}><span><b>{t.name}</b><small>Drawing tool</small></span><Plus size={14}/></button>)}
+       <button data-result-action key={t.id} aria-label={'Draw '+t.name} disabled={!volumeAvailable} title={t.description} onClick={()=>onDrawing(t.id as DrawingKind)}><span><b>{t.name}</b><small>Drawing tool</small></span><Plus size={14}/></button>)}
      </div>
     </>)}
     <section hidden={!manage} className="active-study-management" aria-label="Active indicator controls"><div className="active-indicators">

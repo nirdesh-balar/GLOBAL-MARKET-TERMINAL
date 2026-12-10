@@ -68,6 +68,55 @@ try{
     'point-and-figure',
     'range-bars',
   ]);
+  const opener=page.getByRole('button',{name:'Indicators',exact:true});
+  const query=manager().getByRole('textbox',{name:'Search indicators'});
+  const clear=manager().getByRole('button',{name:'Clear indicator search'});
+  const additions=manager().locator('.study-catalog-entry button[data-result-action]');
+  const creations=await canvas().getAttribute('data-chart-creations');
+  assert.ok(Number(creations)>0);
+  const subscriptions=async()=>{
+    const {subscriptions,metrics}=await request('/api/streams/status');
+    return [subscriptions,metrics.sent_subscribe];
+  };
+  const streamBefore=await subscriptions();
+  await opener.click();
+  await expect(query).toBeFocused();
+  await query.fill('VO');
+  await expect(additions.first()).toHaveAccessibleName('Add Volume Oscillator (VO)');
+  await query.fill('Percent B');
+  await expect(additions.first()).toHaveAccessibleName('Add Bollinger Bands %B');
+  const indicatorsBefore=await manager().locator('.indicator-row').count();
+  await query.press('Enter');
+  await expect(query).toBeFocused();
+  await expect(manager().locator('.indicator-row')).toHaveCount(indicatorsBefore);
+  await query.fill('RSI');
+  const rsi=manager().getByRole('button',{name:'Add RSI',exact:true});
+  await query.press('ArrowDown');
+  await expect(rsi).toBeFocused();
+  await rsi.press('ArrowDown');
+  await expect(additions.nth(1)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(rsi).toBeFocused();
+  await query.fill('BB %B');
+  await screenshot('b5-percent-b');
+  await manager().getByRole('button',{name:'My Scripts',exact:true}).click();
+  await expect(query).toHaveValue('BB %B');
+  await expect(additions).toHaveCount(0);
+  await manager().getByRole('button',{name:'Technicals',exact:true}).click();
+  const originalSize=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+  await page.setViewportSize({width:820,height:610});
+  await query.fill('does not exist');
+  await expect(manager().getByRole('status')).toHaveText('No matching studies');
+  await screenshot('b5-no-results-small');
+  await clear.click();
+  await expect(query).toBeFocused();
+  await expect(additions).toHaveCount(75);
+  await page.setViewportSize(originalSize);
+  await query.press('Escape');
+  await expect(manager()).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  assert.deepEqual(await subscriptions(),streamBefore);
+  await expect(canvas()).toHaveAttribute('data-chart-creations',creations);
   const studyBefore=await canvas().getAttribute('data-study-series');
   for(const name of types){
     await selectChartStyle(page,name);
@@ -126,7 +175,13 @@ try{
   await expect(canvas()).toHaveAttribute('data-history-symbol',/^yahoo:%5ENSEI:/,{timeout:30000});
 
   await page.getByRole('button',{name:'Indicators',exact:true}).click();
-  await manager().getByLabel('Search indicators').fill('RSI');
+  await query.fill('BB %B');
+  await query.press('ArrowDown');
+  const bbp=manager().getByRole('button',{name:'Add Bollinger Bands %B',exact:true});
+  await expect(bbp).toBeFocused();
+  await bbp.press('Enter');
+  await expect.poll(async()=>(await request('/workspace')).panes[0].indicators.some(x=>x.kind==='BBP')).toBe(true);
+  await manager().getByLabel('Search indicators').fill('Relative Strength Index');
   await manager().getByRole('button',{name:'Favorite RSI',exact:true}).click();
   await manager().getByRole('button',{name:'Favorites',exact:true}).click();
   const add=manager().getByRole('button',{name:'Add RSI',exact:true});
@@ -134,6 +189,9 @@ try{
   await add.click();
   await manager().getByRole('button',{name:'Recently Used'}).click();
   await expect(add).toBeVisible();
+  await clear.click();
+  await expect(additions.nth(0)).toHaveAccessibleName('Add RSI');
+  await expect(additions.nth(1)).toHaveAccessibleName('Add Bollinger Bands %B');
   await screenshot('0117-indicator-library');
   await manager().getByRole('button',{name:'Close indicators'}).click();
   await expect.poll(async()=>(await request('/workspace')).study_library.recent[0]).toBe('RSI');

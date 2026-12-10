@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {chmod,mkdtemp,realpath,rm,stat,symlink} from 'node:fs/promises';
+import {readFile,chmod,mkdtemp,realpath,rm,stat,symlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {closeAfterDiagnostic} from './native-ui-failure-evidence.mjs';
+import {createContext,runInContext} from 'node:vm';
+import {startBbpEvidence} from './bbp-crosshair-evidence.mjs';
+import {captureFailure,closeAfterDiagnostic} from './native-ui-failure-evidence.mjs';
 import {modalSummary,fullscreenSummary} from './ui-diagnostic-summary.mjs';
 import {prepareDiagnosticOutput,verifyDiagnosticSource} from './native-diagnostic-setup.mjs';
 import {observeFullscreen} from './fullscreen-failure-evidence.mjs';
@@ -152,7 +154,122 @@ async function exitRegressions() {
   console.log('PASS shared native exit, event order and ownership, controller settlement, one Escape deadline and finalization guard');
 }
 
+async function bbpReportingRegressions() {
+  // Drive the renderer observer itself. Only the fixture scale changes mapping.
+  const bars = Array.from({length:100},(_,i)=>1796183100+i*900);
+  bars[68]=1796372100; bars[99]=1796636700;
+  const current = bars[23], wrong = bars[68], latest = bars[99];
+  const primary = Error('original BBP timestamp assertion');
+  function fixture({failSetup=false}={}) {
+    let offset=0, invalid=false, overlay=false, closeCount=0;
+    const listeners=new Map();
+    const on=(key,f)=>listeners.set(key,f);
+    const off=(key,f)=>{assert.equal(listeners.get(key),f); listeners.delete(key);};
+    const scale={getVisibleLogicalRange:()=>({from:offset,to:offset+106}),
+      getVisibleRange:()=>({from:bars[offset],to:latest}),
+      coordinateToLogical:x=>offset+Math.round(x/10),coordinateToTime:x=>bars[offset+Math.round(x/10)],
+      subscribeVisibleLogicalRangeChange:f=>on('range',f),unsubscribeVisibleLogicalRangeChange:f=>off('range',f)};
+    const canvas={tagName:'CANVAS'},cover={tagName:'PRIVATE',textContent:'private fixture'};
+    const plot={contains:n=>n===canvas,getBoundingClientRect:()=>({left:0,top:0,right:1100,bottom:200,width:1100,height:200})};
+    const chart={timeScale:()=>scale,panes:()=>[{getHTMLElement:()=>({cells:[null,plot]})}],
+      subscribeCrosshairMove:f=>on('callback',f),unsubscribeCrosshairMove:f=>off('callback',f)};
+    const host={__chart:chart,__mainSeries:{},dataset:{crosshairTime:String(current)}};
+    const dock={dataset:{candleTime:String(current)},querySelector:()=>({getAttribute:()=>'-0.25'})};
+    const doc={querySelector:s=>s.includes('chart-canvas')?host:dock,
+      elementFromPoint:()=>overlay?cover:canvas,addEventListener:(k,f)=>on(k,f),removeEventListener:off};
+    function observer(key) {
+      return class {constructor(fn){this.fn=fn;} observe(){on(key,this.fn);} disconnect(){off(key,this.fn);}};
+    }
+    const globals={window:{},document:doc,performance,CSS:{escape:s=>s},ResizeObserver:observer('resize'),
+      MutationObserver:observer('mutation'),JSON:{stringify:v=>{if(invalid)throw primary;return JSON.stringify(v);}}};
+    if(failSetup)delete globals.ResizeObserver;
+    const ctx=createContext(globals);
+    const page={evaluate:async(fn,arg)=>{ctx.arg=arg;return runInContext('('+fn.toString()+')(arg)',ctx);},
+      screenshot:async()=>{},close:async()=>{closeCount++;}};
+    return {page, listeners, closed:()=>closeCount,
+      pointer:()=>listeners.get('pointermove')({isTrusted:true,clientX:230,clientY:40,target:overlay?cover:canvas}),
+      cross:time=>listeners.get('callback')({time,logical:time===null?null:bars.indexOf(time)}),
+      shift:()=>{offset=45;listeners.get('range')(scale.getVisibleLogicalRange());},
+      display:t=>{host.dataset.crosshairTime=dock.dataset.candleTime=String(t);listeners.get('mutation')();},
+      cover:()=>{overlay=true;},invalid:v=>{invalid=v;}, resize:()=>listeners.get('resize')()};
+  }
+  // Exercise the original driver with a failed timestamp. The callback may
+  // record the target, but it cannot send a mouse event or restart the wait.
+  const driver=await readFile(new URL('./chart-crosshair.mjs',import.meta.url),'utf8');
+  const move=runInContext('('+driver.slice(driver.indexOf('async function moveCrosshairToCandle'))+')',
+    createContext({candlePointerTarget:async()=>({x:230,y:40}),expect:()=>({
+      toHaveAttribute:async(...args)=>{actions.push(args);throw primary;}
+    })}));
+  const actions=[], actionFixture=fixture(), instrument=await startBbpEvidence(actionFixture.page,'fixture');
+  await assert.rejects(move({mouse:{move:(x,y)=>actions.push(['move',x,y])}},null,current,p=>{
+    actions.push(['target']);instrument.mark('target',{time:current,sourceIndex:23,label:'below-zero'},p);
+  }),e=>e===primary);
+  assert.deepEqual(actions,[['target'],['move',230,40],['data-crosshair-time',String(current)]]);
+  await instrument.finish(true);
+  const f=fixture(), observer=await startBbpEvidence(f.page,'fixture');
+  const context={time:current,sourceIndex:23,label:'below-zero',raw:'private fixture'};
+  observer.mark('target',context,{x:230,y:40,plotWidth:1100,plotHeight:200});
+  f.pointer(); f.cross(current); f.display(current);
+  observer.mark('shot-start',context); observer.mark('shot-end',context);
+  f.shift(); f.cross(wrong); f.pointer(); f.display(wrong);
+  f.cover(); f.pointer(); f.cross(null); f.display(latest);
+  observer.mark('assertion-failed',context);
+  const root=await mkdtemp(join(tmpdir(),'gmt-bbp-report-'));
+  try {
+    await assert.rejects(async()=>{
+      try {throw primary;}
+      catch(error) {
+        await captureFailure({script:'b4-indicators-ui.mjs',directory:root,page:f.page,error,
+          observations:{bbpContinuous:()=>observer.finish(true)}});
+        throw error;
+      } finally {await closeAfterDiagnostic(f.page,primary);}
+    },e=>e===primary);
+    const {bbpContinuous:r}=JSON.parse(await readFile(join(root,'failure.json'),'utf8'));
+    const rows=r.renderer.rows, pointers=rows.filter(v=>v.kind==='pointermove');
+    assert.equal(r.complete,true); assert.equal(f.listeners.size,0); assert.equal(f.closed(),1);
+    assert.deepEqual(rows.filter(v=>v.kind==='callback').map(v=>v.native),[current,wrong,null]);
+    assert.deepEqual(pointers.map(v=>[v.target,v.hit,v.index,v.mapped,v.trusted]),[
+      ['canvas','canvas',23,current,true],['canvas','canvas',68,wrong,true],['other','other',68,wrong,true]]);
+    assert.deepEqual(rows.find(v=>v.kind==='range').emitted,[45,151]);
+    assert.ok(rows.findIndex(v=>v.kind==='range')<rows.findIndex(v=>v.native===wrong));
+    assert.deepEqual(rows.filter(v=>v.kind==='display-sample').map(v=>[v.displayed,v.dock,v.reading]),
+      [[current,current,-.25],[wrong,wrong,-.25],[latest,latest,-.25]]);
+    assert.equal(rows.at(-2).native,null);assert.equal(rows.at(-1).displayed,latest);
+    assert.deepEqual(r.markers.map(v=>v.phase),['target','shot-start','shot-end','assertion-failed']);
+    assert.equal(r.markers[0].index,23);assert.equal(r.markers[0].x,230);
+    assert.ok(r.markers.every((v,i)=>!i||v.ms>=r.markers[i-1].ms));
+    assert.ok(rows.every(v=>v.chart===rows[0].chart && v.series===rows[0].series));
+    assert.notEqual(rows[0].chart,rows[0].series);
+    assert.ok(!JSON.stringify(r).includes('private fixture') && !JSON.stringify(r).includes('PRIVATE'));
+  } finally {await rm(root,{recursive:true});}
+
+  for(const event of ['resize','pointer']) {
+    const long=fixture(), obs=await startBbpEvidence(long.page,'fixture');
+    for(let i=0;i<200;i++)long[event]();
+    const result=await obs.finish(true), data=result.renderer;
+    assert.equal(data.records+data.dropped,201);assert.ok(data.dropped>0 && !result.complete);
+    assert.ok(data.records<=96 && data.bytes<=24576 && Buffer.byteLength(JSON.stringify({bbpContinuous:result},null,2))<=65536);
+    assert.equal(data.bytes,Buffer.byteLength(JSON.stringify(data.rows)));assert.equal(long.listeners.size,0);
+  }
+  const success=fixture(), clean=await startBbpEvidence(success.page,'fixture');
+  success.pointer();const summary=await clean.finish(false);
+  assert.ok(summary.complete && !('rows' in summary.renderer) && !('markers' in summary));
+  assert.equal(success.listeners.size,0);
+  assert.equal(await success.page.evaluate(()=>typeof window.__gmtFinishBbpEvidence),'undefined');
+  const broken=fixture({failSetup:true}), partial=await startBbpEvidence(broken.page,'fixture');
+  const missing=await partial.finish(true);
+  assert.ok(!missing.complete && !missing.renderer.ready && missing.renderer.errors>0 && !broken.listeners.size);
+  const bad=fixture(), recording=await startBbpEvidence(bad.page,'fixture');
+  bad.invalid(true);bad.pointer();bad.invalid(false);
+  const incomplete=await recording.finish(true);
+  assert.ok(!incomplete.complete && incomplete.renderer.errors===1 && !bad.listeners.size);
+  const unavailable=await startBbpEvidence({evaluate:async()=>{throw primary;}},'fixture');
+  assert.equal((await unavailable.finish(true)).unavailable,true);
+  console.log('PASS BBP renderer and host reporting, shifted mapping, null and fallback, replacement, size caps, failure file, release, partial setup, serialization and cleanup');
+}
+
 export async function uiDiagnosticRegressions() {
+  await bbpReportingRegressions();
   await exitRegressions();
   await recoveryRegressions();
   const root=await realpath(await mkdtemp(join(tmpdir(),'gmt-ui-preflight-')));

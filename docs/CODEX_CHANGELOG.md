@@ -1,5 +1,9 @@
 # Codex development log
 
+## Module B5 · Indicator library search
+
+The library ranks exact IDs, display names and verified aliases ahead of prefixes and token matches. The original catalogue order breaks ties. Percent notation is searchable in Bollinger Bands %B and Williams %R. The clear button returns focus to the search field. Arrow keys move focus between enabled result actions, and Enter activates the focused button. Favorites and recent studies continue to store canonical kinds.
+
 ## Module B4 · Bollinger Bands %B, Elder Force Index and Net Volume
 
 BBP uses the selected price source and population deviation. Each complete trailing window uses translated moments when well conditioned. For cancellation or extreme magnitudes it uses exact dyadic sums, variance and rounding comparisons. Composite prices preserve residuals from cancelling operands. A flat window has no reading. The native pane draws a separately configurable 0–1 background, including during warmup. Off-band values participate in autoscaling.
