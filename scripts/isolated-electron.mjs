@@ -22,6 +22,74 @@ export async function validateLaunch(options){
  const dir=join(dirname(root),'.gmt-stage7-test-sessions');await mkdir(dir,{recursive:true,mode:0o700});const token=randomUUID(),lease=join(dir,token+'.json');await writeFile(lease,JSON.stringify({version:1,marker,profile,token,owner:process.pid}),{flag:'wx',mode:0o600});
  return{profile,lease,leaseToken:token,env:{...env,IMT_AUTOMATED_TEST:'1',IMT_TEST_LEASE:token}};
 }
+// A terminal snapshot on a separate channel keeps late work outside the lifecycle journal.
+const phasePrefix = 'GMT cleanup phases ';
+const phaseNames = ['playwright', 'lease', 'marker', 'closedLog'];
+
+export function createNativeCleanup(record, operationsForLaunch) {
+  let closing;
+  return () => {
+    if (closing) return closing;
+    const start = performance.now();
+    const elapsed = () => Math.round((performance.now() - start) * 1000) / 1000;
+    nativeCheckpoint('cleanup-start', record);
+    const operations = operationsForLaunch();
+    const phases = Object.fromEntries(phaseNames.map(name => [
+      name, { state: operations[name] ? 'not-started' : 'not-applicable' },
+    ]));
+    async function run(name) {
+      const phase = phases[name];
+      phase.startMs = elapsed();
+      phase.state = 'started';
+      try {
+        await operations[name]();
+        phase.state = 'completed';
+      } catch (error) {
+        phase.state = 'failed';
+        throw error;
+      } finally {
+        phase.endMs = elapsed();
+      }
+    }
+    function report(outcome) {
+      if (!process.env.GMT_NATIVE_SESSION) return;
+      try {
+        const line = phasePrefix + JSON.stringify({ id: record.id, elapsedMs: elapsed(), outcome, phases });
+        if (Buffer.byteLength(line) + 1 <= 1024) console.error(line);
+      } catch {
+        // An unavailable diagnostic sink must preserve the original cleanup outcome.
+      }
+    }
+    closing = boundedNativeOperation('Electron and profile cleanup', async () => {
+      const errors = [];
+      if (operations.playwright) {
+        try { await run('playwright'); } catch (error) { errors.push(error); }
+      }
+      // A close failure retains both markers. A lease error still permits lock validation.
+      if (!errors.length) {
+        for (const name of ['lease', 'marker']) {
+          if (operations[name]) {
+            try { await run(name); } catch (error) { errors.push(error); }
+          }
+        }
+      }
+      if (errors.length) throw new AggregateError(errors, 'Native cleanup failed');
+      await run('closedLog');
+    }).then(
+      () => {
+        nativeCheckpoint('cleanup-complete', record);
+        report('success');
+      },
+      error => {
+        nativeCheckpoint('cleanup-error', { ...record, detail: error.message });
+        report('failure');
+        throw error;
+      },
+    );
+    return closing;
+  };
+}
+
 export const _electron = { ...real, async launch(options) {
   const checked = await validateLaunch(options);
   const id = randomUUID();
@@ -33,40 +101,16 @@ export const _electron = { ...real, async launch(options) {
   const log = row => appendFile('test-results/macos-launches.jsonl',
     JSON.stringify({ at: new Date().toISOString(), ...row }) + '\n');
   let app, locked = false;
-  let closing;
   nativeCheckpoint('launch-reserved', record);
-  const cleanup = () => {
-    if (closing) return closing;
-    nativeCheckpoint('cleanup-start', record);
-    closing = boundedNativeOperation('Electron and profile cleanup', async () => {
-      const errors = [];
-      if (app) {
-        try { await app.close(); } catch (error) { errors.push(error); }
-      }
-      // Release ownership only when Playwright confirms that the app closed.
-      if (!errors.length) {
-        if (checked.lease) {
-          try { await releaseNativeMarker(checked.lease, checked.leaseToken, owner, 'owner'); }
-          catch (error) { errors.push(error); }
-        }
-        if (locked) {
-          try {
-            await releaseNativeMarker(lock, token, owner);
-            locked = false;
-          } catch (error) { errors.push(error); }
-        }
-      }
-      if (errors.length) throw new AggregateError(errors, 'Native cleanup failed');
-      await log({ event: 'closed', profile: checked.profile });
-    }).then(
-      () => nativeCheckpoint('cleanup-complete', record),
-      error => {
-        nativeCheckpoint('cleanup-error', { ...record, detail: error.message });
-        throw error;
-      },
-    );
-    return closing;
-  };
+  const cleanup = createNativeCleanup(record, () => ({
+    playwright: app?.close,
+    lease: checked.lease && (() => releaseNativeMarker(checked.lease, checked.leaseToken, owner, 'owner')),
+    marker: locked && (async () => {
+      await releaseNativeMarker(lock, token, owner);
+      locked = false;
+    }),
+    closedLog: () => log({ event: 'closed', profile: checked.profile }),
+  }));
 
   try {
     await writeFile(lock, JSON.stringify({ token, pid: owner }), { flag: 'wx', mode: 0o600 });

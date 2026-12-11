@@ -1,5 +1,7 @@
 import {uiDiagnosticRegressions} from './ui-diagnostic-regressions.mjs';
 import assert from 'node:assert/strict';
+import {mock} from 'node:test';
+import {createNativeCleanup} from './isolated-electron.mjs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bopHistorySummary, reportBopFailure, startHistoryProbe } from './bop-history-evidence.mjs';
@@ -19,6 +21,142 @@ import { matchesOwnedProcess, persistNativeResult, runNativeScript } from './nat
 import yaml from 'js-yaml';
 import {expectedLaunches, inventories} from './acceptance-inventory.mjs';
 import {requirePartitionEnvironment, verifiedReceipt, verifyAggregate} from './ci-acceptance.mjs';
+
+async function cleanupPhaseRegressions(root) {
+  const prefix = 'GMT cleanup phases ';
+  const previousSession = process.env.GMT_NATIVE_SESSION;
+  process.env.GMT_NATIVE_SESSION = 'phase-fixture';
+  const lines = [];
+  const collect = line => {
+    if (typeof line === 'string' && (line.startsWith(prefix) || line.startsWith('GMT native lifecycle '))) lines.push(line);
+  };
+  const sink = mock.method(console, 'error', collect);
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  const noop = () => {};
+  function trial(overrides = {}, id = randomUUID()) {
+    lines.length = 0;
+    const calls = [];
+    const operations = {};
+    for (const [name, operation] of Object.entries({playwright:noop, lease:null, marker:noop, closedLog:noop, ...overrides})) {
+      operations[name] = operation && (() => { calls.push(name); return operation(); });
+    }
+    return {id, calls, close:createNativeCleanup({id}, () => operations)};
+  }
+  function snapshot(id, outcome, states) {
+    const diagnostics = lines.filter(line => line.startsWith(prefix));
+    assert.equal(diagnostics.length, 1);
+    assert.ok(Buffer.byteLength(diagnostics[0]) + 1 <= 1024);
+    const value = JSON.parse(diagnostics[0].slice(prefix.length));
+    assert.deepEqual(Object.keys(value).sort(), ['elapsedMs','id','outcome','phases']);
+    assert.equal(value.id, id);
+    assert.equal(value.outcome, outcome);
+    assert.deepEqual(Object.keys(value.phases), ['playwright','lease','marker','closedLog']);
+    const phases = Object.values(value.phases);
+    assert.deepEqual(phases.map(p => p.state), states);
+    let last = 0;
+    for (const phase of phases) {
+      const started = ['completed','failed','started'].includes(phase.state);
+      assert.equal(Object.hasOwn(phase,'startMs'), started);
+      assert.equal(Object.hasOwn(phase,'endMs'), started && phase.state !== 'started');
+      for (const time of [phase.startMs, phase.endMs].filter(t => t !== undefined)) {
+        assert.ok(time >= last && time <= value.elapsedMs);
+        last = time;
+      }
+    }
+    return diagnostics[0];
+  }
+  const marker = join(root, 'phase-owner.json');
+  const release = () => releaseNativeMarker(marker, 'original', process.pid);
+  try {
+    for (const hasLease of [false,true]) {
+      const t = trial({lease:hasLease && noop});
+      const closing = t.close();
+      assert.equal(t.close(), closing);
+      await closing;
+      snapshot(t.id,'success',['completed',hasLease?'completed':'not-applicable','completed','completed']);
+      assert.deepEqual(t.calls,hasLease?['playwright','lease','marker','closedLog']:['playwright','marker','closedLog']);
+    }
+
+    // Advance only the original deadline timer. Real phase timestamps retain their own monotonic clock.
+    mock.timers.enable({apis:['setTimeout']});
+    for (const blocked of ['playwright','marker','closedLog']) {
+      const gate = Promise.withResolvers();
+      const t = trial({
+        playwright: blocked === 'playwright' ? () => gate.promise : () => mock.timers.tick(12000),
+        [blocked]: () => gate.promise,
+      });
+      const closing = t.close();
+      await turn();
+      assert.equal(t.calls.at(-1), blocked);
+      const remaining = blocked === 'playwright' ? 20000 : 8000;
+      mock.timers.tick(remaining - 1);
+      await turn();
+      assert.deepEqual(lines, ['GMT native lifecycle ' + JSON.stringify({event:'cleanup-start',id:t.id})]);
+      mock.timers.tick(1);
+      const error = await closing.catch(e => e);
+      assert.equal(error.message, 'Electron and profile cleanup exceeded 20000 ms');
+      const states = ['playwright','lease','marker','closedLog'].map(name =>
+        name === blocked ? 'started' : name === 'lease' ? 'not-applicable' : t.calls.includes(name) ? 'completed' : 'not-started');
+      snapshot(t.id,'failure',states);
+      const atFailure = [...lines];
+      gate.resolve();
+      await turn();
+      assert.equal(t.close(), closing);
+      assert.equal(await t.close().catch(e => e), error);
+      assert.deepEqual(t.calls, ['playwright','marker','closedLog']);
+      assert.deepEqual(lines, atFailure);
+    }
+    mock.timers.reset();
+
+    const original = Error('private fixture error');
+    const reject = () => { throw original; };
+    const closeFailure = trial({playwright:reject, lease:noop});
+    await assert.rejects(closeFailure.close(), e => e instanceof AggregateError && e.errors[0] === original);
+    snapshot(closeFailure.id,'failure',['failed','not-started','not-started','not-started']);
+    assert.deepEqual(closeFailure.calls,['playwright']);
+
+    const replaced = JSON.stringify({token:'replacement',pid:process.pid});
+    await writeFile(marker,replaced);
+    const invalid = trial({marker:release});
+    await assert.rejects(invalid.close(), e => e.errors[0].message.includes('marker was replaced'));
+    snapshot(invalid.id,'failure',['completed','not-applicable','failed','not-started']);
+    assert.equal(await readFile(marker,'utf8'),replaced);
+
+    await writeFile(marker,JSON.stringify({token:'original',pid:process.pid}));
+    const leaseFailure = trial({lease:reject,marker:release});
+    await assert.rejects(leaseFailure.close(), e => e.errors[0] === original);
+    snapshot(leaseFailure.id,'failure',['completed','failed','completed','not-started']);
+    await assert.rejects(lstat(marker),{code:'ENOENT'});
+
+    const oversized = trial({}, 'x'.repeat(1024));
+    await oversized.close();
+    assert.equal(lines.filter(line => line.startsWith(prefix)).length,0);
+    const stringify = JSON.stringify;
+    const serialization = mock.method(JSON, 'stringify', (value, ...args) => {
+      if (value?.phases) throw Error('diagnostic serialization unavailable');
+      return stringify(value, ...args);
+    });
+    try {
+      await trial().close();
+      await assert.rejects(trial({closedLog:reject}).close(), e => e === original);
+    } finally {
+      serialization.mock.restore();
+    }
+    sink.mock.mockImplementation(line => {
+      if (line.startsWith(prefix)) throw Error('diagnostic sink unavailable');
+      collect(line);
+    });
+    await trial().close();
+    await assert.rejects(trial({closedLog:reject}).close(), e => e === original);
+    assert.ok(lines.some(line => line.includes('cleanup-error')));
+  } finally {
+    mock.timers.reset();
+    sink.mock.restore();
+    if (previousSession === undefined) delete process.env.GMT_NATIVE_SESSION;
+    else process.env.GMT_NATIVE_SESSION = previousSession;
+  }
+  console.log('PASS bounded cleanup phase reporting, shared deadline, late completion, marker ownership and sink failure');
+}
 
 // Exercise the same acceptance producer and aggregate that run in Actions.
 async function partitionRegressions() {
@@ -282,6 +420,7 @@ try {
     await rm(result.sessionRoot,{recursive:true,force:true});
   }
 
+  await cleanupPhaseRegressions(root);
   await partitionRegressions();
   const official = ['terminal-ui.mjs','screener-stage5-ui.mjs'];
   assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);
