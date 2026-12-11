@@ -413,6 +413,50 @@ class Drawing(BaseModel):
         allowed=advanced.get(self.kind,allowed)
         if any(k not in allowed for k,v in self.params.model_dump().items() if v is not None):raise ValueError('Parameter does not apply to this drawing tool')
         return self
+class PresetFibSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    levels: list[FibLevel] = Field(min_length=1, max_length=32)
+    reverse: bool
+    labels: bool
+    extend_left: bool
+    extend_right: bool
+
+    @field_validator('levels')
+    @classmethod
+    def distinct_ratios(cls, levels):
+        return DrawingParameters.unique_levels(levels)
+
+
+class DrawingAppearance(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    color: str = Field(pattern=r'^#[0-9a-fA-F]{6}$')
+    width: Literal[1,2,3,4]
+    dash: Literal['solid','dash','dot']
+    opacity: float = Field(ge=0, le=1, allow_inf_nan=False)
+    fill_opacity: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    fib: PresetFibSettings | None = None
+
+
+class DrawingPreset(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    version: Literal[1]
+    id: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=64)
+    kind: Literal['trend','ray','extended','horizontal','horizontal_ray','vertical',
+                  'rectangle','circle','ellipse','triangle','fib_retracement','fib_extension']
+    appearance: DrawingAppearance
+
+    @model_validator(mode='after')
+    def compatible(self):
+        if not self.name.strip() or self.name != self.name.strip():
+            raise ValueError('Use a nonempty trimmed drawing preset name')
+        fib = self.kind in ('fib_retracement','fib_extension')
+        filled = fib or self.kind in ('rectangle','circle','ellipse','triangle')
+        if fib != (self.appearance.fib is not None) or filled != (self.appearance.fill_opacity is not None):
+            raise ValueError('Incompatible drawing preset fields')
+        return self
+
+
 class DrawingToolbarPreferences(BaseModel):
     favourites:list[str]=Field(default_factory=list,max_length=32)
     recent:list[str]=Field(default_factory=list,max_length=12)
@@ -619,6 +663,15 @@ class StudyLibrary(BaseModel):
     recent:list[IndicatorKind | Literal['VOLUME']]=Field(default_factory=list,max_length=20)
 
 class Workspace(BaseModel):
+    drawing_presets: list[DrawingPreset] = Field(default_factory=list, max_length=32, exclude_if=lambda items: not items)
+
+    @field_validator('drawing_presets')
+    @classmethod
+    def unique_drawing_presets(cls, items):
+        if len({p.id for p in items}) != len(items) or len({(p.kind,p.name.lower()) for p in items}) != len(items):
+            raise ValueError('Duplicate drawing preset ID or name')
+        return items
+
     indicator_defaults: dict[IndicatorKind, dict] = Field(default_factory=dict, max_length=74, exclude_if=lambda fields: not fields)
     volume_defaults: VolumeSettings | None = Field(default=None, exclude_if=lambda value: value is None)
 

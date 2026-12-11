@@ -1,5 +1,15 @@
 # Codex development log
 
+## Module B6 · Drawing appearance and two-point extension presets
+
+Drawing settings can save up to 32 named, same-tool presets per workspace for six line tools (Trend Line, Ray, Extended Line, Horizontal Line, Horizontal Ray and Vertical Line), four filled shapes (Rectangle, Circle, Ellipse and Triangle), Fibonacci Retracement and Trend-Based Fibonacci Extension. The settings dialog stages style, anchor and tool edits for these drawings. Apply commits one drawing undo step. Done also applies the draft. Cancel and Escape discard it. Lock, visibility and preset-library management retain immediate workspace semantics.
+
+A two-point extension shortcut sets retracement ratios to 0, 1 and 1.618. It preserves the user's direction, extent and label choices. Saved Fibonacci presets can carry these choices, plus per-level styles. Loading a preset changes only the draft's compatible appearance fields. IDs, financial coordinates, instrument, pane, visibility and lock do not travel with a preset. Reset appearance restores the tool defaults. Drawing-file templates still contain coordinates and use their original import confirmation.
+
+Workspace reads now omit inherited per-level styles for saved Fibonacci presets, as they do for drawings. This also restores presets previously stored with null style fields. Explicit overrides, including hidden levels, survive a reload.
+
+The original B0 roadmap identifies the two-point extension as its recommended B6 item. GMT already implements Object Tree selection, settings, visibility, locking, deletion and drawing undo/redo. No new geometry or canonical drawing entry is needed. Unverified harmonic ratios, additional marker directions and wavefront geometry remain outside this change.
+
 ## Module B5 · Indicator library search
 
 The library ranks exact IDs, display names and verified aliases ahead of prefixes and token matches. The original catalogue order breaks ties. Percent notation is searchable in Bollinger Bands %B and Williams %R. The clear button returns focus to the search field. Arrow keys move focus between enabled result actions, and Enter activates the focused button. Favorites and recent studies continue to store canonical kinds.

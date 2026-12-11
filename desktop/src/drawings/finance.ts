@@ -1,6 +1,7 @@
 import type {DrawingAnchor,FibLevel,Candle} from '../types';
 export const retracementLevels=[0,.236,.382,.5,.618,.786,1].map(ratio=>({ratio}));
 export const extensionLevels=[0,.618,1,1.618,2,2.618].map(ratio=>({ratio}));
+export const twoPointExtensionLevels = ():FibLevel[] => [0,1,1.618].map(ratio=>({ratio}));
 /** Ratios interpolate original financial prices, never pixels or log prices. */
 export function fibonacci(anchors:DrawingAnchor[],extension:boolean,levels:FibLevel[],reverse=false){
  const [a,b,c]=anchors,base=extension?c.price:reverse?b.price:a.price,delta=(b.price-a.price)*(reverse?-1:1);

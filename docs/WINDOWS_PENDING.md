@@ -4,6 +4,7 @@ Use the official GitHub `main` as the shared source on native Windows 10/11 x64.
 
 | ID | Source and affected modules | State and impact | Remaining native work |
 | --- | --- | --- | --- |
+| WIN-B6-DRAWINGS | B6 · drawing settings and presets | Native Windows x64 pending. | Verify two-point extension levels, preset naming and filtering, Apply/Cancel/Escape, financial anchors and restart at normal and compact window sizes. |
 | WIN-RANGE-BARS | Module A6 · provider-time Range Bars | Native Windows x64 pending. | Verify dense source slots, dashed working bars, scaling at multiple DPI settings, themes, replay, drawings, per-pane settings after restart and fullscreen/Escape. |
 | WIN-POINT-FIGURE | Module A5 · provider-time Point & Figure | Native Windows x64 pending. | Check X/O geometry at multiple DPI settings, zoom, scales, both themes, workspace settings and fullscreen/Escape. |
 | WIN-KAGI | Module A4 · provider-time Kagi | Native Windows x64 pending. | Verify thin/thick transitions and joins at 100–200% DPI, zoom/pan and price scales, themes, chart settings, saved drawings, workspace restart and fullscreen/Escape. |
