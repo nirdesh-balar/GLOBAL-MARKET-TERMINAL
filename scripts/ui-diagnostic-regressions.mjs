@@ -1,3 +1,4 @@
+import {observeLayoutReturn,startLayoutReport,encodeLayoutFailure,saveLayoutFailure} from './layout-menu-evidence.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {readFile,chmod,mkdtemp,realpath,rm,stat,symlink} from 'node:fs/promises';
@@ -268,7 +269,123 @@ async function bbpReportingRegressions() {
   console.log('PASS BBP renderer and host reporting, shifted mapping, null and fallback, replacement, size caps, failure file, release, partial setup, serialization and cleanup');
 }
 
+async function layoutMenuRegressions() {
+  function fixture() {
+    const listeners = new Map();
+    let receive, disconnected = false, clock = 0;
+    const state = {menu:false, option:false, visible:true, disabled:false, blocked:false, panes:8};
+    class Element {
+      isConnected = true;
+      contains(n) { return this === n; }
+      matches(selector) { return this === item ? state.disabled : this === menu && selector === '.layout-menu'; }
+      querySelector() { return null; }
+    }
+    const opener = new Element(), item = new Element(), menu = new Element(), outside = new Element();
+    opener.getAttribute = () => String(state.menu);
+    Object.defineProperty(opener,'textContent',{get:()=>String(state.panes)});
+    item.getBoundingClientRect = () => ({x:10,y:20,width:201,height:30});
+    item.checkVisibility = () => state.visible;
+    const root = {contains:node=>node===opener || node===item || node===menu,querySelector:s=>s.includes('Chart layout') ? opener :
+      s.includes('Layout 1') ? (state.option ? item : null) : (state.menu ? menu : null)};
+    const grid = {isConnected:true,querySelectorAll:()=>({length:state.panes})};
+    function listen(type,listener,{signal}) {
+      listeners.set(type,listener);
+      signal.addEventListener('abort',()=>listeners.delete(type),{once:true});
+    }
+    const document = {querySelector:s=>s==='.layout-control'?root:s==='.chart-grid'?grid:null,
+      elementFromPoint:()=>state.blocked ? outside : item,addEventListener:listen};
+    class Observer {
+      constructor(fn) { receive = fn; }
+      observe() {}
+      takeRecords() { return []; }
+      disconnect() { disconnected = true; }
+    }
+    const ctx = createContext({document,window:{addEventListener:listen},Node:Element,AbortController,TextEncoder,
+      performance:{now:()=>++clock},MutationObserver:Observer,setTimeout:()=>1,clearTimeout(){}});
+    const observer = runInContext('('+observeLayoutReturn.toString()+')()',ctx);
+    function event(type,target=opener,key) {
+      listeners.get(type)?.({type,target,key,isTrusted:true,clientX:10,clientY:20});
+    }
+    function toggle(open,withOption=true) {
+      state.menu = open; state.option = open && withOption;
+      receive([{type:'childList',addedNodes:open?[menu]:[],removedNodes:open?[]:[menu]}]);
+    }
+    function finish(detail=true) {
+      const result = observer.finish(detail);
+      assert.equal(listeners.size,0); assert.ok(disconnected);
+      assert.ok(Buffer.byteLength(JSON.stringify(result))<=16384);
+      return result;
+    }
+    return {state,event,toggle,finish,opener,item,outside};
+  }
+
+  const normal = fixture();
+  normal.event('click'); normal.toggle(true); normal.event('click',normal.item);
+  normal.state.panes = 1; normal.toggle(false);
+  const trace = normal.finish();
+  assert.deepEqual(Array.from(trace.records,r=>r.kind),['start','click','menu-mounted','click','menu-removed','end']);
+  assert.ok(trace.complete); assert.equal(trace.records[1].trusted,true);
+  assert.equal(trace.records[3].target,'layout-1'); assert.equal(trace.records.at(-1).panes,1);
+
+  const closed = fixture(); closed.event('click'); closed.event('keydown',closed.opener,'private-input');
+  const closedTrace = closed.finish();
+  assert.ok(closedTrace.records.every(r=>!r.menu));
+  assert.equal(closedTrace.recordCount,3); assert.ok(!JSON.stringify(closedTrace).includes('private-input'));
+  for (const kind of ['click','escape','blur']) {
+    const f = fixture(); f.toggle(true);
+    f.event(kind==='escape'?'keydown':kind,f.outside,kind==='escape'?'Escape':undefined); f.toggle(false);
+    const removal = f.finish().records.find(r=>r.kind==='menu-removed');
+    assert.equal(removal.menu,false); assert.equal(removal.precedingEvent.kind,kind);
+    assert.equal(removal.precedingEvent.target,'outside');
+  }
+  const absent = fixture(); absent.toggle(true,false);
+  const missing = absent.finish().records.at(-1); assert.ok(missing.menu); assert.equal(missing.option,null);
+  for (const key of ['visible','disabled','blocked']) {
+    const f=fixture(); f.toggle(true); f.state[key]=key!=='visible';
+    const o=f.finish().records.at(-1).option;
+    assert.equal(o.visible,key!=='visible'); assert.equal(o.enabled,key!=='disabled');
+    assert.equal(o.center,key==='blocked'?'outside':'layout-1'); assert.deepEqual([...o.rect],[10,20,201,30]);
+  }
+  const detached=fixture(); detached.opener.isConnected=false;
+  assert.equal(detached.finish().complete,false);
+  for (const withOption of [false,true]) {
+    const f=fixture(); if(withOption) f.toggle(true);
+    for(let i=0;i<100;i++) f.event('pointerdown');
+    const result=f.finish();
+    assert.ok(!result.complete && result.dropped>0);
+    if(withOption) assert.ok(result.recordCount<64); else assert.equal(result.recordCount,64);
+  }
+  assert.equal(fixture().finish(false).records,undefined);
+  const oversized=JSON.parse(encodeLayoutFailure({renderer:{s:'x'.repeat(17000)}},Error('large')));
+  assert.ok(oversized.rendererOversize && oversized.unavailable && !oversized.renderer);
+  const huge=encodeLayoutFailure({renderer:null},Error('🚩'.repeat(20000)));
+  assert.ok(Buffer.byteLength(huge)<=32768 && JSON.parse(huge).errorTruncated);
+
+  const original=Error('original Layout 1 failure');
+  const path=new URL('./drawing-stage1-ui.mjs',import.meta.url);
+  const source=await readFile(path,'utf8');
+  const actions=source.slice(source.indexOf(' layoutReport = await startLayoutReport'),source.indexOf(' layoutSummary = await layoutReport.finish'));
+  for (const problem of ['setup','serialization']) {
+    let clicks=0, disposals=0;
+    const page={evaluateHandle:async()=>{
+      if(problem==='setup') throw Error(problem);
+      return {evaluate:async()=>{throw Error(problem);},dispose:async()=>{disposals++;}};
+    },getByLabel:()=>({click:async()=>{if(++clicks===2) throw original;}})};
+    const ctx=createContext({startLayoutReport,page,layoutReport:null,layoutFailed:null});
+    await assert.rejects(runInContext('(async()=>{'+actions+'})()',ctx),e=>e===original);
+    assert.equal(clicks,2); assert.ok(ctx.layoutFailed.unavailable);
+    assert.equal(disposals,problem==='setup'?0:1);
+    let saves=0, saved;
+    await saveLayoutFailure(ctx.layoutFailed,original,async(_path,data)=>{
+      saves++; saved=JSON.parse(data); throw Error('sink failure');
+    });
+    assert.equal(saves,1); assert.equal(saved.error,original.message);
+  }
+  console.log('PASS Stage 1 layout reporting: menu chronology, actionability, dismissal, observer limits, disposal and original error identity');
+}
+
 export async function uiDiagnosticRegressions() {
+  await layoutMenuRegressions();
   await bbpReportingRegressions();
   await exitRegressions();
   await recoveryRegressions();
