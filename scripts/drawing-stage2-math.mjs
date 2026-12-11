@@ -50,5 +50,18 @@ for(const kind of m.presetKinds){
  eq(m.presetName(' First ',kind,[]),'First');
  reject(()=>m.presetName(' session ',kind,[saved]));reject(()=>m.presetName(' ',kind,[]));
 }
+// The workspace response omits inherited level styles and retains false and zero.
+const restoredLevels=[{ratio:0},{ratio:1,color:'#abcdef',width:4,dash:'dot',visible:false},{ratio:1.618,width:2}];
+const target={...base,id:'target',locked:true,params:{...base.params,price_precision:0}};
+const restoredPreset={version:1,id:'fib',kind:target.kind,name:'Daily projection',
+ appearance:{...m.appearanceOf(base),opacity:0,fill_opacity:0,fib:{levels:restoredLevels,labels:true,reverse:false,extend_left:false,extend_right:true}}};
+const applied={...target,...m.presetPatch(target,JSON.parse(JSON.stringify(restoredPreset)))};
+eq(applied.params,{...target.params,...restoredPreset.appearance.fib});
+eq([applied.id,applied.kind,applied.anchors,applied.locked],[target.id,target.kind,target.anchors,true]);
+eq([applied.opacity,applied.fill_opacity],[0,0]);
+for(const invalid of [{width:0},{color:'red'},{dash:'invalid'},{visible:0},{visible:null}]){
+ const fib={...restoredPreset.appearance.fib,levels:[{ratio:0,...invalid}]};
+ reject(()=>m.presetPatch(target,{...restoredPreset,appearance:{...restoredPreset.appearance,fib}}));
+}
 const start=performance.now(),context={rows,width:600,height:400,point:a=>({x:20+m.logicalForTime(rows,a.time)*80,y:400-a.price}),logicalToX:n=>20+n*80,priceToY:p=>400-p,currency:'USD',precision:2};for(let n=0;n<1000;n++)m.drawingGeometry({...base,params:{levels:m.retracementLevels}},context);const ms=performance.now()-start;
 await writeFile('test-results/stage2-mathematical-verification.json',JSON.stringify({checks,fibonacci_formula:'Retracement P0+r(P1-P0); extension P2+r(P1-P0)',percentage:'delta / abs(start) × 100; null at zero',trading_bars:'inclusive supplied bars',negative_prices:true,scale_modes:['linear','LOG','percentage'],replay:true,round_trip:true,fib_1000_evaluations_ms:ms},null,2));console.log(`PASS: ${checks} Stage 2 mathematical checks; 1000 Fibonacci evaluations ${ms.toFixed(1)} ms.`);

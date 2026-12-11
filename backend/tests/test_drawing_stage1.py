@@ -69,6 +69,30 @@ def test_drawing_workspace_persistence_independence_no_history(client,app):
                  [dict(preset,appearance=dict(style,fill_opacity=.3))], [preset]*33]:
   assert client.put('/workspace',json=dict(w,drawing_presets=invalid)).status_code==422
   assert client.get('/workspace').json()==persisted
+ # Save the same mixed levels as a drawing and a named preset through SQLite.
+ levels=[dict(ratio=0), dict(ratio=1,color='#abcdef',width=4,dash='dot',visible=False),
+         dict(ratio=1.618,width=2)]
+ fib=dict(levels=levels,reverse=False,labels=True,extend_left=False,extend_right=True)
+ appearance=dict(style,opacity=0,fill_opacity=0,fib=fib)
+ projection=dict(preset,id='fib',name='Daily projection',kind='fib_retracement',appearance=appearance)
+ key=p['canonical_id']+'/1d'
+ p['drawing_sets'][key].append(drawing('fib_retracement',params=fib))
+ w['drawing_presets'].append(projection)
+ assert client.put('/workspace',json=w).status_code==200
+ stored=app.state.db.get('workspace')
+ raw_levels=stored['drawing_presets'][1]['appearance']['fib']['levels']
+ assert raw_levels[0]==dict(ratio=0,color=None,width=None,dash=None,visible=None)
+ restored=client.get('/workspace').json()
+ assert restored['panes'][0]['drawing_sets'][key][-1]['params']==fib
+ assert restored['drawing_presets'][1]==projection
+ assert restored['drawing_presets'][0]==persisted['drawing_presets'][0]
+ assert restored['drawing_presets'][0]['appearance']['fib'] is None
+ assert restored['panes'][1:]==persisted['panes'][1:]
+ assert app.state.db.get('workspace')==stored
+ for bad in [dict(color='red'),dict(width=0),dict(dash='invalid'),dict(visible='invalid')]:
+  wrong=dict(appearance,fib=dict(fib,levels=[dict(ratio=0,**bad)]))
+  assert client.put('/workspace',json=dict(w,drawing_presets=[dict(projection,appearance=wrong)])).status_code==422
+ assert client.get('/workspace').json()==restored
  assert app.state.history.metrics['provider_requests']==0
 
 @pytest.mark.parametrize('value',[dict(favourites=['unknown']),dict(recent=['ray']*13),dict(favourites=['ray','ray']),dict(last_used={'orders':'ray'})])

@@ -38,6 +38,11 @@ def default_workspace(db):
     rows=[db.resolve(s) or (fallback[i%len(fallback)] if fallback else {'symbol':s,'token':'0'}) for i,s in enumerate(DEFAULTS)]
     return dict(layout=2,panes=[dict(id=str(i),symbol=r['symbol'],token=r['token'],timeframe='1d',chart_type='candles',indicators=['EMA20'],volume=False) for i,r in enumerate(rows)],watchlist=[dict(symbol=r['symbol'],token=r['token']) for r in rows])
 
+def workspace_fib_levels(levels):
+    # The renderer treats omitted style fields as inherited.
+    return [{key: value for key, value in level.items() if value is not None} for level in levels]
+
+
 def restore_workspace(db,registry=None,*,hydrate_grid=False):
     return normalize_workspace(db, registry, db.get('workspace'), hydrate_grid=hydrate_grid)
 
@@ -142,7 +147,12 @@ def normalize_workspace(db, registry, saved, *, hydrate_grid=False):
         for drawings in pane['drawing_sets'].values():
             for drawing in drawings:
                 drawing['params']={k:v for k,v in drawing['params'].items() if v is not None}
-                if 'levels' in drawing['params']:drawing['params']['levels']=[{k:v for k,v in level.items() if v is not None} for level in drawing['params']['levels']]
+                if 'levels' in drawing['params']:
+                    drawing['params']['levels'] = workspace_fib_levels(drawing['params']['levels'])
+    for preset in result.get('drawing_presets', []):
+        fib = preset['appearance']['fib']
+        if fib is not None:
+            fib['levels'] = workspace_fib_levels(fib['levels'])
     return result
 
 class FileData(BaseModel):
