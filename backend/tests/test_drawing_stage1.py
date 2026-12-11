@@ -57,6 +57,18 @@ def test_drawing_workspace_persistence_independence_no_history(client,app):
  assert restored['panes'][0]['drawing_sets'][p['canonical_id']+'/1d'][0]['locked']
  assert restored['panes'][1]['drawing_sets']=={} and not restored['panes'][1]['indicators_hidden']
  assert restored['drawing_tools']==w['drawing_tools']
+ assert 'drawing_presets' not in restored
+ style=dict(color='#123456',width=3,dash='dot',opacity=0.5)
+ preset=dict(version=1,id='line',name='Daily line',kind='trend',appearance=style)
+ w['drawing_presets']=[preset]
+ assert client.put('/workspace',json=w).status_code==200
+ persisted=client.get('/workspace').json()
+ assert persisted['drawing_presets'][0]['name']=='Daily line'
+ for invalid in [[preset,preset], [dict(preset,name='  ')], [dict(preset,version=2)],
+                 [dict(preset,appearance=dict(style,anchors=[]))], [dict(preset,kind='fib_extension')],
+                 [dict(preset,appearance=dict(style,fill_opacity=.3))], [preset]*33]:
+  assert client.put('/workspace',json=dict(w,drawing_presets=invalid)).status_code==422
+  assert client.get('/workspace').json()==persisted
  assert app.state.history.metrics['provider_requests']==0
 
 @pytest.mark.parametrize('value',[dict(favourites=['unknown']),dict(recent=['ray']*13),dict(favourites=['ray','ray']),dict(last_used={'orders':'ray'})])

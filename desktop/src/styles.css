@@ -1121,3 +1121,7 @@
 
 
 
+
+.drawing-presets { min-width: 0; }
+.drawing-presets summary { cursor: pointer; padding: 4px 0; }
+.drawing-presets select, .drawing-presets input { max-width: 100%; }
