@@ -1,3 +1,4 @@
+import { terminalParityDiagnostics } from './terminal-parity-diagnostic-regression.mjs';
 import {uiDiagnosticRegressions} from './ui-diagnostic-regressions.mjs';
 import assert from 'node:assert/strict';
 import {mock} from 'node:test';
@@ -695,3 +696,5 @@ assert.equal(results.length,10);
 console.log('PASS native runner regression cases 10/10 '+JSON.stringify({results,unrelatedSentinelProtected:true}));
 
 await uiDiagnosticRegressions();
+
+await terminalParityDiagnostics();

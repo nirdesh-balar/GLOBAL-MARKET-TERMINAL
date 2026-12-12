@@ -154,7 +154,7 @@ export async function runSuite({ mode, selected, official, resume, rerun, failFa
     const events = [];
     const checkpoint = official || partition ? event => { mark(event); events.push(event); } : mark;
     const entryCheck = entryScripts.includes(script);
-    const evidenceEnv = entryCheck ? {...process.env,GMT_UI_EVIDENCE_DEADLINE:String(deadline),GMT_FULLSCREEN_SCRIPT_DEADLINE:String(Date.now()+nativeScriptBudget(script))} : ['watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs','balance-of-power-ui.mjs','global-ui.mjs','trend-stage67e1-ui.mjs'].includes(script)
+    const evidenceEnv = entryCheck ? {...process.env,GMT_UI_EVIDENCE_DEADLINE:String(deadline),GMT_FULLSCREEN_SCRIPT_DEADLINE:String(Date.now()+nativeScriptBudget(script))} : ['terminal-ui.mjs','watchlist-refresh-race-ui.mjs','b4-indicators-ui.mjs','balance-of-power-ui.mjs','global-ui.mjs','trend-stage67e1-ui.mjs'].includes(script)
       ? { ...process.env, GMT_UI_EVIDENCE_DEADLINE:String(deadline) } : process.env;
     const row = await runNativeScript(script, { mark:checkpoint, deadline, interrupted:interrupted.signal, forward:!official, env:evidenceEnv });
     if (official || partition) {
