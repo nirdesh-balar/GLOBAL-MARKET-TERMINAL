@@ -41,6 +41,7 @@ const native = [
   ['watchlist-management-ui.mjs', 2, 3],
   ['symbol-search-ui.mjs', 2, 1],
   ['watchlist-refresh-race-ui.mjs', 1, 2],
+  ['workspace-reconciliation-ui.mjs', 1, 15],
   ['watchlist-actions-ui.mjs', 1, 2],
   ['interval-favorites-ui.mjs', 1, 3],
   ['toolbar-polish-ui.mjs', 2, 1],

@@ -1,5 +1,9 @@
 # Codex development log
 
+## Workspace reconciliation
+
+Catalogue responses are applied only to the saved edit generation that requested them. A superseded read leaves the latest revision pending. The next health poll reconciles after a successful manual save or newer edit. Native fixtures cover autosave ordering, catalogue normalization, Watchlist revision and recovery after failed reads and writes.
+
 ## Module B6 · Drawing appearance and two-point extension presets
 
 Drawing settings can save up to 32 named, same-tool presets per workspace for six line tools (Trend Line, Ray, Extended Line, Horizontal Line, Horizontal Ray and Vertical Line), four filled shapes (Rectangle, Circle, Ellipse and Triangle), Fibonacci Retracement and Trend-Based Fibonacci Extension. The settings dialog stages style, anchor and tool edits for these drawings. Apply commits one drawing undo step. Done also applies the draft. Cancel and Escape discard it. Lock, visibility and preset-library management retain immediate workspace semantics.
