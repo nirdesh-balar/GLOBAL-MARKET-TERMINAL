@@ -21,10 +21,28 @@ const terminalFailure = /^failure (AssertionError|ExpectError|TimeoutError|TypeE
 const parityReturn = /^returned (-?\d{1,10}|-) (SIGTERM|SIGKILL|SIGINT|SIGABRT|SIGSEGV|SIGHUP|SIGPIPE|other|-) (ENOENT|EACCES|EPERM|ENOBUFS|EAGAIN|ENOMEM|ETIMEDOUT|EINVAL|other|-) (\d{1,12})$/;
 const nullableNumber = value => value === '-' ? null : Number(value);
 
+// Floor the two readings from the same clock to microseconds. This keeps a
+// just-under-2000 ms reading on the correct side of the gate.
+export function warmRestoreRecord(totalMs, readyMs, providerDelta, creations) {
+  const count = value => Number.isInteger(value) && value >= 0 && value <= 9999 ? value : '-';
+  const panes = Array.from({length:7}, (_, i) => count(creations?.[i]));
+  return `warm-us ${Math.floor(totalMs * 1000)} ${Math.floor(readyMs * 1000)} ${count(providerDelta)} ${panes.join(',')}`;
+}
+
+function readWarmRestore(record) {
+  const match = /^warm-us (\d{1,9}) (\d{1,9}) (\d{1,4}|-) ((?:\d{1,4}|-)(?:,(?:\d{1,4}|-)){6})$/.exec(record);
+  if (!match) return null;
+  const totalUs = Number(match[1]), readyUs = Number(match[2]);
+  if (readyUs > totalUs) return null;
+  return {totalUs, readyUs, frameWaitUs:totalUs-readyUs, providerDelta:nullableNumber(match[3]),
+    restoredCreations:match[4].split(',').map(nullableNumber)};
+}
+
 export function nativeFailureReporter(script, write = line => console.error(line)) {
   let last = null, assertion = null, location = null, cleanupError = null, inspectionError = false;
   let failed = false;
   let testPhase = null, primary = null, collection = null, subprocess = null;
+  let warmRestore = null;
   return {
     checkpoint({event, detail}) {
       if (!failed && completed.has(event)) last = event;
@@ -38,6 +56,9 @@ export function nativeFailureReporter(script, write = line => console.error(line
       if (line.length <= 160 && script === 'terminal-ui.mjs' && line.startsWith('GMT terminal ')) {
         const record = line.slice('GMT terminal '.length);
         if (!primary && terminalPhases.includes(record)) testPhase = record;
+        if (!failed && !primary && !warmRestore && testPhase === 'responsive-layout' && record.startsWith('warm-us ')) {
+          warmRestore = readWarmRestore(record);
+        }
         const failure = terminalFailure.exec(record);
         if (!primary && failure) {
           primary = {category:failure[1], detail:failure[2]};
@@ -71,7 +92,8 @@ export function nativeFailureReporter(script, write = line => console.error(line
         ? 'unverified' : count > 0 ? 'owned-processes-remain' : 'no-owned-processes-remain';
       const record = { script: /^[a-z0-9-]{1,80}\.mjs$/.test(script) ? script : null, phase,
         failure: { kind }, last_completed_checkpoint: last, operation: operations.get(kind) ?? null,
-        ...(script === 'terminal-ui.mjs' ? {terminal:{phase:testPhase, primary, collection}} : {}),
+        ...(script === 'terminal-ui.mjs' ? {terminal:{phase:testPhase, primary, collection,
+          ...(warmRestore ? {warmRestore} : {})}} : {}),
         ...(script === 'drawing-stage4-math.mjs' ? {parity:{phase:testPhase, subprocess}} : {}),
         assertion, assertion_location: location, cleanup_error: cleanupError, cleanup_inspection_error: inspectionError,
         elapsed_ms: Number.isSafeInteger(elapsed_ms) ? elapsed_ms : null,

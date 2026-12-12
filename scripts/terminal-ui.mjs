@@ -1,4 +1,5 @@
 import { reportTerminalFailure, terminalMark } from './terminal-ui-evidence.mjs';
+import { warmRestoreRecord } from './native-failure-report.mjs';
 import { closeAfterDiagnostic } from './native-ui-failure-evidence.mjs';
 import { chartMenuAction } from './chart-menu-controls.mjs';
 import {_electron as electron,expect} from './isolated-electron.mjs';
@@ -97,9 +98,14 @@ try{
      const charts=[...grid.querySelectorAll('.chart-canvas')];
      if(charts.length!==8||charts.some(chart=>!(Number(chart.dataset.renderedBars)>0))||grid.querySelector('.chart-overlay'))return;
      observer.disconnect();
+     const readyMs=performance.now()-start;
      requestAnimationFrame(()=>{
       clearTimeout(timeout);
-      resolve(performance.now()-start);
+      const warmMs=performance.now()-start;
+      // Snapshot only after stopping the timer. Keep the separate creation assertion below.
+      let creations;
+      try { creations=charts.slice(1).map(chart=>Number(chart.dataset.chartCreations)); } catch { /* unavailable */ }
+      resolve({warmMs,readyMs,creations});
      });
     });
     const timeout=setTimeout(()=>{
@@ -111,10 +117,17 @@ try{
   });
  });
  await restoreEight.click();
- const warmMs=await page.evaluate(()=>window.warmChartRestore);
- await expect(page.locator('.chart-pane')).toHaveCount(8);
- await expect(page.locator('.chart-overlay')).toHaveCount(0);
- assert.equal((await status()).provider_requests,warmRequests);
+ const {warmMs,readyMs,creations}=await page.evaluate(()=>window.warmChartRestore);
+ let providerDelta;
+ try {
+  await expect(page.locator('.chart-pane')).toHaveCount(8);
+  await expect(page.locator('.chart-overlay')).toHaveCount(0);
+  const currentRequests=(await status()).provider_requests;
+  providerDelta=currentRequests-warmRequests;
+  assert.equal(currentRequests,warmRequests);
+ } finally {
+  terminalMark(warmRestoreRecord(warmMs,readyMs,providerDelta,creations));
+ }
  assert.ok(warmMs<2000,`Warm eight-chart layout took ${Math.round(warmMs)}ms`);
  const restoredCreations=await page.locator('.chart-canvas').evaluateAll(charts=>charts.slice(1).map(chart=>Number(chart.dataset.chartCreations)));
  assert.deepEqual(restoredCreations,Array(7).fill(1),'Each restored pane creates one chart after history resolves');
