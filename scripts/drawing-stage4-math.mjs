@@ -1,13 +1,25 @@
+import { parityMark, pythonMilestone, runParityPython } from './drawing-parity-evidence.mjs';
 import{pythonExecutable}from'./platform-paths.mjs';
-import {build} from 'esbuild';import assert from 'node:assert/strict';import {spawnSync} from 'node:child_process';import {writeFile,mkdir} from 'node:fs/promises';
+import {build} from 'esbuild';import assert from 'node:assert/strict';import {writeFile,mkdir} from 'node:fs/promises';
 const bundle=await build({stdin:{contents:"export * from './desktop/src/drawings/analytics';export * from './desktop/src/drawings/geometry';export * from './desktop/src/drawings/registry';export * from './desktop/src/drawings/codec';export * from './desktop/src/drawings/interactions';",resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});const m=await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);let checks=0;const eq=(a,b)=>{assert.deepEqual(a,b);checks++;},near=(a,b)=>{assert.ok(Math.abs(a-b)<1e-7*Math.max(1,Math.abs(b)),`${a}≈${b}`);checks++;};
+parityMark('bundle-ready');
 for(const short of [false,true])for(const entry of [-40,0,100]){const stop=entry+(short?10:-10),target=entry+(short?-30:30),p={account_size:100000,risk_percent:1,unit_multiplier:50,money_rate:2,lot_step:1,sizing_confirmed:true,auto_size:true},r=m.position(entry,stop,target,short,p);eq(r.conventional,true);eq(r.quantity,1);eq(r.ratio,3);eq(r.stopPL,-1000);eq(r.targetPL,3000);eq(r.riskPercent,entry===0?null:10/Math.abs(entry)*100);}
 eq(m.position(100,100,120,false,{sizing_confirmed:true}).quantity,null);eq(m.position(100,110,120,false,{}).conventional,false);eq(m.position(100,90,120,false,{}).quantity,null);
 const rows=Array.from({length:180},(_,i)=>({time:1704067200+i*86400,open:100+i,high:105+i,low:98+i,close:102+i,volume:i%9===0?0:(i+1)*10}));
 // Independent direct weighted sums and variance, plus Python/renderer parity on real-shaped data.
 const parity=[];for(const source of m.priceSources){const r=m.anchoredVWAP(rows,source);let weight=0,pv=0;for(const [i,row] of rows.entries()){weight+=row.volume;pv+=m.sourcePrice(row,source)*row.volume;if(weight){near(r.points[i].value,pv/weight);const variance=rows.slice(0,i+1).reduce((s,b)=>s+b.volume*(m.sourcePrice(b,source)-pv/weight)**2,0)/weight;near(r.points[i].deviation,Math.sqrt(variance));}}parity.push({kind:'vwap',source,result:r});}
 for(const bins of [2,3,10,24,128])for(const va of [1,70,100]){const r=m.estimatedProfile(rows,bins,va);near(r.rows.reduce((s,r)=>s+r.volume,0),r.total);assert.ok(r.covered+1e-8>=r.total*va/100);checks++;assert.ok(r.val<=r.poc&&r.poc<=r.vah);checks++;parity.push({kind:'profile',bins,va,result:r});}
-const python=spawnSync(pythonExecutable,['-c',"import sys,json;sys.path.insert(0,'backend');from app.drawing_analytics import anchored_vwap,estimated_profile;v=json.load(sys.stdin);print(json.dumps([anchored_vwap(v['rows'],t['source']) if t['kind']=='vwap' else estimated_profile(v['rows'],t['bins'],t['va']) for t in v['cases']]))"],{input:JSON.stringify({rows,cases:parity}),encoding:'utf8'});assert.equal(python.status,0,python.stderr);const py=JSON.parse(python.stdout);for(const [i,t] of parity.entries()){const keys=t.kind==='vwap'?['value','deviation','volume']:['volume','low','high'];const a=t.result[t.kind==='vwap'?'points':'rows'],b=py[i][t.kind==='vwap'?'points':'rows'];eq(a.length,b.length);a.forEach((v,j)=>keys.forEach(k=>v[k]===null?eq(b[j][k],null):near(v[k],b[j][k])));if(t.kind==='profile')for(const k of ['poc','vah','val','total','covered'])near(t.result[k],py[i][k]);}
+const parityInput = JSON.stringify({rows,cases:parity});
+parityMark('input-ready');
+const python = runParityPython(pythonExecutable, pythonMilestone + `import sys,json
+sys.path.insert(0,'backend')
+from app.drawing_analytics import anchored_vwap,estimated_profile
+milestone(b'import-complete')
+v=json.load(sys.stdin)
+values=[anchored_vwap(v['rows'],t['source']) if t['kind']=='vwap' else estimated_profile(v['rows'],t['bins'],t['va']) for t in v['cases']]
+milestone(b'calculation-complete')
+print(json.dumps(values))`, parityInput);
+assert.equal(python.status,0,python.stderr);const py=JSON.parse(python.stdout);for(const [i,t] of parity.entries()){const keys=t.kind==='vwap'?['value','deviation','volume']:['volume','low','high'];const a=t.result[t.kind==='vwap'?'points':'rows'],b=py[i][t.kind==='vwap'?'points':'rows'];eq(a.length,b.length);a.forEach((v,j)=>keys.forEach(k=>v[k]===null?eq(b[j][k],null):near(v[k],b[j][k])));if(t.kind==='profile')for(const k of ['poc','vah','val','total','covered'])near(t.result[k],py[i][k]);}
 for(const volume of [null,NaN,-1,Infinity,0]){eq(!!m.anchoredVWAP([{...rows[1],volume}]).error,true);eq(!!m.estimatedProfile([{...rows[1],volume}]).error,true);}
 for(const bad of ['', '0,0,1,2,0','0,0,1,-1,NaN','0,,1,-1,0','0,0,1,-1,0\n0,0,1,-1,0']){assert.throws(()=>m.parseGhost(bad));checks++;}
 eq(m.parseGhost('0,-40,0,-50,-20')[0].close,-20);

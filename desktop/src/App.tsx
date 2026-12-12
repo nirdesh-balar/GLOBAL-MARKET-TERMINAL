@@ -21,7 +21,7 @@ import {ScreenerPage} from './screener/ScreenerPage';
 import {GridWorkspace} from './chartGrid/GridWorkspace';
 import {DEFAULT_GRID, gridCards, type GridCard, type GridInstrument, type GridPreferences} from './chartGrid/model';
 import type {ScreenResult} from './screener/types';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Activity, Settings2, X } from 'lucide-react';
 import { TerminalHeader,command } from './components/TerminalHeader';
 import { DrawingToolbar,type DrawingTool } from './components/DrawingToolbar';
@@ -146,11 +146,6 @@ export default function App(){
   useEffect(()=>{if(!navigation||!workspace)return;let live=true;void api<AlertEvent[]>('/api/alerts/history').then(events=>{const event=events.find(e=>e.id===navigation);if(live&&event){const id=activeRef.current;setWorkspace(w=>w?{...w,panes:w.panes.map(p=>p.id===id?{...p,...entry(event.payload.instrument),timeframe:event.payload.interval}:p)}:w);setExpanded(null);setScreen(false);setAlertsOpen(false);setGridOpen(false);}if(live)setNavigation(null);}).catch(e=>{if(live){setError(e.message);setNavigation(null);}});return()=>{live=false;};},[navigation,!!workspace]);
   const operations=useRef<Promise<unknown>>(Promise.resolve()),watchlistState=useRef<Pick<Workspace,'watchlists'|'watchlist_revision'>|null>(null);
   function enqueue<T>(work:()=>Promise<T>):Promise<T>{const task=operations.current.catch(()=>{}).then(work);operations.current=task;return task;}
-  const acceptWorkspace=(w:Workspace)=>{
-    watchlistState.current={watchlists:w.watchlists,watchlist_revision:w.watchlist_revision};
-    if(!initialized.current)setSaveReceipt({snapshot:w,status:'Preferences ready'});
-    setWorkspace(w);
-  };
   const changeWatchlists=(path:string,op:WatchlistMutation|ImportCommit)=>{
     if(savePending.current)flushWorkspace();
     return enqueue(async()=>{
@@ -192,9 +187,72 @@ export default function App(){
   };
   const mutateWatchlist=(op:WatchlistMutation)=>changeWatchlists('/api/watchlists/mutate',op);
   const importWatchlist=(op:ImportCommit)=>changeWatchlists('/api/watchlists/import/commit',op);
-  const savePending=useRef<Workspace|null>(null),saveRunning=useRef(false),saveTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);const initialized=useRef(false);const revision=useRef<number|undefined>(undefined);
-  const refreshHealth=useCallback(async()=>{try{const h=await api<Health>('/health');setHealth(h);setIndices(await api<Instrument[]>('/api/indices'));if(revision.current!==undefined&&revision.current!==h.catalogue.updated){acceptWorkspace(await api<Workspace>('/workspace'));}revision.current=h.catalogue.updated;}catch(e){setError((e as Error).message);}},[]);
-  useEffect(()=>{let alive=true;Promise.all([api<Health>('/health'),api<Workspace>('/workspace'),api<Instrument[]>('/api/indices')]).then(([h,w,i])=>{if(alive){revision.current=h.catalogue.updated;setHealth(h);acceptWorkspace(w);setIndices(i);}}).catch(e=>{if(alive)setError(e.message);});const poll=setInterval(refreshHealth,3000);return()=>{alive=false;clearInterval(poll);};},[refreshHealth]);
+  const savePending=useRef<Workspace|null>(null),saveRunning=useRef(false),saveTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
+  // Each immutable workspace object identifies one edit generation. Only a committed
+  // generation whose write completed (or which came from the backend) can own a read.
+  const committed=useRef<Workspace|null>(null), durable=useRef<Workspace|null>(null);
+  type Refresh = {revision:number};
+  const wanted=useRef<Refresh|undefined>(undefined), applied=useRef<Refresh|undefined>(undefined), reading=useRef<Refresh|undefined>(undefined);
+  const received=useRef(new WeakMap<Workspace,Refresh>());
+  const healthSequence=useRef(0), latestHealth=useRef(0);
+  useLayoutEffect(()=>{
+    committed.current=workspace;
+    if(!workspace)return;
+    const owner=received.current.get(workspace);
+    if(!owner)return;
+    const initial=!applied.current;
+    applied.current=owner;
+    durable.current=workspace;
+    watchlistState.current={watchlists:workspace.watchlists,watchlist_revision:workspace.watchlist_revision};
+    setSaveReceipt({snapshot:workspace,status:initial?'Preferences ready':'Saved locally'});
+  },[workspace]);
+
+  const reconcile=useCallback(async()=>{
+    const owner=wanted.current, base=committed.current;
+    if(!owner||owner===applied.current||owner===reading.current||!base||
+        base!==durable.current||savePending.current||saveRunning.current)return;
+    reading.current=owner;
+    try{
+      const next=await api<Workspace>('/workspace');
+      if(owner!==wanted.current||base!==committed.current||savePending.current||saveRunning.current)return;
+      received.current.set(next,owner);
+      // Include edits queued by React but not yet committed when the response arrived.
+      setWorkspace(current=>current===base?next:current);
+    }catch(error){
+      if(owner===wanted.current)setError((error as Error).message);
+    }finally{
+      if(reading.current===owner)reading.current=undefined;
+    }
+  },[]);
+  const refreshHealth=useCallback(async()=>{
+    const sequence=++healthSequence.current;
+    try{
+      const h=await api<Health>('/health');
+      const indices=await api<Instrument[]>('/api/indices');
+      if(sequence<latestHealth.current)return;
+      latestHealth.current=sequence;
+      setHealth(h);
+      setIndices(indices);
+      if(wanted.current?.revision!==h.catalogue.updated)wanted.current={revision:h.catalogue.updated};
+      await reconcile();
+    }catch(error){if(sequence>=latestHealth.current)setError((error as Error).message);}
+  },[reconcile]);
+  useEffect(()=>{
+    let alive=true;
+    let poll:ReturnType<typeof setInterval>;
+    Promise.all([api<Health>('/health'),api<Workspace>('/workspace'),api<Instrument[]>('/api/indices')]).then(([h,w,i])=>{
+      if(!alive)return;
+      const owner={revision:h.catalogue.updated};
+      wanted.current=owner;
+      received.current.set(w,owner);
+      setHealth(h);
+      setIndices(i);
+      setWorkspace(w);
+    }).catch(error=>{if(alive)setError(error.message);}).finally(()=>{
+      if(alive)poll=setInterval(refreshHealth,3000);
+    });
+    return()=>{alive=false;clearInterval(poll);wanted.current=undefined;latestHealth.current=++healthSequence.current;};
+  },[refreshHealth]);
   const flushWorkspace=()=>{
     if(saveRunning.current||!savePending.current)return;
     saveRunning.current=true;
@@ -211,6 +269,7 @@ export default function App(){
             const chart_grid={...grid,cards:grid.cards.map(({instrument,...card})=>card)};
             const result=await api<{watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
             if(watchlistState.current)watchlistState.current.watchlist_revision=result.watchlist_revision;
+            durable.current=next;
             if(!savePending.current)setSaveReceipt({snapshot:next,status:'Saved locally'});
           }catch(error){
             if(!savePending.current)setSaveReceipt({snapshot:next,status:'Save failed'});
@@ -230,7 +289,7 @@ export default function App(){
   };
   useEffect(()=>{
     if(!workspace)return;
-    if(!initialized.current){initialized.current=true;return;}
+    if(received.current.has(workspace))return;
     requestWorkspaceSave(workspace,250);
     return()=>{if(saveTimeout.current)clearTimeout(saveTimeout.current);};
   },[workspace]);
@@ -361,7 +420,7 @@ export default function App(){
       onTheme={()=>setWorkspace(current=>current?{...current,theme:current.theme==='dark'?'light':'dark'}:current)}
       onOpen={openGridCardInChart} onSource={source=>openGridRows(source.items,source.name)} onWatch={watch} onChange={changeGrid}/>}
     {alertSeed&&<AlertDialog seed={alertSeed} editing={editingAlert} onClose={closeAlert} onSaved={()=>setAlertRevision(n=>n+1)}/>}
-    <ProviderStatus request={migrationRequest} onApplied={async()=>{await enqueue(async()=>{acceptWorkspace(await api<Workspace>('/workspace'));});}}/>
+    <ProviderStatus request={migrationRequest} onApplied={async()=>{if(wanted.current){wanted.current={...wanted.current};await reconcile();}}}/>
     {error&&<div className="toast" role="alert">{error}<button aria-label="Dismiss error" onClick={()=>setError('')}><X size={15}/></button></div>}
     {search&&<Search key={search.kind} watchlistName={search.kind==='watchlist'?search.name:undefined} onClose={()=>closeSearch(search)}
       onSelect={row=>selectSearchResult(search,row)}
