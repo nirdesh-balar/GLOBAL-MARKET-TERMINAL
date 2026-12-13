@@ -595,3 +595,40 @@ def test_evicted_quote_is_no_longer_reported_ready(tmp_path):
         await history.close()
 
     asyncio.run(run())
+
+
+def test_retiring_manual_watchlist_before_quote_dispatch(tmp_path):
+    app = app_for(tmp_path)
+    quotes, history = app.state.quotes, app.state.history
+
+    async def run():
+        client = (await quotes.register())['client']
+        owner = await select_scope(quotes, client, 1, 'stocks')
+        async with history.gate:
+            snapshot = await owned_start(quotes, owner, 'stocks', force=True)
+            assert snapshot['accepted'] and snapshot['pending'] == len(snapshot['rows']) == 8
+            async with asyncio.timeout(5):
+                while len(history.active_keys) != 2:
+                    await asyncio.sleep(0)
+            job = quotes.clients[client].task
+            downloads = list(history.inflight.values())
+            assert quotes.attempts == 2 and history.metrics['quote_provider_requests'] == 0
+            assert await quotes.retire(owner)
+            assert job.cancelled() and not history.waiters
+            assert quotes.clients[client].selection is None
+            assert quotes.clients[client].task is None and quotes.clients[client].job is None
+        await asyncio.gather(*downloads, return_exceptions=True)
+        assert not history.provider.calls and history.metrics['quote_provider_requests'] == 0
+        assert all(task.cancelled() for task in downloads)
+        assert not history.quote_cache.entries and not history.errors and history.last_error is None
+        assert not history.inflight and not history.active_keys and not history.waiters
+        assert history.budget.active == 0 and not history.budget.waiting
+        assert quotes.status('stocks', owner=owner) == {'accepted': False}
+        status = quotes.status('stocks')
+        assert status['attempts'] == 2 and status['active_jobs'] == status['pending'] == 0
+        assert not quotes.values and all(row['value'] is None for row in status['rows'].values())
+        await quotes.release(client)
+        assert not quotes.clients
+        await quotes.close()
+        await history.close()
+    asyncio.run(run())

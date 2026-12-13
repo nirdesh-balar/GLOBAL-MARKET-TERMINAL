@@ -190,7 +190,11 @@ class HistoryService:
                     if attempt and not self.waiters.get(key):raise asyncio.CancelledError()
                     if not crypto:
                         await self.throttle()
-                        self.metrics['quote_provider_requests' if (key[-1]=='quote' or key[-1].startswith('quote_')) else 'provider_requests']+=1
+                        is_quote = key[-1] == 'quote' or key[-1].startswith('quote_')
+                        # A quote can lose its last waiter while queued for Yahoo spacing.
+                        if key[0] == 'yahoo' and is_quote and not self.waiters.get(key):
+                            raise asyncio.CancelledError()
+                        self.metrics['quote_provider_requests' if is_quote else 'provider_requests'] += 1
                     try:
                         # Accepted stream updates replace the list and changed row objects.
                         # Capture the baseline of this actual fetch, including coalesced callers.

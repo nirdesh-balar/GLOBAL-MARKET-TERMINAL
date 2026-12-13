@@ -43,7 +43,7 @@ jobs:
         run: |
           set -eo pipefail
           backend/.venv/bin/python -m pytest backend/tests -q -m 'not official_directory' | tee "$RUNNER_TEMP/backend-summary.log"
-          grep -Eq '^2866 passed, 1 skipped, 2 deselected(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
+          grep -Eq '^2876 passed, 1 skipped, 2 deselected(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
       - run: npm run build
       - run: npm run test:platform
       - run: npm run test:package:config
@@ -154,7 +154,7 @@ jobs:
         run: |
           set -eo pipefail
           backend/.venv/bin/python -m pytest -q backend/tests/test_direct_history.py backend/tests/test_screener.py | tee "$RUNNER_TEMP/backend-summary.log"
-          grep -Eq '^257 passed(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
+          grep -Eq '^266 passed(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
       - run: npm ci
       - run: npm exec --no -- install-electron
       - run: npm run build
