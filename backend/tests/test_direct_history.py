@@ -391,3 +391,165 @@ def test_official_security_wise_bhavcopy_format(security):
     content=b'SYMBOL,SERIES,DATE1,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,CLOSE_PRICE,TTL_TRD_QNTY\nRELIANCE,EQ,05-Jan-2024,10,13,9,12,100\n'
     result=NSEHistoricalProvider().parse_files(security,[('sec_bhavdata.csv',content)])
     assert len(result.candles)==1 and result.candles[0]['volume']==100
+
+
+class QuoteFixture(FixtureProvider):
+    def fetch_quote(self, security):
+        self.calls += 1
+        return History(self.rows, self.name)
+
+    def fetch_recent(self, security, interval):
+        return self.fetch_quote(security)
+
+
+async def wait_for_quote_state(predicate):
+    async with asyncio.timeout(5):
+        while not predicate():
+            await asyncio.sleep(0)
+
+
+async def cancel_consumer(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def assert_quote_settled(service, expected_calls):
+    assert service.provider.calls == service.metrics['quote_provider_requests'] == expected_calls
+    assert not service.inflight and not service.waiters and not service.active_keys
+    assert service.budget.active == 0 and not service.budget.waiting
+    assert not service.errors and service.last_error is None
+
+
+def test_quote_cancel_while_waiting_for_budget(security):
+    async def run():
+        service = HistoryService(QuoteFixture(count=2), {'concurrency': 1})
+        async with service.budget.slot():
+            consumer = asyncio.create_task(service.quote(security))
+            await wait_for_quote_state(lambda: service.budget.waiting)
+            download, = service.inflight.values()
+            await cancel_consumer(consumer)
+            with pytest.raises(asyncio.CancelledError):
+                await download
+        assert_quote_settled(service, 0)
+        assert not service.quote_cache.entries
+        await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('interval,warm_cache', [('1d', False), ('5m', True)])
+def test_quote_cancel_during_throttle(security, interval, warm_cache):
+    async def run():
+        service = HistoryService(QuoteFixture(count=2), {'min_interval': 0})
+        key = service.key(security, interval='quote' if interval == '1d' else 'quote_5m')
+        if warm_cache:
+            await service.quote(security, interval=interval)
+        previous = service.quote_cache.entries.get(key)
+        async with service.gate:
+            consumer = asyncio.create_task(service.quote(security, force=True, interval=interval))
+            await wait_for_quote_state(lambda: key in service.active_keys)
+            download = service.inflight[key]
+            await cancel_consumer(consumer)
+        await asyncio.gather(download, return_exceptions=True)
+        assert_quote_settled(service, int(warm_cache))
+        assert download.cancelled() and service.quote_cache.entries.get(key) is previous
+        result, cached = await service.quote(security, force=True, interval=interval)
+        assert result.candles and not cached
+        assert_quote_settled(service, int(warm_cache) + 1)
+        await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('survivor', ['original', 'new_after_last_removed', 'none'])
+def test_quote_cancel_sharing_during_throttle(security, survivor):
+    async def run():
+        service = HistoryService(QuoteFixture(count=2))
+        key = service.key(security, interval='quote')
+        async with service.gate:
+            first = asyncio.create_task(service.quote(security))
+            await wait_for_quote_state(lambda: key in service.active_keys)
+            download = service.inflight[key]
+            if survivor == 'new_after_last_removed':
+                await cancel_consumer(first)
+                assert key not in service.waiters
+            second = asyncio.create_task(service.quote(security))
+            expected_waiters = 1 if survivor == 'new_after_last_removed' else 2
+            await wait_for_quote_state(lambda: service.waiters.get(key) == expected_waiters)
+            if survivor != 'new_after_last_removed':
+                await cancel_consumer(first)
+            if survivor == 'none':
+                await cancel_consumer(second)
+            assert service.waiters.get(key, 0) == int(survivor != 'none')
+        if survivor == 'none':
+            await asyncio.gather(download, return_exceptions=True)
+            assert_quote_settled(service, 0)
+            assert download.cancelled() and not service.quote_cache.entries
+        else:
+            result, cached = await second
+            assert not cached and result is service.quote_cache.get(key)
+            assert result.candles and service.metrics['deduplicated'] == 1
+            assert_quote_settled(service, 1)
+        await service.close()
+    asyncio.run(run())
+
+
+def test_quote_cancel_after_blocking_dispatch(security):
+    async def run():
+        started, finish = asyncio.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+
+        class BlockingQuote(QuoteFixture):
+            def fetch_quote(self, security):
+                loop.call_soon_threadsafe(started.set)
+                assert finish.wait(5)
+                return super().fetch_quote(security)
+
+        service = HistoryService(BlockingQuote(count=2))
+        consumer = asyncio.create_task(service.quote(security))
+        try:
+            await asyncio.wait_for(started.wait(), 5)
+            download, = service.inflight.values()
+            await cancel_consumer(consumer)
+            assert not download.done() and service.budget.active == 1
+        finally:
+            finish.set()
+        result = await download
+        assert (await service.quote(security)) == (result, True)
+        assert_quote_settled(service, 1)
+        await service.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('phase', ['backoff', 'retry_throttle'])
+def test_quote_cancel_before_retry_dispatch(security, phase):
+    class TemporaryOnce(QuoteFixture):
+        def fetch_quote(self, security):
+            if not self.calls:
+                self.calls += 1
+                raise ProviderError('Controlled transient error', 'temporary')
+            return super().fetch_quote(security)
+
+    async def run():
+        service = HistoryService(TemporaryOnce(count=2), {'min_interval': 0})
+        retry_entered = asyncio.Event()
+        throttle = service.throttle
+
+        async def observe_throttle():
+            if service.metrics['retries']:
+                retry_entered.set()
+            await throttle()
+
+        service.throttle = observe_throttle
+        consumer = asyncio.create_task(service.quote(security))
+        await wait_for_quote_state(lambda: service.metrics['retries'] == 1)
+        download, = service.inflight.values()
+        async with service.gate:
+            if phase == 'retry_throttle':
+                await asyncio.wait_for(retry_entered.wait(), 5)
+            await cancel_consumer(consumer)
+        await asyncio.gather(download, return_exceptions=True)
+        assert_quote_settled(service, 1)
+        assert download.cancelled() and not service.quote_cache.entries
+        assert retry_entered.is_set() == (phase == 'retry_throttle')
+        await service.close()
+    asyncio.run(run())
