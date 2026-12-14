@@ -2,18 +2,20 @@ import { terminalParityDiagnostics } from './terminal-parity-diagnostic-regressi
 import {uiDiagnosticRegressions} from './ui-diagnostic-regressions.mjs';
 import assert from 'node:assert/strict';
 import {mock} from 'node:test';
-import {createNativeCleanup} from './isolated-electron.mjs';
+import {createNativeCleanup, startNativeShutdownObservation} from './isolated-electron.mjs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bopHistorySummary, reportBopFailure, startHistoryProbe } from './bop-history-evidence.mjs';
 import { channel } from 'node:diagnostics_channel';
 import { captureFailure } from './native-ui-failure-evidence.mjs';
 import { officialEvidence, suiteSelection } from './verify-macos.mjs';
-import { spawn, spawnSync } from 'node:child_process';
+import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { boundedNativeOperation, releaseNativeMarker } from './native-cleanup.mjs';
 import { nativeFailureReporter } from './native-failure-report.mjs';
@@ -298,6 +300,383 @@ async function shutdownRegressions(root) {
   console.log('PASS shutdown events, delayed exit, close and settlement gaps, late completion, listener disposal, privacy, errors and ownership');
 }
 
+async function mainShutdownRegressions(root) {
+  const sessionRoot = await realpath(root);
+  const profile = join(sessionRoot, 'native-shutdown-fixture');
+  await mkdir(profile);
+  const env = {
+    GMT_NATIVE_SESSION:'main-shutdown-fixture', GMT_NATIVE_SESSION_ROOT:sessionRoot,
+    IMT_AUTOMATED_TEST:'1', IMT_E3B_UI:'1', IMT_UI_FIXTURE:'1', IMT_OFFLINE:'1',
+  };
+  const sessionKeys = ['GMT_NATIVE_SESSION','GMT_NATIVE_SESSION_ROOT'];
+  const previous = sessionKeys.map(key => process.env[key]);
+  for (const key of sessionKeys) process.env[key] = env[key];
+  const prefix = 'GMT native shutdown ';
+  const lines = [];
+  const collect = line => lines.push(line);
+  const sink = mock.method(console, 'error', collect);
+  const secret = 'private-native-fixture-value';
+  const original = Error(secret);
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+
+  function trial(config = {}) {
+    lines.length = 0;
+    const id = randomUUID();
+    const journal = join(sessionRoot, '.gmt-native-shutdown-' + id);
+    const native = Object.assign(new EventEmitter(), {
+      isPackaged:false, getPath:() => config.actualProfile ?? profile, quit:() => { throw original; },
+    });
+    const window = new EventEmitter();
+    const extraWindows = config.extraWindows ?? [];
+    const backend = Object.assign(new ChildProcess(), {
+      pid:11, spawnfile:resolve('backend/.venv/bin/python'),
+      spawnargs:[resolve('backend/.venv/bin/python'),resolve('backend/tests/fixture_launcher.py')],
+    });
+    const unrelated = Object.assign(new ChildProcess(), {
+      pid:12, spawnfile:backend.spawnfile, spawnargs:[backend.spawnfile, secret],
+    });
+    const lookalike = {...backend, on:() => { throw original; }};
+    const handles = [unrelated, lookalike];
+    if (config.backend !== false) handles.push(backend);
+    if (config.ambiguous) handles.push(Object.assign(new ChildProcess(), backend, {pid:13}));
+    const watchClosed = Promise.withResolvers();
+    let watching = false, evaluations = 0, runInstall;
+    const mainFs = {
+      ...fs,
+      writeSync(fd, data) {
+        if (config.failWrite?.(data.toString())) throw original;
+        return fs.writeSync(fd, data);
+      },
+      watchFile(...args) {
+        const watcher = fs.watchFile(...args);
+        watching = true;
+        watcher.once('stop', watchClosed.resolve);
+        return watcher;
+      },
+    };
+    const runtime = {
+      pid:19, env, hrtime:process.hrtime, _getActiveHandles:() => handles,
+      getBuiltinModule:name => name === 'node:fs' ? mainFs : process.getBuiltinModule(name),
+    };
+    const processHandle = Object.assign(new EventEmitter(), {pid:19});
+    const context = new EventEmitter();
+    const electron = Object.assign(new EventEmitter(), {
+      process:() => processHandle, context:() => context, windows:() => [],
+      evaluate(fn, options) {
+        evaluations++;
+        runInstall = () => runInNewContext('(' + fn.toString() + ')(electron, options)', {
+          process:runtime, Buffer, options,
+          electron:{app:native, BrowserWindow:{getAllWindows:() => [window,...extraWindows]}},
+        });
+        if (config.install) return config.install(runInstall);
+        return Promise.resolve(runInstall());
+      },
+    });
+    const calls = [];
+    let finish;
+    function start() {
+      finish = startNativeShutdownObservation(electron, {id, profile}, config.env ?? env);
+    }
+    const cleanup = createNativeCleanup({id}, () => ({
+      electron, nativeShutdown:finish,
+      playwright:() => config.playwright?.(),
+      marker:() => { calls.push('marker'); return config.release?.(); },
+      closedLog:() => { calls.push('closedLog'); },
+    }));
+    function summary(outcome) {
+      const records = lines.filter(line => line.startsWith(prefix));
+      assert.equal(records.length, 1);
+      assert.ok(Buffer.byteLength(records[0]) + 1 <= 2048);
+      assert.ok(![sessionRoot, secret, backend.spawnfile, env.GMT_NATIVE_SESSION].some(value => records[0].includes(value)));
+      const json = line => JSON.parse(line.slice(line.indexOf('{')));
+      const value = json(records[0]);
+      const phases = json(lines.find(line => line.startsWith('GMT cleanup phases ')));
+      const lifecycle = json(lines.find(line => line.startsWith('GMT shutdown lifecycle ')));
+      assert.equal(lifecycle.id, id);
+      assert.equal(value.id, id);
+      assert.equal(value.id, phases.id);
+      assert.equal(value.outcome, phases.outcome);
+      assert.equal(value.outcome, outcome);
+      assert.equal(value.clock, 'electron-main/registration-ms');
+      for (const oldPrefix of ['GMT shutdown lifecycle ', 'GMT cleanup phases ']) {
+        const old = lines.filter(line => line.startsWith(oldPrefix));
+        assert.equal(old.length, 1);
+        assert.ok(Buffer.byteLength(old[0]) + 1 <= 1024);
+      }
+      assert.ok(value.events.every(([,ms]) => Number.isSafeInteger(ms) && ms >= 0));
+      return value;
+    }
+    async function detached({retained = false} = {}) {
+      if (watching) await boundedNativeOperation('Fixture observer listener cleanup', () => watchClosed.promise, 4000);
+      for (const target of [native, window, electron, processHandle, context, ...extraWindows,
+        ...handles.filter(h => h instanceof ChildProcess)]) {
+        assert.deepEqual(target.eventNames(), []);
+      }
+      if (!retained) await assert.rejects(lstat(journal), {code:'ENOENT'});
+    }
+    return {id, journal, native, window, backend, unrelated, calls, start, cleanup, summary, detached,
+      electron, evaluations:() => evaluations, lateInstall:() => runInstall()};
+  }
+
+  function emit(t, name) {
+    switch (name) {
+      case 'prevented': t.native.emit('before-quit', {defaultPrevented:true}); break;
+      case 'allowed': t.native.emit('before-quit', {defaultPrevented:false}); break;
+      case 'window-close': t.window.emit('close', {defaultPrevented:false}); break;
+      case 'window-closed': t.window.emit('closed'); break;
+      case 'backend-exit': t.backend.emit('exit', 0, null); break;
+      case 'backend-close': t.backend.emit('close', 0, null); break;
+      case 'will-quit': t.native.emit('will-quit', {defaultPrevented:secret}); break;
+      case 'quit': t.native.emit('quit', {}, 0); break;
+    }
+  }
+  const shape = value => value.events.map(([event,, ...fields]) => [event, ...fields]);
+  const all = ['prevented','backend-exit','allowed','window-close','backend-close','window-closed','will-quit','quit'];
+  const cases = [
+    ['success', all, [
+      ['before-quit',true],['backend-exit',0,null],['before-quit',false],['window-close',0,false],
+      ['backend-close',0,null],['window-closed',0],['will-quit',null],['quit',0],
+    ]],
+    ['missing-first-before-quit', all.slice(1), null],
+    ['missing-backend-exit', all.filter(event => event !== 'backend-exit'), null],
+    ['backend-exit-without-final-quit', all.slice(0, 2), null],
+    ['different-order', ['window-close','allowed','prevented','quit','backend-close','backend-exit'], null],
+  ];
+  try {
+    let successEvidence;
+    for (const [label, events, expected] of cases) {
+      const t = trial({playwright:() => {
+        for (const event of events) emit(t, event);
+      }});
+      const quit = t.native.quit;
+      t.start();
+      // Event delivery and reporting must work after the inspector disconnects.
+      t.electron.evaluate = () => { throw original; };
+      t.unrelated.emit('exit', 19, null);
+      await t.cleanup();
+      assert.equal(t.evaluations(), 1);
+      assert.equal(t.native.quit, quit);
+      const value = t.summary('success');
+      assert.equal(value.capture, 'available');
+      assert.equal(value.registration, 'registered');
+      assert.deepEqual(value.targets, {windows:1, windowsTruncated:false, backend:'attached'});
+      assert.equal(value.truncated, false);
+      assert.deepEqual(t.calls, ['marker','closedLog']);
+      if (expected) {
+        assert.deepEqual(shape(value), expected);
+        successEvidence = lines.find(line => line.startsWith(prefix));
+      }
+      assert.deepEqual(value.events.map(([event]) => event),
+        events.map(event => ['prevented','allowed'].includes(event) ? 'before-quit' : event), label);
+      await t.detached();
+    }
+
+    mock.timers.enable({apis:['setTimeout']});
+    let partialEvidence, quitEvidence;
+    for (const events of [all.slice(0,2), all]) {
+      const pending = Promise.withResolvers();
+      const t = trial({playwright:() => pending.promise});
+      t.start();
+      const closing = t.cleanup();
+      await turn();
+      for (const event of events) emit(t, event);
+      mock.timers.tick(19999);
+      await turn();
+      assert.ok(!lines.some(line => line.startsWith(prefix)));
+      mock.timers.tick(1);
+      const error = await closing.catch(value => value);
+      assert.equal(error.message, 'Electron and profile cleanup exceeded 20000 ms');
+      const value = t.summary('failure');
+      const lifecyclePrefix = 'GMT shutdown lifecycle ';
+      const lifecycle = JSON.parse(lines.find(line => line.startsWith(lifecyclePrefix)).slice(lifecyclePrefix.length));
+      assert.equal(lifecycle.state, 'started');
+      assert.equal(lifecycle.settledMs, null);
+      assert.deepEqual(t.calls, []);
+      assert.deepEqual(value.events.map(([name]) => name), events === all ?
+        ['before-quit','backend-exit','before-quit','window-close','backend-close','window-closed','will-quit','quit'] :
+        ['before-quit','backend-exit']);
+      const evidence = lines.find(line => line.startsWith(prefix));
+      const cleanupError = lines.findIndex(line => line.startsWith('GMT native lifecycle ') && line.includes('cleanup-error'));
+      assert.ok(cleanupError > lines.indexOf(evidence));
+      if (events === all) quitEvidence = evidence;
+      else partialEvidence = evidence;
+      const atTimeout = [...lines];
+      for (const event of all) emit(t, event);
+      pending.resolve();
+      await turn();
+      assert.deepEqual(lines, atTimeout);
+      assert.equal(await t.cleanup().catch(value => value), error);
+      await assert.rejects(lstat(t.journal), {code:'ENOENT'});
+      mock.timers.reset();
+      await t.detached();
+      mock.timers.enable({apis:['setTimeout']});
+    }
+    mock.timers.reset();
+
+    for (const config of [
+      {install:() => Promise.reject(original)}, {install:() => { throw original; }},
+      {actualProfile:join(sessionRoot,'different-profile')},
+      {failWrite:line => line.includes('"registered"')},
+    ]) {
+      const t = trial(config);
+      t.start();
+      await t.cleanup();
+      const value = t.summary('success');
+      assert.equal(value.registration, 'failed');
+      assert.equal(value.capture, 'missing');
+      await t.detached();
+    }
+
+    for (const patch of [{IMT_OFFLINE:'0'}, {IMT_UI_FIXTURE:'0'}, {IMT_E3B_UI:'0'},
+      {GMT_NATIVE_SESSION:secret}, {GMT_NATIVE_SESSION_ROOT:profile}]) {
+      const notEligible = trial({env:{...env,...patch}});
+      notEligible.start();
+      await notEligible.cleanup();
+      assert.equal(notEligible.evaluations(), 0);
+      assert.ok(!lines.some(line => line.startsWith(prefix)));
+      await notEligible.detached();
+    }
+
+    const delayed = Promise.withResolvers();
+    const lateRegistration = trial({install:() => delayed.promise});
+    lateRegistration.start();
+    await lateRegistration.cleanup();
+    assert.equal(lateRegistration.summary('success').registration, 'pending');
+    assert.equal(lateRegistration.lateInstall(), false);
+    delayed.resolve(false);
+    await lateRegistration.detached();
+
+    for (const [config, backend] of [[{backend:false},'unavailable'],[{ambiguous:true},'ambiguous']]) {
+      const t = trial({...config, playwright:() => emit(t, 'backend-exit')});
+      t.start();
+      await t.cleanup();
+      assert.equal(t.summary('success').targets.backend, backend);
+      assert.deepEqual(t.summary('success').events, []);
+      await t.detached();
+    }
+
+    const signalled = trial({playwright:() => {
+      signalled.backend.emit('exit', null, 'SIGTERM');
+      signalled.backend.emit('close', secret, secret);
+    }});
+    signalled.start();
+    await signalled.cleanup();
+    assert.deepEqual(shape(signalled.summary('success')), [['backend-exit',null,'SIGTERM'],['backend-close',null,null]]);
+    await signalled.detached();
+
+    const bounded = trial({extraWindows:Array.from({length:5}, () => new EventEmitter()), playwright:() => {
+      for (let i = 0; i < 100; i++) bounded.native.emit('before-quit', {defaultPrevented:true});
+    }});
+    bounded.start();
+    await bounded.cleanup();
+    const capped = bounded.summary('success');
+    assert.deepEqual(capped.targets, {windows:4, windowsTruncated:true, backend:'attached'});
+    assert.equal(capped.events.length, 16);
+    assert.equal(capped.truncated, true);
+    await bounded.detached();
+
+    const writeFailure = trial({failWrite:line => line.includes('"backend-exit"'), playwright:() => {
+      emit(writeFailure, 'prevented');
+      emit(writeFailure, 'backend-exit');
+      throw original;
+    }});
+    writeFailure.start();
+    await assert.rejects(writeFailure.cleanup(), error => error.errors[0] === original);
+    assert.equal(writeFailure.summary('failure').capture, 'write-failed');
+    assert.deepEqual(shape(writeFailure.summary('failure')), [['before-quit',true]]);
+    assert.deepEqual(writeFailure.calls, []);
+    await writeFailure.detached();
+
+    for (const [content,capture] of [
+      [null,'missing'], [secret,'malformed'], ['é'.repeat(1025),'oversized'],
+      ['["registered",1,false,"attached"]\n["before-quit",1,true]\n'+JSON.stringify(['quit',2,secret]),'malformed'],
+      ['["registered",1,false,"attached"]\n'+JSON.stringify(['backend-exit',1,0,secret])+'\n','malformed'],
+    ]) {
+      const t = trial({install:() => true});
+      t.start();
+      if (content === null) await unlink(t.journal);
+      else await writeFile(t.journal, content);
+      await t.cleanup();
+      assert.equal(t.summary('success').capture, capture);
+      if (content?.includes('"before-quit"')) assert.deepEqual(shape(t.summary('success')), [['before-quit',true]]);
+      await t.detached();
+    }
+
+    const readFailure = trial({playwright:() => { throw original; }});
+    readFailure.start();
+    const read = mock.method(fs, 'readSync', () => { throw original; });
+    try {
+      await assert.rejects(readFailure.cleanup(), error => error.errors[0] === original);
+      assert.equal(readFailure.summary('failure').capture, 'unreadable');
+    } finally {
+      read.mock.restore();
+    }
+    await readFailure.detached();
+
+    const collision = trial();
+    await writeFile(collision.journal, secret);
+    collision.start();
+    await collision.cleanup();
+    assert.equal(collision.summary('success').capture, 'create-failed');
+    assert.equal(collision.evaluations(), 0);
+    assert.equal(await readFile(collision.journal, 'utf8'), secret);
+    await collision.detached({retained:true});
+    await unlink(collision.journal);
+
+    const protectedFile = join(sessionRoot, 'shutdown-protected-fixture');
+    await writeFile(protectedFile, secret);
+    const replacement = trial();
+    replacement.start();
+    await unlink(replacement.journal);
+    await symlink(protectedFile, replacement.journal);
+    await replacement.cleanup();
+    assert.equal(replacement.summary('success').capture, 'unreadable');
+    assert.equal(await readFile(protectedFile, 'utf8'), secret);
+    assert.ok((await lstat(replacement.journal)).isSymbolicLink());
+    await replacement.detached({retained:true});
+    await unlink(replacement.journal);
+
+    const originalStringify = JSON.stringify;
+    const serialization = mock.method(JSON, 'stringify', (value, ...args) => {
+      if (value?.clock === 'electron-main/registration-ms') throw original;
+      return originalStringify(value, ...args);
+    });
+    try {
+      const t = trial();
+      t.start();
+      await t.cleanup();
+      assert.ok(!lines.some(line => line.startsWith(prefix)));
+      await t.detached();
+    } finally {
+      serialization.mock.restore();
+    }
+    sink.mock.mockImplementation(line => {
+      if (line.startsWith(prefix)) throw original;
+      collect(line);
+    });
+    const reporting = trial({release:() => { throw original; }});
+    reporting.start();
+    await assert.rejects(reporting.cleanup(), error => error.errors[0] === original);
+    assert.deepEqual(reporting.calls, ['marker']);
+    await reporting.detached();
+    const reportSuccess = trial();
+    reportSuccess.start();
+    await reportSuccess.cleanup();
+    await reportSuccess.detached();
+    console.log('PASS Electron main shutdown observer, registration and I/O failures, bounds, privacy and ownership');
+    console.log('Controlled success ' + successEvidence);
+    console.log('Controlled timeout with partial evidence ' + partialEvidence);
+    console.log('Controlled timeout with native quit and unsettled Playwright ' + quitEvidence);
+  } finally {
+    mock.timers.reset();
+    sink.mock.restore();
+    for (const [index,key] of sessionKeys.entries()) {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    }
+  }
+}
+
 // Exercise the same acceptance producer and aggregate that run in Actions.
 async function partitionRegressions() {
   const modes = ['math','ui-partition-1','ui-partition-2','official-ui'];
@@ -562,6 +941,7 @@ try {
 
   await cleanupPhaseRegressions(root);
   await shutdownRegressions(root);
+  await mainShutdownRegressions(root);
   await partitionRegressions();
   const official = ['terminal-ui.mjs','screener-stage5-ui.mjs'];
   assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);
