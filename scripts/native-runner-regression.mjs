@@ -10,7 +10,7 @@ import { channel } from 'node:diagnostics_channel';
 import { captureFailure } from './native-ui-failure-evidence.mjs';
 import { officialEvidence, suiteSelection } from './verify-macos.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +157,145 @@ async function cleanupPhaseRegressions(root) {
     else process.env.GMT_NATIVE_SESSION = previousSession;
   }
   console.log('PASS bounded cleanup phase reporting, shared deadline, late completion, marker ownership and sink failure');
+}
+
+async function shutdownRegressions(root) {
+  const previous = process.env.GMT_NATIVE_SESSION;
+  process.env.GMT_NATIVE_SESSION = 'shutdown-fixture';
+  const prefix = 'GMT shutdown lifecycle ';
+  const lines = [];
+  const sink = mock.method(console, 'error', line => lines.push(line));
+  const original = Error('private-fixture-value');
+  const turn = () => new Promise(resolve => setImmediate(resolve));
+  const marker = join(root, 'shutdown-owner.json');
+
+  function trial(playwright, release = () => {}) {
+    lines.length = 0;
+    const child = new EventEmitter();
+    const context = new EventEmitter();
+    const page = new EventEmitter();
+    const electron = Object.assign(new EventEmitter(), {
+      process: () => child, context: () => context, windows: () => [page],
+    });
+    const id = randomUUID();
+    const close = createNativeCleanup({id, profile:marker}, () => ({
+      electron, playwright, marker:release, closedLog:() => {},
+    }));
+    function detached() {
+      for (const target of [child, context, page, electron]) assert.deepEqual(target.eventNames(), []);
+    }
+    function snapshot() {
+      detached();
+      const records = lines.filter(line => line.startsWith(prefix));
+      assert.equal(records.length, 1);
+      assert.ok(Buffer.byteLength(records[0]) + 1 <= 1024);
+      assert.ok(!records[0].includes(marker) && !records[0].includes(original.message));
+      const value = JSON.parse(records[0].slice(prefix.length));
+      const phases = JSON.parse(lines.find(line => line.startsWith('GMT cleanup phases ')).slice('GMT cleanup phases '.length));
+      assert.equal(value.id, id);
+      assert.equal(phases.id, id);
+      assert.equal(value.invokedMs, phases.phases.playwright.startMs);
+      assert.equal(value.settledMs, phases.phases.playwright.endMs ?? null);
+      assert.equal(value.state, phases.phases.playwright.state);
+      return value;
+    }
+    return {close, child, context, page, electron, snapshot, detached};
+  }
+  try {
+    const gate = Promise.withResolvers();
+    let calls = 0;
+    const normal = trial(() => {
+      calls++;
+      normal.page.emit('close', original);
+      normal.context.emit('close');
+      return gate.promise;
+    });
+    const closing = normal.close();
+    assert.equal(normal.close(), closing);
+    await turn();
+    assert.equal(calls, 1);
+    assert.ok(!lines.some(line => line.startsWith(prefix)));
+    normal.child.emit('exit', 0, null);
+    normal.child.emit('close', 0, null);
+    normal.electron.emit('close');
+    gate.resolve();
+    await closing;
+    assert.equal(normal.close(), closing);
+    const ok = normal.snapshot();
+    assert.equal(ok.incomplete, false);
+    assert.equal(ok.state, 'completed');
+    assert.deepEqual([ok.exit.code, ok.exit.signal, ok.close.code, ok.close.signal], [0,null,0,null]);
+    const times = [ok.invokedMs, ...ok.pageCloseMs, ok.contextCloseMs, ok.exit.ms, ok.close.ms, ok.appCloseMs, ok.settledMs];
+    assert.ok(times.every((ms, i) => Number.isFinite(ms) && ms >= (times[i-1] ?? 0)));
+
+    mock.timers.enable({apis:['setTimeout']});
+    for (const closed of [false, true]) {
+      const pending = Promise.withResolvers();
+      const t = trial(() => pending.promise);
+      const result = t.close();
+      await turn();
+      t.child.emit('exit', null, 'SIGTERM');
+      if (closed) t.child.emit('close', 1, null);
+      mock.timers.tick(19999);
+      await turn();
+      assert.ok(!lines.some(line => line.startsWith(prefix)));
+      mock.timers.tick(1);
+      await assert.rejects(result, /Electron and profile cleanup exceeded 20000 ms/);
+      const timeout = t.snapshot();
+      assert.equal(timeout.state, 'started');
+      assert.equal(timeout.settledMs, null);
+      assert.equal(timeout.exit.signal, 'SIGTERM');
+      assert.equal(timeout.exit.code, null);
+      if (closed) assert.ok(timeout.close.code === 1 && timeout.close.ms >= timeout.exit.ms);
+      else assert.equal(timeout.close, null);
+      t.child.emit('close', 0, null);
+      pending.resolve();
+      await turn();
+      assert.equal(t.close(), result);
+      assert.deepEqual(t.snapshot(), timeout);
+    }
+    mock.timers.reset();
+
+    const partial = trial(() => {});
+    partial.electron.windows = () => { throw original; };
+    await partial.close();
+    assert.equal(partial.snapshot().incomplete, true);
+
+    const privateData = trial(() => {
+      privateData.child.emit('exit', original.message, original.message);
+      throw original;
+    });
+    privateData.electron.windows = () => Array.from({length:20}, () => new EventEmitter());
+    await assert.rejects(privateData.close(), error => error.errors[0] === original);
+    const failed = privateData.snapshot();
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.incomplete, true);
+    assert.equal(failed.pageCloseMs.length, 8);
+    assert.deepEqual([failed.exit.code, failed.exit.signal], [null,null]);
+
+    sink.mock.mockImplementation(line => {
+      if (line.startsWith(prefix)) throw original;
+      lines.push(line);
+    });
+    const reporting = trial(() => {});
+    await reporting.close();
+    reporting.detached();
+    const rejected = trial(() => Promise.reject(original));
+    await assert.rejects(rejected.close(), error => error.errors[0] === original);
+    rejected.detached();
+    const replacement = JSON.stringify({token:'replacement', pid:process.pid});
+    await writeFile(marker, replacement);
+    const ownership = trial(() => {}, () => releaseNativeMarker(marker, 'original', process.pid));
+    await assert.rejects(ownership.close(), error => error.errors[0].message.includes('marker was replaced'));
+    assert.equal(await readFile(marker, 'utf8'), replacement);
+    ownership.detached();
+  } finally {
+    mock.timers.reset();
+    sink.mock.restore();
+    if (previous === undefined) delete process.env.GMT_NATIVE_SESSION;
+    else process.env.GMT_NATIVE_SESSION = previous;
+  }
+  console.log('PASS shutdown events, delayed exit, close and settlement gaps, late completion, listener disposal, privacy, errors and ownership');
 }
 
 // Exercise the same acceptance producer and aggregate that run in Actions.
@@ -422,6 +561,7 @@ try {
   }
 
   await cleanupPhaseRegressions(root);
+  await shutdownRegressions(root);
   await partitionRegressions();
   const official = ['terminal-ui.mjs','screener-stage5-ui.mjs'];
   assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);

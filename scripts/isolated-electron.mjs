@@ -1,6 +1,7 @@
 // Project test launches fail before spawning an app when identity/profile is unsafe.
 import{_electron as real}from'playwright/test';import assert from'node:assert/strict';import{realpath,mkdir,writeFile,unlink,appendFile}from'node:fs/promises';import{tmpdir}from'node:os';import{resolve,join,dirname,isAbsolute}from'node:path';import{randomUUID}from'node:crypto';import{execFileSync}from'node:child_process';
 import{extractFile}from'@electron/asar';
+import { constants } from 'node:os';
 import { boundedNativeOperation,inside,nativeCheckpoint,releaseNativeMarker } from './native-cleanup.mjs';
 export const sourceElectron=resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
 export*from'playwright/test';
@@ -26,6 +27,53 @@ export async function validateLaunch(options){
 const phasePrefix = 'GMT cleanup phases ';
 const phaseNames = ['playwright', 'lease', 'marker', 'closedLog'];
 
+// Observe only the shutdown window. Null timestamps mean no event by the terminal snapshot.
+function observeShutdown(electron, elapsed) {
+  const listeners = [];
+  const events = { pageCloseMs: [], contextCloseMs: null, appCloseMs: null, exit: null, close: null };
+  let incomplete = false;
+  function listen(source, event, record) {
+    const listener = (...args) => {
+      try { record(elapsed(), ...args); } catch { incomplete = true; }
+    };
+    listeners.push([source, event, listener]);
+    source.once(event, listener);
+  }
+  try {
+    const child = electron.process();
+    for (const event of ['exit', 'close']) {
+      listen(child, event, (ms, code, signal) => {
+        events[event] = {
+          ms,
+          code: Number.isSafeInteger(code) ? code : null,
+          signal: typeof signal === 'string' && Object.hasOwn(constants.signals, signal) ? signal : null,
+        };
+      });
+    }
+    listen(electron, 'close', ms => { events.appCloseMs = ms; });
+    listen(electron.context(), 'close', ms => { events.contextCloseMs = ms; });
+    const pages = electron.windows();
+    if (pages.length > 8) incomplete = true;
+    for (const [index, page] of pages.slice(0, 8).entries()) {
+      events.pageCloseMs.push(null);
+      listen(page, 'close', ms => { events.pageCloseMs[index] = ms; });
+    }
+  } catch {
+    incomplete = true;
+  }
+  return (id, playwright) => {
+    for (const [source, event, listener] of listeners) {
+      try { source.off(event, listener); } catch { incomplete = true; }
+    }
+    if (typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) return;
+    const line = 'GMT shutdown lifecycle ' + JSON.stringify({
+      id, incomplete, invokedMs: playwright.startMs, settledMs: playwright.endMs ?? null,
+      state: playwright.state, ...events,
+    });
+    if (Buffer.byteLength(line) + 1 <= 1024) console.error(line);
+  };
+}
+
 export function createNativeCleanup(record, operationsForLaunch) {
   let closing;
   return () => {
@@ -34,6 +82,7 @@ export function createNativeCleanup(record, operationsForLaunch) {
     const elapsed = () => Math.round((performance.now() - start) * 1000) / 1000;
     nativeCheckpoint('cleanup-start', record);
     const operations = operationsForLaunch();
+    let finishShutdown;
     const phases = Object.fromEntries(phaseNames.map(name => [
       name, { state: operations[name] ? 'not-started' : 'not-applicable' },
     ]));
@@ -52,17 +101,22 @@ export function createNativeCleanup(record, operationsForLaunch) {
       }
     }
     function report(outcome) {
-      if (!process.env.GMT_NATIVE_SESSION) return;
       try {
+        if (!process.env.GMT_NATIVE_SESSION) return;
         const line = phasePrefix + JSON.stringify({ id: record.id, elapsedMs: elapsed(), outcome, phases });
         if (Buffer.byteLength(line) + 1 <= 1024) console.error(line);
       } catch {
         // An unavailable diagnostic sink must preserve the original cleanup outcome.
+      } finally {
+        try { finishShutdown?.(record.id, phases.playwright); } catch { /* Preserve the cleanup outcome. */ }
       }
     }
     closing = boundedNativeOperation('Electron and profile cleanup', async () => {
       const errors = [];
       if (operations.playwright) {
+        if (process.env.GMT_NATIVE_SESSION && operations.electron) {
+          finishShutdown = observeShutdown(operations.electron, elapsed);
+        }
         try { await run('playwright'); } catch (error) { errors.push(error); }
       }
       // A close failure retains both markers. A lease error still permits lock validation.
@@ -103,6 +157,7 @@ export const _electron = { ...real, async launch(options) {
   let app, locked = false;
   nativeCheckpoint('launch-reserved', record);
   const cleanup = createNativeCleanup(record, () => ({
+    electron: app?.electron,
     playwright: app?.close,
     lease: checked.lease && (() => releaseNativeMarker(checked.lease, checked.leaseToken, owner, 'owner')),
     marker: locked && (async () => {
@@ -118,7 +173,7 @@ export const _electron = { ...real, async launch(options) {
     const childEnv = { ...checked.env };
     delete childEnv.ELECTRON_RUN_AS_NODE;
     const electron = await real.launch({ ...options, env: childEnv });
-    app = { close: electron.close.bind(electron) };
+    app = { electron, close: electron.close.bind(electron) };
     const pid = electron.process().pid;
     nativeCheckpoint('launch-process', { ...record, pid });
     const actual = await boundedNativeOperation('Validate Electron test profile', async () =>
