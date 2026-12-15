@@ -1,3 +1,4 @@
+import {pineFile} from './pineFiles';
 import {backendProcess,electronProcess,performanceSampler} from './performanceDiagnostics';
 import type {MarketPerformance} from '../src/services/performanceTypes';
 import {startUpdates} from './updateRuntime';
@@ -270,6 +271,11 @@ ipcMain.handle('select-drawing-image',async(event)=>{
  trusted(event);if(!window)throw Error('Application window is unavailable');
  const selected=await dialog.showOpenDialog(window,{title:'Select local image annotation',properties:['openFile'],filters:[{name:'Local PNG/JPEG image',extensions:['png','jpg','jpeg']}]});
  if(selected.canceled)return null;if(selected.filePaths.length!==1)throw Error('Select one local image.');const info=await stat(selected.filePaths[0]);if(!info.isFile()||info.size>8_000_000)throw Error('Select an image no larger than 8 MB.');return normalizeDrawingImage(await readFile(selected.filePaths[0]));
+});
+ipcMain.handle('pine-file',(event,action:unknown,data:unknown)=>{
+  trusted(event);
+  if(!window)throw Error('Application window is unavailable.');
+  return pineFile(window,action,data);
 });
 ipcMain.handle('drawing-file',async(event,action:string,data?:string)=>{
   trusted(event);if(!window||!['import','export'].includes(action))throw new Error('Invalid drawing file operation');

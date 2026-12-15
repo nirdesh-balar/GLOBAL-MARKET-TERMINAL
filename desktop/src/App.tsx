@@ -6,7 +6,7 @@ import {hasChartPopup, isEditingText} from './charts/keyboardTarget';
 import {useChartRestoreTiming} from './services/chartRestoreTiming';
 import {volumeInstancePatch} from './charts/volumeIndicator';
 import {PineEditor,type EditorTarget} from './studies/PineEditor';
-import type {PineScript} from './studies/pineScripts';
+import {programFor,type PineScript} from './studies/pineScripts';
 import {compilePine} from './studies/pine';
 import './reference-analysis.css';
 import {legacyCrypto,type MigrationRequest} from './providers/legacy';
@@ -363,9 +363,14 @@ export default function App(){
   const saveScript=(script:PineScript)=>setWorkspace(current=>{
     if(!current)return current;
     const scripts=current.pine_scripts??[];
+    const previous=scripts.find(item=>item.id===script.id)?.revisions.at(-1)?.source;
+    const latest=script.revisions.at(-1)!.source;
+    const sameInputs=previous&&JSON.stringify(programFor(previous)?.inputs)===JSON.stringify(programFor(latest)?.inputs);
     return {...current,pine_scripts:scripts.some(item=>item.id===script.id)?scripts.map(item=>item.id===script.id?script:item):[...scripts,script],
-      panes:current.panes.map(pane=>pane.local_studies?.some(item=>'script_id' in item&&item.script_id===script.id&&item.name!==script.name)?
-        {...pane,local_studies:pane.local_studies.map(item=>'script_id' in item&&item.script_id===script.id?{...item,name:script.name}:item)}:pane)};
+      panes:current.panes.map(pane=>pane.local_studies?.some(item=>'script_id' in item&&item.script_id===script.id&&(item.name!==script.name||item.inputs))?
+        {...pane,local_studies:pane.local_studies.map(item=>'script_id' in item&&item.script_id===script.id?{
+          ...item,name:script.name,...(item.inputs&&(!sameInputs||!programFor(latest,item.inputs))?{inputs:undefined}:{})
+        }:item)}:pane)};
   });
   const applyScript=(paneId:string,scriptId:string)=>{
     const script=workspace.pine_scripts?.find(item=>item.id===scriptId);

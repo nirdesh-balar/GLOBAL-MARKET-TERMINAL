@@ -146,3 +146,19 @@
 .object-actions svg { width: 14px; height: 14px; }
 .object-row button[aria-pressed=true] { color: var(--accent); text-decoration: underline; }
 .data-window-body h3 { font-size: inherit; margin: 12px 0 3px; }
+
+.pine-constant { color: #81d7d3; }
+.pine-operator { color: #ffac87; }
+.pine-options {
+  flex: 0 1 auto; max-height: min(18vh, 132px); overflow: auto;
+  background: #181f2b; border-bottom: 1px solid #333946;
+}
+.pine-options > button {
+  display: block; width: 100%; text-align: left; padding: 5px 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font: 12px/16px ui-monospace, SFMono-Regular, Consolas, monospace; color: #bccbdc;
+}
+.pine-options strong { color: #abccff; }
+.pine-options > button:is([aria-selected=true], :hover) { background: #303e5d; }
+.pine-editor > header button:hover { background: #303e5d; }
+.pine-diagnostic, .pine-status { max-width: 100%; max-height: 90px; overflow: auto; overflow-wrap: anywhere; }
