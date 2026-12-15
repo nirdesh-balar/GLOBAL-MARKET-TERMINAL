@@ -197,7 +197,7 @@ try {
           await expect(metric('Active charts')).toHaveText('1');
           await expect(metric('Active Grid charts')).toHaveText('0');
           await expect(metric('Last Charts restore')).toContainText('ms');
-          await expect(metric('GMT version')).toHaveText('1.1.0-rc.8');
+          await expect(metric('GMT version')).toHaveText('1.1.0-rc.12');
           await expect(metric('Source SHA')).toHaveText(expectedRevision ?? /^(Unavailable|[a-f0-9]{40})$/);
           for (const name of ['Main', 'Renderer', 'Backend']) {
             await expect(metric(name)).toHaveText(/^\d+\.\d MiB · CPU Unavailable$/);
