@@ -508,6 +508,11 @@ class AppliedStudy(BaseModel):
     visible:bool=True
 
 class AppliedPineScript(BaseModel):
+    # Indexed source parameters only. The renderer revalidates against each declaration.
+    inputs: dict[
+        Annotated[str, Field(pattern=r'^(0|[1-9][0-9]?|10[0-9]|11[01])$')],
+        bool | Annotated[float, Field(allow_inf_nan=False)] | Annotated[str, Field(max_length=128)]
+    ] = Field(default_factory=dict, max_length=112, exclude_if=lambda fields: not fields)
     line_options:dict[str, StudyLineOptions]=Field(default_factory=dict,max_length=64,exclude_if=lambda fields: not fields)
     presentation: StudyPresentation | None = Field(default=None, exclude_if=lambda value: value is None)
     model_config = ConfigDict(extra='forbid', strict=True)
