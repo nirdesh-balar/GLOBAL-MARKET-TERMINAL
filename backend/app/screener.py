@@ -1,4 +1,4 @@
-"""Application-scoped, bounded, ephemeral jobs using the existing history single-flight service."""
+"""Application-scoped, bounded jobs using the existing history single-flight service."""
 import asyncio,time,uuid
 from collections import OrderedDict
 from fastapi import APIRouter,HTTPException
@@ -39,47 +39,110 @@ class Screener:
         if self.tasks:raise HTTPException(409,'One scan can run at a time. Cancel or finish it before starting another.')
         rows=self.selection(config);chosen=rows[config.offset:config.offset+config.batch_size]
         if not chosen:raise HTTPException(422,'The selected batch has no instruments')
+        if len(chosen) * len(config.intervals()) > 100:
+            raise HTTPException(422, 'Limit each batch to 100 symbol and interval pairs. Reduce the batch size.')
         while len(self.jobs)>=5:self.jobs.popitem(last=False)
         id=uuid.uuid4().hex;job=dict(id=id,state='running',config=config.model_dump(),universe_total=len(rows),batch_total=len(chosen),offset=config.offset,next_offset=config.offset+len(chosen),results=[],created_at=time.time(),finished_at=None,cancelled=False,warning='',stop=asyncio.Event())
         self.jobs[id]=job;task=asyncio.create_task(self.run(job,chosen,config));self.tasks[id]=task;task.add_done_callback(lambda t:self.tasks.pop(id,None));return self.status(job)
-    async def run(self,job,rows,config):
-        queue=iter(rows)
+    async def run(self, job, rows, config):
+        from .live_analysis import context, safe_history
+        from .scan_history import record_run
+        queue = iter(rows)
+        frames = config.intervals()
+        completed = config.completed or config.as_of is not None
+        streams = getattr(self.history, 'streams', None)
+        cooling = set()
+
+        async def fetch(security, frame):
+            for attempt in range(3):
+                if job['cancelled']:
+                    raise asyncio.CancelledError
+                try:
+                    return await asyncio.wait_for(
+                        self.history.get(security, frame, adjusted=config.adjusted, priority=2),
+                        timeout=180)
+                except ProviderError as exc:
+                    if exc.kind != 'rate' or attempt == 2:
+                        raise
+                    cooling.add(security['canonical_id'])
+                    job.update(state='cooldown', warning=str(exc))
+                    try:
+                        await asyncio.sleep(max(1, exc.retry_after))
+                    finally:
+                        cooling.discard(security['canonical_id'])
+                        if not cooling and not job['cancelled']:
+                            job.update(state='running', warning='')
+
+        async def scan(security):
+            # No frame fan-out. Each worker takes one history lease at a time.
+            histories, unavailable = {}, {}
+            for frame in frames:
+                try:
+                    history = await fetch(security, frame)
+                    histories[frame] = safe_history(history, security, frame, streams, completed)
+                except (ProviderError, TimeoutError) as exc:
+                    if frame == config.interval:
+                        raise
+                    unavailable[frame] = str(exc) or 'Interval request timed out'
+            primary = histories.pop(config.interval)
+            info = context(primary, security, config.interval, streams)
+            value = await asyncio.to_thread(
+                evaluate, primary, security, config,
+                job['created_at'] if completed else time.time(),
+                additional=histories, unavailable=unavailable, stopped=job['stop'].is_set)
+            return {**value, **info}
+
         async def worker():
             for security in queue:
-                if job['cancelled']:return
-                base={**entry(security),'timeframe':config.interval,'market':security.get('category'),'precision':security.get('precision',2)}
-                for attempt in range(3):
-                    try:
-                        if time.time()-job['created_at']>1800:job['cancelled']=True;job['warning']='Thirty-minute scan limit reached; partial results retained.';return
-                        history=await asyncio.wait_for(self.history.get(security,config.interval,adjusted=config.adjusted,priority=2),timeout=min(180,max(1,1800-(time.time()-job['created_at']))))
-                        from .live_analysis import context,safe_history
-                        streams=getattr(self.history,'streams',None);info=context(history,security,config.interval,streams)
-                        history=safe_history(history,security,config.interval,streams,config.completed)
-                        value=await asyncio.to_thread(evaluate,history,security,config,job['created_at'] if config.completed else time.time())
-                        job['results'].append({**base,**value,**info});break
-                    except ProviderError as e:
-                        if e.kind=='rate' and attempt<2 and not job['cancelled']:
-                            job['state']='cooldown';job['warning']=str(e)
-                            try:await asyncio.wait_for(job['stop'].wait(),timeout=min(max(1,e.retry_after),max(1,1800-(time.time()-job['created_at']))))
-                            except asyncio.TimeoutError:pass
-                            if job['cancelled']:return
-                            job['state']='running';continue
-                        job['results'].append({**base,'status':'missing' if e.kind in ('missing','manual') else 'failed','error':str(e),'error_kind':e.kind});break
-                    except asyncio.CancelledError:raise
-                    except Exception:
-                        job['results'].append({**base,'status':'failed','error':'The provider or calculation could not complete this symbol. Retry a smaller batch.','error_kind':'calculation'});break
-        workers=[asyncio.create_task(worker()) for _ in range(min(2,len(rows)))]
-        try:await asyncio.gather(*workers)
-        except asyncio.CancelledError:
-            for t in workers:t.cancel()
-            await asyncio.gather(*workers,return_exceptions=True)
-        finally:job['state']='cancelled' if job['cancelled'] else 'completed';job['finished_at']=time.time()
+                if job['cancelled']:
+                    return
+                base = {**entry(security), 'timeframe': config.interval,
+                        'market': security.get('category'), 'precision': security.get('precision', 2)}
+                try:
+                    result = await scan(security)
+                except ProviderError as exc:
+                    status = 'missing' if exc.kind in ('missing', 'manual') else 'failed'
+                    result = dict(status=status, error=str(exc), error_kind=exc.kind)
+                except Exception:
+                    result = dict(status='failed', error_kind='calculation',
+                                  error='The provider or calculation could not complete this symbol. Retry a smaller batch.')
+                if not job['cancelled']:
+                    job['results'].append({**base, **result})
+
+        workers = [asyncio.create_task(worker()) for _ in range(min(2, len(rows)))]
+        job['workers'] = workers
+        try:
+            async with asyncio.timeout(1800):
+                await asyncio.gather(*workers)
+        except (asyncio.CancelledError, TimeoutError) as exc:
+            job['cancelled'] = True
+            job['stop'].set()
+            if isinstance(exc, TimeoutError):
+                job['warning'] = 'Thirty-minute scan limit reached. Partial results retained.'
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+        finally:
+            state = 'cancelled' if job['cancelled'] else 'completed'
+            finished = time.time()
+            job['workers'] = []
+            job['finishing'] = True
+            try:
+                await asyncio.to_thread(record_run, self.db, job, rows, state, finished)
+            except Exception:
+                job['warning'] += ' Could not save scan history. Results remain in memory.'
+            job.update(state=state, finished_at=finished)
+
     def status(self,job):
-        result={k:v for k,v in job.items() if k not in ('stop','results')};counts={k:sum(r['status']==k for r in job['results']) for k in ('matched','no_match','unknown','missing','failed')};pending=job['batch_total']-len(job['results'])
-        return {**result,'counts':{**counts,'successful':counts['matched']+counts['no_match']+counts['unknown'],'processed':len(job['results']),'pending':0 if job['cancelled'] else pending,'cancelled':pending if job['cancelled'] else 0},'cooldown_seconds':self.history.status()['cooldown_seconds'],'storage':'memory only'}
+        result={k:v for k,v in job.items() if k not in ('stop','results','workers','finishing')};counts={k:sum(r['status']==k for r in job['results']) for k in ('matched','no_match','unknown','missing','failed')};pending=job['batch_total']-len(job['results'])
+        return {**result,'counts':{**counts,'successful':counts['matched']+counts['no_match']+counts['unknown'],'processed':len(job['results']),'pending':0 if job['cancelled'] else pending,'cancelled':pending if job['cancelled'] else 0},'cooldown_seconds':self.history.status()['cooldown_seconds'],'storage':'market data in memory, local run summaries'}
     def cancel(self,id):
         job=self.get(id)
-        if id in self.tasks:job['cancelled']=True;job['state']='cancelled';job['finished_at']=time.time();job['stop'].set();self.tasks[id].cancel()
+        if id in self.tasks and not job.get('finishing') and not job['cancelled']:
+            job.update(cancelled=True, state='cancelled', finished_at=time.time())
+            job['stop'].set()
+            for task in job.get('workers', []):
+                task.cancel()
         return self.status(job)
     def get(self,id):
         job=self.jobs.get(id)
@@ -98,11 +161,30 @@ def routes(engine):
     @router.post('/jobs')
     async def jobs(value:ScreenConfig):return engine.submit(value)
     @router.get('/jobs/{id}')
-    def status(id:str):return engine.status(engine.get(id))
+    async def status(id:str):return engine.status(engine.get(id))
     @router.post('/jobs/{id}/cancel')
-    async def cancel(id:str):return engine.cancel(id)
+    async def cancel(id:str):
+        engine.cancel(id)
+        task = engine.tasks.get(id)
+        if task:
+            await asyncio.shield(task)
+        return engine.status(engine.get(id))
     @router.get('/jobs/{id}/results')
-    def results(id:str):return {'job':engine.status(engine.get(id)),'results':engine.get(id)['results']}
+    async def results(id:str):
+        job = engine.get(id)
+        return {'job':engine.status(job), 'results':list(job['results'])}
+    @router.get('/history')
+    def history():
+        from .scan_history import read_history
+        return read_history(engine.db)
+    @router.delete('/history')
+    async def clear_history():
+        from .scan_history import KEY, History, read_history
+        if engine.tasks:
+            raise HTTPException(409, 'Wait for the active scan before clearing history.')
+        read_history(engine.db)
+        engine.db.put(KEY, History().model_dump())
+        return {'cleared': True}
     @router.get('/presets')
     def presets():
         raw=engine.db.get('screener_presets',{'version':1,'presets':[]})
@@ -111,7 +193,6 @@ def routes(engine):
         except ValueError:raise HTTPException(409,'Saved screener configuration needs migration; it has been preserved unchanged.')
     @router.put('/presets')
     def save(value:Presets):
-        old=engine.db.get('screener_presets')
-        if isinstance(old,dict) and old.get('version',1)!=1:raise HTTPException(409,'A newer preset format is preserved; it cannot be overwritten by this version.')
+        presets()  # Never replace an unrecognized or malformed legacy record.
         engine.db.put('screener_presets',value.model_dump());return {'saved':True}
     return router
