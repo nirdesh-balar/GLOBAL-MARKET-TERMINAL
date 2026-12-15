@@ -40,12 +40,16 @@ export function installBbpObserver(studyId) {
     const category = node => !node ? 'none' : plot.contains(node)
       ? (node.tagName === 'CANVAS' ? 'canvas' : 'plot') : 'other';
     function record(kind, fields = {}) {
-      if (rows.length >= 96) { dropped++; return; }
+      // Retain the most recent boundary even under sustained movement.
       const row = {ms:performance.now()-start, kind, chart:identity(host.__chart), series:identity(host.__mainSeries),
         logical:pair(scale.getVisibleLogicalRange()), visible:pair(scale.getVisibleRange()),
         displayed:timestamp(host.dataset.crosshairTime), dock:timestamp(dock.dataset.candleTime), reading:reading(), ...fields};
       const size = JSON.stringify(row).length + (rows.length ? 1 : 0);
-      if (bytes + size > 24576) { dropped++; return; }
+      if (size + 2 > 24576) { dropped++; return; }
+      while (rows.length && (rows.length >= 96 || bytes + size > 24576)) {
+        bytes -= JSON.stringify(rows.shift()).length + 1;
+        dropped++;
+      }
       rows.push(row);
       bytes += size;
     }
@@ -65,7 +69,45 @@ export function installBbpObserver(studyId) {
     });
     document.addEventListener('pointermove',pointer,{capture:true,passive:true});
     disposers.push(() => document.removeEventListener('pointermove',pointer,true));
+    // Keep no nodes, event objects, raw stack strings, paths or DOM text in the report.
+    const kinds = ['mouseenter','mouseleave','mouseout','mousemove','pointerout','pointerleave',
+      'pointerenter','pointercancel','lostpointercapture','gotpointercapture','touchstart','touchend',
+      'touchcancel','visibilitychange','focus','blur','terminal-sync'];
+    const target = node => node === window ? 'window' : node === document ? 'document'
+      : node?.nodeType ? category(node) : 'other';
+    const eventInfo = e => e && kinds.includes(e.type) ? {
+      event:e.type, trusted:e.isTrusted === true, eventMs:number(e.timeStamp-start),
+      target:target(e.target), node:identity(e.target), current:identity(e.currentTarget),
+      related:identity(e.relatedTarget), to:target(e.relatedTarget),
+      x:number(e.clientX), y:number(e.clientY)
+    } : null;
+    const boundary = measured(e => {
+      if (e.type.endsWith('enter') || e.type.endsWith('leave')) {
+        if (!e.target?.nodeType || !(host.contains(e.target) || e.target.contains(host))) return;
+      }
+      record('boundary',{...eventInfo(e), focused:document.hasFocus(),hidden:document.hidden});
+    });
+    for (const kind of kinds) {
+      window.addEventListener(kind,boundary,{passive:true,capture:true});
+      disposers.push(() => window.removeEventListener(kind,boundary,true));
+    }
+    const frames = () => {
+      // Vite bundle line/column only. Include the initiator beyond V8's ten-frame default.
+      const limit=Error.stackTraceLimit;
+      try {
+        Error.stackTraceLimit=24;
+        const stack = String(new Error().stack).slice(0,4096);
+        return Array.from(stack.matchAll(/index-[A-Za-z0-9_-]{1,64}\.js:(\d{1,8}):(\d{1,8})/g),
+          m => [+m[1],+m[2]]).slice(0,16);
+      } catch { errors++; return []; }
+      finally { Error.stackTraceLimit=limit; }
+    };
+    const valueKind = x => x === undefined ? 'missing' : x === null ? 'null' :
+      Number.isFinite(x) ? 'number' : 'invalid';
     const cross = measured(p => record('callback',{native:number(p.time), index:number(p.logical),
+      timeKind:valueKind(p.time), indexKind:valueKind(p.logical), point:p.point?[number(p.point.x),number(p.point.y)]:null,
+      pane:number(p.paneIndex), event:eventInfo(window.event), focused:document.hasFocus(),
+      ...(number(p.logical)===null && {frames:frames()}),
       hasSourceEvent:Boolean(p.sourceEvent), subscribedChart:identity(chart)}));
     chart.subscribeCrosshairMove(cross);
     disposers.push(() => chart.unsubscribeCrosshairMove(cross));
@@ -115,7 +157,14 @@ export async function startBbpEvidence(page, studyId) {
           roundTripMs, rendererElapsedAtHandshake:setup?.rendererElapsedMs ?? null, markerCount:markers.length,
           droppedMarkers:dropped, complete:Boolean(setup?.ready && renderer?.complete && !dropped), renderer:renderer ?? null};
         if (failed) report.markers = markers;
-        if (Buffer.byteLength(JSON.stringify({bbpContinuous:report},null,2)) > report.limits.reportBytes) throw Error();
+        while (Buffer.byteLength(JSON.stringify({bbpContinuous:report},null,2)) > report.limits.reportBytes) {
+          if (!renderer?.rows?.length) throw Error();
+          renderer.rows.shift();
+          renderer.dropped++;
+          renderer.records=renderer.rows.length;
+          renderer.bytes=JSON.stringify(renderer.rows).length;
+          report.complete=renderer.complete=false;
+        }
         return report;
       } catch { return {version:1, complete:false, unavailable:true}; }
       finally { if (!failed) markers.length = 0; }
