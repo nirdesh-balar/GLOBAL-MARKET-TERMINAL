@@ -43,7 +43,7 @@ jobs:
         run: |
           set -eo pipefail
           backend/.venv/bin/python -m pytest backend/tests -q -m 'not official_directory' | tee "$RUNNER_TEMP/backend-summary.log"
-          grep -Eq '^3013 passed, 1 skipped, 2 deselected(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
+          grep -Eq '^3015 passed, 1 skipped, 2 deselected(, [0-9]+ warnings?)? in ' "$RUNNER_TEMP/backend-summary.log"
       - run: npm run build
       - run: npm run test:platform
       - run: npm run test:package:config

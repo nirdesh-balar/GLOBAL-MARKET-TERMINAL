@@ -1,5 +1,9 @@
 # Codex development log
 
+## Continuous Watchlists
+
+Replaced sidebar pages with a virtual list and bounded visible-row quotes. Updated the reversible replacement preview and backup to include legacy Nifty 1 through Nifty 5. Scanner batches and Grid limits are unchanged.
+
 ## Local Nifty watchlists
 
 Built on PR #42 head `7049f69641b7c9d5ab00383f8c3bee18ded87f42`. New profiles start with 15 empty index lists. Existing profiles retain their lists until confirmed migration. [Import and recovery](NIFTY_WATCHLISTS.md) describes the local-only reference cache. No index feed, snapshot, release approval or production profile migration is included. The deterministic and native fixtures do not verify live composition.

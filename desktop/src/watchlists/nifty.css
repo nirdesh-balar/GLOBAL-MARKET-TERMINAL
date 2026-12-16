@@ -8,7 +8,7 @@
 .nifty-membership p {margin:0; line-height:1.45;}
 .nifty-membership summary {cursor:pointer;}
 .nifty-membership [role=alert] {color:var(--negative,#d44);}
-.watch-pages {display:flex; justify-content:space-between; align-items:center; gap:5px; font-size:12px; padding:4px 8px;}
+.watch-membership {display:flex; justify-content:space-between; align-items:center; gap:5px; font-size:12px; padding:4px 8px;}
 
 .watchlist-dialog .nifty-membership fieldset {padding:10px 12px;}
 .watchlist-dialog .nifty-membership button:not(:disabled):hover {background:var(--hover,#354660);}

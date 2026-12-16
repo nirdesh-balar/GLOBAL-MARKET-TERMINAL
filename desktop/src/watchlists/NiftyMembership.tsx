@@ -50,7 +50,7 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
       setInfo(value);setConfirm(undefined);
       if(op.action==='import'){setFile(undefined);setAuthorized(false);setNote('Complete file validated and stored locally.');}
       if(op.action==='refresh')setNote('Checked the local reference cache.');
-      if(op.action==='migrate')setNote('Replaced old defaults. Verified backup retained in this profile.');
+      if(op.action==='migrate')setNote('Replaced the confirmed lists. Verified backup retained in this profile.');
       if(op.action==='rollback')setNote('Previous watchlists restored.');
       if(op.action==='restore')setNote('Default lists restored. Custom lists retained.');
     }catch(e){setError((e as Error).message);}
@@ -105,8 +105,8 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
           {info.backup==='available'&&<button disabled={busy} onClick={()=>setConfirm('rollback')}>Undo replacement…</button>}
         </div>
         {confirm&&<section>
-          {confirm==='migrate'?<p>Back up this workspace and replace {info.migration.replace.map(x=>x.name+' ('+x.count+')').join(', ')} with 15 index lists. Keep {info.migration.retain} custom lists.</p>
-            :<p>{confirm==='rollback'?'Replace index lists with the previous default lists from the verified backup?':'Restore missing defaults? Lists without an effective file will be empty.'} Custom lists are preserved.</p>}
+          {confirm==='migrate'?<p>Back up and export the following lists before replacing {info.migration.replace.map(x=>x.name+' ('+x.count+')').join(', ')} with 15 index lists. Keep {info.migration.retain} custom lists.</p>
+            :<p>{confirm==='rollback'?'Restore all replaced lists, including any numbered Nifty lists, from the verified backup?':'Restore missing defaults? Lists without an effective file will be empty.'} Custom lists are preserved.</p>}
           <button disabled={busy} onClick={()=>setConfirm(undefined)}>Cancel</button>
           <button disabled={busy} onClick={()=>void act({action:confirm,confirm:true,fingerprint:info.migration.fingerprint})}>Confirm {confirm}</button>
         </section>}

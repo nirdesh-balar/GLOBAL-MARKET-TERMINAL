@@ -159,11 +159,21 @@ def describe(cache):
                     for state in ('current','pending')}) for k,name in NAMES.items()]
 
 
+def replacement_ids(w):
+    # Only the confirmed legacy migration includes these five manually named
+    # lists. A fresh profile may use those same names for unrelated custom lists.
+    legacy = {r['id'] for r in w['watchlists']} & dict(MARKETS).keys()
+    if legacy and not any(r['id'] in NAMES for r in w['watchlists']):
+        legacy.update(r['id'] for r in w['watchlists'] if re.fullmatch(r'Nifty [1-5]', r['name']))
+    return legacy
+
+
 def catalog_preview(w, cache):
-    legacy = [r for r in w['watchlists'] if r['id'] in dict(MARKETS)]
+    removing = replacement_ids(w)
+    legacy = [r for r in w['watchlists'] if r['id'] in removing]
     stable = {k:{field:meta.get(field) for field in ('current','pending','auto')} for k,meta in cache.items()}
     return dict(replace=[dict(name=r['name'],count=len(r['items'])) for r in legacy],
-                retain=sum(r['id'] not in dict(MARKETS) and r['id'] not in NAMES for r in w['watchlists']),
+                retain=sum(r['id'] not in removing and r['id'] not in NAMES for r in w['watchlists']),
                 fingerprint=digest([w['watchlists'],w['hidden_symbols'],w['sidebar']['groups'],stable]))
 
 
@@ -234,11 +244,12 @@ def operate(service, op):
                 original = json.dumps(raw or w,sort_keys=True)
                 # Keep the immutable export opaque to unrelated instrument-ID migrations.
                 keys = ('watchlists','watchlist','active_watchlist','sidebar','hidden_symbols')
-                export = json.dumps({k:w[k] for k in keys}, sort_keys=True)
+                removing = replacement_ids(w)
+                export = json.dumps({**{k:w[k] for k in keys}, 'replaced_ids':sorted(removing)}, sort_keys=True)
                 backup = dict(state='available',workspace=original,export=export,hash=digest([original,export]))
                 write(c,BACKUP,backup)
                 require(read(c,BACKUP)==backup,'Could not verify backup.',500)
-                replace_lists(w,defaults(),set(dict(MARKETS)))
+                replace_lists(w,defaults(),removing)
                 w['watchlist']=[]
                 w['active_watchlist']='nifty-50'
             else:
@@ -254,7 +265,10 @@ def operate(service, op):
                     'Review the current lists and select a valid backup.',409)
             require(digest([backup['workspace'],backup['export']])==backup['hash'],'Backup integrity check failed.')
             saved = json.loads(backup['export'])
-            old = [r for r in saved['watchlists'] if r['id'] in dict(MARKETS)]
+            # Older verified exports replaced only system defaults.
+            removed = set(saved.get('replaced_ids', dict(MARKETS)))
+            old = [r for r in saved['watchlists'] if r['id'] in removed]
+            require(not removed.intersection(by_id.keys() - ids), 'Resolve conflicting list identities first.')
             replace_lists(w,old,set(NAMES))
             order = {row['id']: i for i, row in enumerate(saved['watchlists'])}
             w['watchlists'].sort(key=lambda row: order.get(row['id'], len(order)))

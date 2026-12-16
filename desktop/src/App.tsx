@@ -136,8 +136,17 @@ export default function App(){
   const activePane=workspace?.panes.find(p=>p.id===active)||workspace?.panes[0];
   const activeTimeframe=activePane && frames.includes(activePane.timeframe) ? activePane.timeframe : '1d';
   const activeSymbol=activePane?.canonical_id||activePane?.instrument_id||activePane?.symbol;
-  const historicalQuotes=useWatchlistQuotes(selectedWatchlist?.id||'',selectedWatchlist?.items.map(r=>r.canonical_id||r.instrument_id||r.symbol).join('|')||'',!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused,refreshPreferences.value,activeTimeframe,activeSymbol);
-  const liveSnapshot=useLiveWatchlist(selectedWatchlist?.id||'',selectedWatchlist?.items||[],!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused,historicalQuotes.snapshot,activeTimeframe);
+  const [watchViewport,setWatchViewport]=useState<{list:string;ids:string[]}>();
+  const watchRows=selectedWatchlist?.items??[];
+  const scoped=watchRows.length>32;
+  const viewport=scoped && watchViewport?.list===selectedWatchlist?.id ? watchViewport?.ids : undefined;
+  const quoteEnabled=!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused&&
+    (!scoped||!!viewport?.length);
+  const historicalQuotes=useWatchlistQuotes(selectedWatchlist?.id||'',watchRows.map(r=>r.canonical_id||r.instrument_id||r.symbol).join('|'),
+    quoteEnabled,refreshPreferences.value,activeTimeframe,activeSymbol,viewport);
+  const inView=new Set(viewport);
+  const streamRows=scoped?watchRows.filter(r=>inView.has(r.canonical_id||r.instrument_id||r.symbol)):watchRows;
+  const liveSnapshot=useLiveWatchlist(selectedWatchlist?.id||'',streamRows,quoteEnabled,historicalQuotes.snapshot,activeTimeframe);
   const watchlistQuotes={...historicalQuotes,snapshot:liveSnapshot};
   useEffect(()=>{const off=window.terminal.onWindowState(setNativeState);void window.terminal.windowControl('status').then(setNativeState).catch(e=>setError(e.message));return off;},[]);
   const nativeFullscreen=()=>void window.terminal.windowControl(nativeState.fullscreen?'exit':'enter').then(setNativeState).catch(e=>setError(e.message));
@@ -432,7 +441,7 @@ export default function App(){
     </main>
     {editorVisible&&editor&&<PineEditor key={JSON.stringify(editor)} target={editor} scripts={workspace.pine_scripts??[]} legacy={workspace.local_studies??[]}
       onClose={()=>setEditor(null)} onSave={saveScript} onApply={scriptId=>applyScript(editor.paneId,scriptId)}/>}
-    {showWatchlist&&<WatchlistSidebar onClose={toggleWatchlist} onGrid={openGridRows} activeTimeframe={activeTimeframe} onMigration={row=>migration(row,true)} snapshots={watchlistQuotes.snapshot} quoteError={watchlistQuotes.error||refreshPreferences.error} onQuoteRefresh={watchlistQuotes.refresh} refreshPreferences={refreshPreferences.value} onRefreshPreferences={refreshPreferences.change} refreshPaused={refreshPaused} onMutate={mutateWatchlist} membership={membership} indexWarning={indexWarning} onImport={importWatchlist} onAlert={row=>createAlert({instrument:entry(row),interval:selected.timeframe,price:quotes[row.canonical_id||row.instrument_id||row.symbol]?.candle.close})} workspace={workspace} indices={indices} active={active} onChange={next=>setWorkspace(prev=>prev?(typeof next==='function'?(next as any)(prev):{...prev,...next,watchlists:prev.watchlists}):prev)} onOpen={open} onSearch={()=>{if(selectedWatchlist)setSearch({kind:'watchlist',listId:selectedWatchlist.id,name:selectedWatchlist.name});}}/>}
+    {showWatchlist&&<WatchlistSidebar onViewport={setWatchViewport} onClose={toggleWatchlist} onGrid={openGridRows} activeTimeframe={activeTimeframe} onMigration={row=>migration(row,true)} snapshots={watchlistQuotes.snapshot} quoteError={watchlistQuotes.error||refreshPreferences.error} onQuoteRefresh={watchlistQuotes.refresh} refreshPreferences={refreshPreferences.value} onRefreshPreferences={refreshPreferences.change} refreshPaused={refreshPaused} onMutate={mutateWatchlist} membership={membership} indexWarning={indexWarning} onImport={importWatchlist} onAlert={row=>createAlert({instrument:entry(row),interval:selected.timeframe,price:quotes[row.canonical_id||row.instrument_id||row.symbol]?.candle.close})} workspace={workspace} indices={indices} active={active} onChange={next=>setWorkspace(prev=>prev?(typeof next==='function'?(next as any)(prev):{...prev,...next,watchlists:prev.watchlists}):prev)} onOpen={open} onSearch={()=>{if(selectedWatchlist)setSearch({kind:'watchlist',listId:selectedWatchlist.id,name:selectedWatchlist.name});}}/>}
     {inspectionVisible&&<div className="inspection-dock" ref={setDockHost}/>}
     {flowOpen&&<OrderFlowPanel covered={inspectionVisible} key={JSON.stringify([selected.canonical_id||selected.instrument_id,selected.native_mapping])} instrument={selected} onClose={closeOrderFlow}/>}
     {chartsOpen&&<WorkspaceRail inspectionOpen={inspectionVisible} inspectionButton={inspectionButton} onInspect={()=>setInspectionOpen(open=>!open)}

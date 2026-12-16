@@ -232,3 +232,91 @@ def test_newer_effective_date_wins_after_resume(lab,monkeypatch):
     result=lab.send('background')
     assert not result['indices'][0]['pending']
     assert result['watchlists'][0]['items'][0]['symbol']=='LAB0002-EQ'
+
+
+
+def test_owner_profile_copy_replaces_numbered_lists_once_and_rolls_back(lab,tmp_path):
+    import sqlite3
+    from app.nifty import FIXED
+    legacy_watchlists(lab.app)
+    for i in range(1,6):
+        lab.mutate('create',name=f'Nifty {i}')
+    for key in NAMES:
+        lab.supply(key,FIXED.get(key,7))
+    original=lab.get()
+    assert len(original['watchlists'])==15
+    sample=next(r for r in original['watchlists'] if r['id']=='stocks')['items'][0]
+    last=original['watchlists'][-1]
+    last['items']=[sample]
+    original['sidebar']['groups'][last['id']]=['stocks']
+    original['hidden_symbols'][last['id']]=[sample['canonical_id']]
+    original['active_watchlist']=last['id']
+    lab.db.put('workspace',original)
+    lab.db.set_flag(sample['canonical_id'],'orange',sample['symbol'],sample['name'],sample['exchange'],'yahoo',sample['kind'])
+    flags=lab.db.get_flags()
+    copy=tmp_path/'replacement'
+    copy.mkdir()
+    with lab.db.connect() as source, sqlite3.connect(copy/lab.db.path.name) as target:
+        source.backup(target)
+    app=create_app(copy,TOKEN,FixtureProvider(count=100))
+    with TestClient(app,headers={'Authorization':'Bearer '+TOKEN}) as client:
+        def get():
+            return client.get('/workspace').json()
+        def op(action,status=200,**values):
+            response=client.post(PATH,json=dict(action=action,revision=get()['watchlist_revision'],**values))
+            assert response.status_code==status, response.text[:150]
+            return response.json()
+        before=get()
+        review=op('preview')['migration']
+        assert [r['name'] for r in review['replace']]==[r['name'] for r in before['watchlists']]
+        assert review['retain']==0
+        op('migrate',confirm=True,fingerprint=review['fingerprint'])
+        after=get()
+        assert [(r['id'],r['name']) for r in after['watchlists']]==list(NAMES.items())
+        assert after['active_watchlist']=='nifty-50' and len(after['watchlists'][1]['items'])==500
+        assert app.state.db.get_flags()==flags
+        assert all(after[k]==before[k] for k in before if k not in
+                   {'watchlists','watchlist','active_watchlist','hidden_symbols','sidebar','watchlist_revision'})
+        assert {**after['sidebar'],'groups':before['sidebar']['groups']}==before['sidebar']
+        saved=app.state.db.get(BACKUP)
+        assert json.loads(saved['export'])['watchlists']==before['watchlists']
+        assert json.loads(saved['workspace'])==original
+        assert restore_workspace(app.state.db,app.state.registry)['watchlists']==after['watchlists']
+        op('migrate',409,confirm=True,fingerprint=op('preview')['migration']['fingerprint'])
+        op('rollback',confirm=True,fingerprint=op('preview')['migration']['fingerprint'])
+        restored=get()
+        for k in ('watchlists','watchlist','active_watchlist','hidden_symbols','sidebar'):
+            assert restored[k]==before[k]
+        assert app.state.db.get_flags()==flags
+    assert lab.db.get(BACKUP) is None and lab.db.get('workspace')==original
+
+
+def test_viewport_quotes_are_scoped_deduplicated_and_bounded(lab,monkeypatch):
+    import asyncio
+    from app.providers.base import ProviderError
+    rows=lab.supply('nifty-500',500)['watchlists'][1]['items']
+    wanted=[r['canonical_id'] for r in rows[-8:]]
+    seen=[]
+    running=peak=0
+    async def quote(security,**kwargs):
+        nonlocal running,peak
+        seen.append(security['base_symbol'])
+        running+=1
+        peak=max(peak,running)
+        await asyncio.sleep(0)
+        running-=1
+        raise ProviderError('Fixture only','missing')
+    q=lab.app.state.quotes
+    monkeypatch.setattr(q.history,'quote',quote)
+    def start(ids):
+        return lab.client.post('/api/quotes/snapshot',json=dict(watchlist='nifty-500',viewport=ids))
+    async def complete():
+        await q.legacy.task
+    assert start(wanted*33).status_code==422
+    assert start(wanted+[wanted[0],'yahoo:UNLISTED.NS:NSE:equity']).status_code==200
+    lab.client.portal.call(complete)
+    assert sorted(seen)==[f'LAB{i:04}' for i in range(492,500)]
+    assert peak==2 and running==0
+    assert start([]).status_code==200
+    lab.client.portal.call(complete)
+    assert len(seen)==8

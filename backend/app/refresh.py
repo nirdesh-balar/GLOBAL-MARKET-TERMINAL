@@ -49,6 +49,7 @@ class SelectRequest(Selection):
 
 
 class SnapshotRequest(Selection):
+    viewport: list[Annotated[str, Field(min_length=1, max_length=512)]] | None = Field(default=None, max_length=256)
     force: bool = False
     automatic: bool = False
     active_symbol: str | None = None
@@ -303,7 +304,7 @@ class WatchlistRefresh:
                 if state in ('pending', 'loading'):
                     current['states'][key] = 'cancelled'
 
-    async def start(self, watchlist, force=False, automatic=False, timeframe='1d', active_symbol=None, owner=None):
+    async def start(self, watchlist, force=False, automatic=False, timeframe='1d', active_symbol=None, owner=None, viewport=None):
         selection = Selection(watchlist=watchlist, timeframe=timeframe)
         async with self.selection_lock:
             if self.closed:
@@ -314,12 +315,16 @@ class WatchlistRefresh:
                 return dict(accepted=False)
             if owner and owner.sequence == client.sequence:
                 return self._status(selection, client)
-            return await self._start(client, selection, force, automatic, active_symbol, owner)
+            return await self._start(client, selection, force, automatic, active_symbol, owner, viewport)
 
-    async def _start(self, client, selection, force, automatic, active_symbol, owner):
+    async def _start(self, client, selection, force, automatic, active_symbol, owner, viewport):
         watchlist, timeframe = selection.watchlist, selection.timeframe
         items = self.items(watchlist)
         keys = list(dict.fromkeys(identity(r) for r in items))
+        # A renderer can only narrow the selected list, never add provider targets.
+        if viewport is not None:
+            allowed = set(keys)
+            keys = list(dict.fromkeys(key for key in viewport if key in allowed))
         if active_symbol:
             matched = [key for key in keys if key == active_symbol or key.endswith(':' + active_symbol)]
             if matched:
@@ -458,7 +463,7 @@ def routes(service):
 
     @router.post('/api/quotes/snapshot')
     async def snapshot(value: SnapshotRequest):
-        return await service.start(value.watchlist, value.force, value.automatic, value.timeframe, value.active_symbol, value.ownership)
+        return await service.start(value.watchlist, value.force, value.automatic, value.timeframe, value.active_symbol, value.ownership, value.viewport)
 
     @router.post('/api/quotes/cancel')
     async def cancel(value: CancelRequest):
