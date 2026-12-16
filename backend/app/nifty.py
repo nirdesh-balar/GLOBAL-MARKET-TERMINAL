@@ -246,6 +246,31 @@ def protect_custom(w, removing):
     return remapped, aliases
 
 
+def stage_default_metadata(c, raw, w, removing, *, automatic=False):
+    """Stage names and a reversible backup inside the caller's workspace transaction.
+
+    Interactive migration still requires a complete publication. A separate
+    review database can initialize this metadata without claiming membership.
+    """
+    require(not read(c, BACKUP), 'Migration already recorded.', 409)
+    require(removing and removing <= {r['id'] for r in w['watchlists']},
+            'Review the lists to replace.', 409)
+    original = json.dumps(raw or w,sort_keys=True)
+    # Keep the immutable export opaque to unrelated instrument-ID migrations.
+    keys = ('watchlists','watchlist','active_watchlist','sidebar','hidden_symbols')
+    snapshot = deepcopy({k:w[k] for k in keys})
+    remapped, aliases = protect_custom(w, removing) if automatic else ({}, {})
+    export = json.dumps({**snapshot, 'replaced_ids':sorted(removing), 'version':2,
+                         'remapped':remapped, 'aliases':aliases}, sort_keys=True)
+    backup = dict(state='available',workspace=original,export=export,hash=digest([original,export]))
+    write(c,BACKUP,backup)
+    require(read(c,BACKUP)==backup,'Could not verify backup.',500)
+    replace_lists(w,defaults(),removing)
+    w['watchlist']=[]
+    w['active_watchlist']='nifty-50'
+    return backup
+
+
 def operate(service, op, *, publication=None, offline=False):
     from .nifty_delivery import SYNC
     now = datetime.now(IST)
@@ -324,20 +349,8 @@ def operate(service, op, *, publication=None, offline=False):
             require(automatic or op.confirm and preview['fingerprint']==op.fingerprint,'Review the current lists before confirming.',409)
             if action=='migrate':
                 require(not backup and preview['replace'] and not ids,'Migration already completed or not applicable.',409)
-                original = json.dumps(raw or w,sort_keys=True)
-                # Keep the immutable export opaque to unrelated instrument-ID migrations.
-                keys = ('watchlists','watchlist','active_watchlist','sidebar','hidden_symbols')
                 removing = replacement_ids(w, op.include_numbered and not automatic)
-                snapshot = deepcopy({k:w[k] for k in keys})
-                remapped, aliases = protect_custom(w, removing) if automatic else ({}, {})
-                export = json.dumps({**snapshot, 'replaced_ids':sorted(removing), 'version':2,
-                                     'remapped':remapped, 'aliases':aliases}, sort_keys=True)
-                backup = dict(state='available',workspace=original,export=export,hash=digest([original,export]))
-                write(c,BACKUP,backup)
-                require(read(c,BACKUP)==backup,'Could not verify backup.',500)
-                replace_lists(w,defaults(),removing)
-                w['watchlist']=[]
-                w['active_watchlist']='nifty-50'
+                backup = stage_default_metadata(c, raw, w, removing, automatic=automatic)
             else:
                 require(not preview['replace'],'Review and migrate the old default lists first.')
                 restored = [by_id.get(r['id'],r) for r in defaults()]

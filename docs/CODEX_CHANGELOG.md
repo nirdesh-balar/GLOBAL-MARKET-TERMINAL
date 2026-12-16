@@ -1,5 +1,9 @@
 # Codex development log
 
+## Nifty review profile
+
+Separated reversible list metadata from membership validation. Empty index lists show a pending status. The optional macOS development review uses a dedicated copy. Ordinary migration and publication checks remain strict. Native Windows validation remains pending.
+
 ## Nifty constituent delivery
 
 Added permission-gated publication validation, offline initialization, migration with rollback and update scheduling. Automatic migration preserves numbered custom lists. No production constituent snapshot or endpoint has been approved. See [delivery and release verification](NIFTY_WATCHLISTS.md).

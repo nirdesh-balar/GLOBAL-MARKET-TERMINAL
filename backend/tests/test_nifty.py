@@ -361,6 +361,27 @@ def test_delivery_unlicensed_no_network_or_replacement(lab, monkeypatch):
     assert lab.send('background')['watchlists'] == initial['watchlists']
     assert lab.db.get(BACKUP) is None and lab.db.get(CACHE) is None
 
+    # A dedicated review copy can stage all names independently of membership.
+    from app.nifty import stage_default_metadata, write
+    raw = lab.db.get('workspace')
+    w = lab.get()
+    with lab.db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        stage_default_metadata(c, raw, w, {row['id'] for row in w['watchlists']})
+        write(c, 'workspace', w)
+    review = lab.get()
+    assert [row['id'] for row in review['watchlists']] == list(NAMES)
+    assert review['active_watchlist'] == 'nifty-50' and not any(row['items'] for row in review['watchlists'])
+    assert lab.db.get(CACHE) is None
+    lab.mutate('rename', id='nifty-it', name='Technology')
+    lab.mutate('delete', id='nifty-media', confirm=True)
+    lab.send('background')
+    saved = lab.get()['watchlists']
+    assert len(saved) == 14 and all(row['id'] != 'nifty-media' for row in saved)
+    assert next(row for row in saved if row['id'] == 'nifty-it')['name'] == 'Technology'
+    lab.send('rollback', confirm=True, fingerprint=lab.send('preview')['migration']['fingerprint'])
+    assert lab.get()['watchlists'] == initial['watchlists']
+
 
 def test_offline_start_and_idempotent_recovery(tmp_path, monkeypatch):
     from app import nifty_delivery as delivery

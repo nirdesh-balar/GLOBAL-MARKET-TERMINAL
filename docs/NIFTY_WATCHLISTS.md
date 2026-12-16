@@ -2,6 +2,12 @@
 
 New profiles select Nifty 50. A release must supply a reviewed offline snapshot. This development revision has no approved distribution grant, so it retains existing lists and displays missing membership explicitly on fresh profiles. No sample members are included. Use **Watchlist options → Index memberships…** to manage the lists. To manually add stocks, create a custom list or duplicate an index. Hiding a ticker does not remove it from the index.
 
+## Reviewing list names without a feed
+
+Fresh profiles and isolated review copies can display all 15 names with Nifty 50 selected. Pending means there are no constituents to show. The application never infers membership from the name or from the exchange directory.
+
+For the macOS development owner review only, prepare a separate SQLite backup of the inactive development profile and stage the list metadata in a copy using a transaction. Keep flags, unrelated settings and the verified watchlist backup. Add `--gmt-nifty-review` to the background `--gmt-owner-review` launch to open the prepared GLOBAL MARKET TERMINAL Nifty Review directory. Omit the extra flag to return to the untouched development profile. The ordinary in-app migration still requires complete validated data.
+
 ## Automatic delivery and release verification
 
 An integrator must verify data provenance, acquisition rights, redistribution, applicable name use, full counts and effective dates independently. Source-code licensing alone is insufficient. The release policy in `backend/app/nifty_delivery.py` is disabled. It accepts no URL, grant, checksum or entitlement override from a user profile or IPC. A reviewed offline grant pins the entire file and each index source. A separately permitted feed must deliver the same normalized format over HTTPS without redirects. No public website endpoint or API key is configured.

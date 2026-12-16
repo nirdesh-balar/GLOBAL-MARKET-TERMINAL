@@ -99,6 +99,7 @@ try{
   assert.equal(fresh.active_watchlist,'nifty-50');
   assert(fresh.watchlists.every(w=>!w.items.length));
   await verifyScroll(0);
+  await expect(page.getByText('Constituent data pending',{exact:true})).toBeVisible();
   await page.getByTestId('watchlist-dropdown').click();
   const choices=page.locator('[data-testid^="watchlist-choice-"]:not([data-testid^="watchlist-choice-color:"]) > span');
   assert.deepEqual(await choices.allTextContents(),[
@@ -106,6 +107,7 @@ try{
     'Nifty FMCG','Nifty Pharma','Nifty Next 50','Nifty Private Bank','Nifty Midcap 50','Nifty Realty',
     'Nifty Healthcare','Nifty Media'
   ]);
+  await expect(page.locator('[data-testid^="watchlist-choice-nifty-"] small')).toHaveText(Array(15).fill('Pending'));
   await page.screenshot({path:'test-results/nifty-dropdown.png'});
   await page.keyboard.press('Escape');
   await button('Import authorized index CSV…').click();
