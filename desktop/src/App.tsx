@@ -198,7 +198,16 @@ export default function App(){
   const mutateWatchlist=(op:WatchlistMutation)=>changeWatchlists('/api/watchlists/mutate',op);
   const importWatchlist=(op:ImportCommit)=>changeWatchlists('/api/watchlists/import/commit',op);
   const [scheduleVersion,reschedule]=useState(0);
-  const membership=(op:IndexAction)=>{
+  const membership=async(op:IndexAction)=>{
+    // Download outside the workspace save queue. Only the atomic application of
+    // a validated publication is serialized with local edits.
+    if(health?.nifty_delivery&&(op.action==='background'||op.action==='sync')){
+      const check=await api<{failed:boolean}>('/api/watchlists/nifty','POST',{
+        action:'check',revision:0,manual:op.action==='sync'
+      });
+      if(check.failed)throw new Error('Constituent check failed. Keeping the last saved lists.');
+    }
+    if(op.action==='sync')op={action:'background'};
     if(op.action!=='preview'&&savePending.current)flushWorkspace();
     return enqueue(async()=>{
       const revision=watchlistState.current?.watchlist_revision??0;
@@ -209,7 +218,7 @@ export default function App(){
       watchlistState.current=lists;
       setWorkspace(w=>{
         if(!w||w.watchlist_revision>result.watchlist_revision)return w;
-        const replace=op.action==='migrate'||op.action==='rollback';
+        const replace=result.replaced||op.action==='migrate'||op.action==='rollback';
         const active=replace||(!w.active_watchlist.startsWith('color:')&&!lists.watchlists.some(v=>v.id===w.active_watchlist))
           ? result.active_watchlist : w.active_watchlist;
         return {...w,...lists,active_watchlist:active,
@@ -220,7 +229,7 @@ export default function App(){
       return result;
     });
   };
-  const indexWarning=useMembershipSchedule(!!workspace?.watchlists.some(x=>indexList(x.id)),membership,scheduleVersion);
+  const indexWarning=useMembershipSchedule(!!workspace&&(!!health?.nifty_delivery||workspace.watchlists.some(x=>indexList(x.id))),membership,scheduleVersion);
   const savePending=useRef<Workspace|null>(null),saveRunning=useRef(false),saveTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
   // Each immutable workspace object identifies one edit generation. Only a committed
   // generation whose write completed (or which came from the backend) can own a read.

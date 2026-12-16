@@ -267,10 +267,11 @@ def test_owner_profile_copy_replaces_numbered_lists_once_and_rolls_back(lab,tmp_
             assert response.status_code==status, response.text[:150]
             return response.json()
         before=get()
-        review=op('preview')['migration']
+        assert op('preview')['migration']['retain']==5
+        review=op('preview',include_numbered=True)['migration']
         assert [r['name'] for r in review['replace']]==[r['name'] for r in before['watchlists']]
         assert review['retain']==0
-        op('migrate',confirm=True,fingerprint=review['fingerprint'])
+        op('migrate',confirm=True,include_numbered=True,fingerprint=review['fingerprint'])
         after=get()
         assert [(r['id'],r['name']) for r in after['watchlists']]==list(NAMES.items())
         assert after['active_watchlist']=='nifty-50' and len(after['watchlists'][1]['items'])==500
@@ -320,3 +321,216 @@ def test_viewport_quotes_are_scoped_deduplicated_and_bounded(lab,monkeypatch):
     assert start([]).status_code==200
     lab.client.portal.call(complete)
     assert len(seen)==8
+
+
+# Publication tests deliberately use only an in-memory transport and synthetic
+# identities. They do not attest to distribution rights or live index coverage.
+def publication(first=0, day='2025-01-01'):
+    import hashlib
+    indices = {}
+    for i, (key, name) in enumerate(NAMES.items()):
+        count = {'nifty-50':50,'nifty-500':500}.get(key, 5+i)
+        content = csv_data(range(first, first+count))
+        indices[key] = dict(name=name, count=count, effective=day, csv=content,
+                            source='https://www.niftyindices.com/indices',
+                            sha256=hashlib.sha256(content.encode()).hexdigest())
+    return dict(version=1, date=day, indices=indices)
+
+
+def publication_bytes(doc):
+    return json.dumps(doc).encode()
+
+
+def policy(doc):
+    import hashlib
+    from datetime import date
+    from app.nifty_delivery import Grant
+    return Grant('test-scope', date.max, {k:r['source'] for k,r in doc['indices'].items()},
+                 hashlib.sha256(publication_bytes(doc)).hexdigest(),
+                 'https://www.niftyindices.com/indices')
+
+
+def test_delivery_unlicensed_no_network_or_replacement(lab, monkeypatch):
+    from app import nifty_delivery as delivery
+    async def reject(*args):
+        pytest.fail('No consent for downloads')
+    monkeypatch.setattr(delivery,'download',reject)
+    legacy_watchlists(lab.app)
+    initial = lab.get()
+    assert not lab.send('check',manual=True)['enabled']
+    assert lab.send('background')['watchlists'] == initial['watchlists']
+    assert lab.db.get(BACKUP) is None and lab.db.get(CACHE) is None
+
+
+def test_offline_start_and_idempotent_recovery(tmp_path, monkeypatch):
+    from app import nifty_delivery as delivery
+    from app import main
+    doc = publication()
+    folder = tmp_path/'resources'
+    folder.mkdir()
+    (folder/delivery.RESOURCE).write_bytes(publication_bytes(doc))
+    monkeypatch.setattr(main.sys,'_MEIPASS',str(tmp_path),raising=False)
+    monkeypatch.setattr(delivery,'APPROVED',policy(doc))
+    monkeypatch.setattr(main,'bootstrap',lambda db,resources:install(db))
+    monkeypatch.setenv('IMT_OFFLINE','1')
+    def read():
+        app = create_app(tmp_path/'profile',TOKEN)
+        with TestClient(app,headers={'Authorization':'Bearer '+TOKEN}) as client:
+            assert not app.state.nifty.bundle_error
+            return client.get('/workspace').json(),app.state.db
+    first,db = read()
+    assert first['active_watchlist']=='nifty-50'
+    assert [r['id'] for r in first['watchlists']]==list(NAMES)
+    for row in first['watchlists']:
+        assert len(row['items'])==doc['indices'][row['id']]['count']
+        assert row['items'][0]['canonical_id']=='yahoo:LAB0000.NS:NSE:equity'
+    assert first==read()[0]
+    missing = db.get('workspace')
+    missing['watchlists'][1]['items']=[]
+    db.put('workspace',missing)
+    recovered,_ = read()
+    assert recovered['watchlists']==first['watchlists']
+    assert recovered==read()[0]
+
+
+def test_published_counts_and_checksum(lab, tmp_path, monkeypatch):
+    import hashlib
+    from app import nifty_delivery as delivery
+    from app import instruments
+    from fastapi import HTTPException
+    doc = publication()
+    row = doc['indices']['nifty-50']
+    row.update(count=51,csv=csv_data(range(51)))
+    row['sha256']=hashlib.sha256(row['csv'].encode()).hexdigest()
+    grant = policy(doc)
+    monkeypatch.setattr(delivery,'APPROVED',grant)
+    monkeypatch.setattr(instruments,'bootstrap',lambda db,resources:install(db))
+    path = tmp_path/delivery.RESOURCE
+    path.write_bytes(publication_bytes(doc))
+    report = delivery.verify_resources(tmp_path)
+    assert len(report)==15 and report['nifty-50']['count']==51 and report['nifty-500']['count']==500
+    path.write_bytes(path.read_bytes()+b' ')
+    with pytest.raises(HTTPException):
+        delivery.verify_resources(tmp_path)
+
+
+@pytest.mark.parametrize('fault',['missing','wrong source','checksum','truncated','duplicate','malformed','invalid id','empty'])
+def test_atomic_publication_rejection(lab,fault):
+    import hashlib
+    from app import nifty_delivery as delivery
+    from fastapi import HTTPException
+    doc=publication()
+    grant=policy(doc)
+    lab.app.state.nifty.install(delivery.decode(publication_bytes(doc),grant))
+    previous = [lab.db.get(k) for k in ('workspace',CACHE,delivery.SYNC)]
+    bad=publication(1,'2025-02-01')
+    last=bad['indices']['nifty-media']
+    if fault=='missing':
+        del bad['indices']['nifty-it']
+    if fault=='wrong source':
+        last['source']='https://invalid.example'
+    if fault=='truncated':
+        last['count']+=1
+    if fault=='duplicate':
+        last['csv']=csv_data([1]*last['count'])
+    if fault=='empty':
+        last['csv']=''
+    if fault=='invalid id':
+        last['csv']=last['csv'].replace('LAB0002','LAB0999')
+    last['sha256']=hashlib.sha256(last['csv'].encode()).hexdigest()
+    if fault=='checksum':
+        last['sha256']='0'*64
+    with pytest.raises((ValueError,HTTPException)):
+        data=b'{' if fault=='malformed' else publication_bytes(bad)
+        lab.app.state.nifty.install(delivery.decode(data,grant))
+    assert previous==[lab.db.get(k) for k in ('workspace',CACHE,delivery.SYNC)]
+
+
+def test_online_publish_update_timeout_and_recovery(lab,monkeypatch):
+    import httpx
+    from app import nifty_delivery as delivery
+    original=delivery.download
+    service=lab.app.state.nifty
+    doc=publication()
+    service.grant=policy(doc)
+    calls=[]
+    def response(request):
+        calls.append(request.url)
+        if len(calls)==2:
+            raise httpx.ReadTimeout('test timeout')
+        return httpx.Response(200,json=doc)
+    async def fetch(grant):
+        return await original(grant, httpx.MockTransport(response))
+    monkeypatch.setattr(delivery,'download',fetch)
+    monkeypatch.delenv('IMT_OFFLINE',raising=False)
+    before=lab.app.state.history.provider.calls
+    assert not lab.send('check')['failed']
+    initial=lab.send('background')
+    assert len(initial['watchlists'][1]['items'])==500
+    assert initial['delivery']['last']
+    lab.send('check')
+    assert len(calls)==1
+    service.last_attempt=0
+    assert lab.send('check',manual=True)['failed']
+    assert lab.get()['watchlists']==initial['watchlists']
+    assert lab.send('check',manual=True)['failed'] and len(calls)==2
+    lab.mutate('rename',id='nifty-50',name='Keep name')
+    lab.mutate('delete',id='nifty-it',confirm=True)
+    lab.send('auto',id='nifty-media',enabled=False)
+    doc=publication(1,'2025-02-01')
+    service.last_attempt=0
+    assert not lab.send('check',manual=True)['failed']
+    current=lab.send('background')
+    assert current['watchlists'][0]['name']=='Keep name'
+    assert current['watchlists'][-1]==initial['watchlists'][-1]
+    assert all(r['id']!='nifty-it' for r in current['watchlists'])
+    assert current['indices'][0]['changes']['added']==['LAB0050-EQ']
+    assert current['indices'][0]['changes']['removed']==['LAB0000-EQ']
+    assert lab.app.state.history.provider.calls==before
+    assert len(calls)==3
+    assert lab.db.get(CACHE)['nifty-50']['current']['details']['INLAB0000001']['industry']=='TEST'
+
+
+def test_automatic_upgrade_keeps_custom_and_conflicting_lists(lab):
+    from app import nifty_delivery as delivery
+    legacy_watchlists(lab.app)
+    for name in ['Nifty 1','Nifty 50','Nifty 50 (custom 1)','Independent']:
+        lab.mutate('create',name=name)
+    before=lab.get()
+    original=before['watchlists'][-4:]
+    doc=publication()
+    batches=delivery.decode(publication_bytes(doc),policy(doc))
+    service=lab.app.state.nifty
+    service.install(batches)
+    after=lab.get()
+    assert [r['id'] for r in after['watchlists'][:15]]==list(NAMES)
+    assert after['active_watchlist']=='nifty-50'
+    custom=after['watchlists'][-4:]
+    assert [r['id'] for r in custom]==[r['id'] for r in original]
+    assert [r['name'] for r in custom]==['Nifty 1','Nifty 50 (custom 2)','Nifty 50 (custom 1)','Independent']
+    assert after['panes']==before['panes']
+    assert json.loads(lab.db.get(BACKUP)['export'])['version']==2
+    service.install(batches)
+    assert lab.get()==after
+    lab.send('rollback',confirm=True,fingerprint=lab.send('preview')['migration']['fingerprint'])
+    assert lab.get()['watchlists']==before['watchlists']
+    service.install(batches)
+    assert lab.get()['watchlists']==before['watchlists']
+
+
+def test_automatic_upgrade_rollback_on_error(lab,monkeypatch):
+    from app import nifty, nifty_delivery as delivery
+    legacy_watchlists(lab.app)
+    before=lab.db.get('workspace')
+    doc=publication()
+    batches=delivery.decode(publication_bytes(doc),policy(doc))
+    real=nifty.write
+    def fail(c,key,value):
+        real(c,key,value)
+        if key==CACHE:
+            raise RuntimeError('fixture failure after workspace write')
+    monkeypatch.setattr(nifty,'write',fail)
+    with pytest.raises(RuntimeError):
+        lab.app.state.nifty.install(batches)
+    assert lab.db.get('workspace')==before
+    assert all(lab.db.get(k) is None for k in [BACKUP,CACHE,delivery.SYNC])

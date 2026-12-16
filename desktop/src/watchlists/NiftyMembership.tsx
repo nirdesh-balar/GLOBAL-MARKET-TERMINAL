@@ -5,18 +5,18 @@ import type {WatchlistResult} from './types';
 import {scheduleMembership} from './membershipSchedule';
 import './nifty.css';
 
-type Publication={source?:string;effective?:string;count?:number};
+type Publication={effective_known?:boolean;source?:string;effective?:string;count?:number};
 type IndexInfo={id:string;name:string;fixed:number|null;auto:boolean;updated:string|null;
   current:Publication;pending:Publication;changes?:{added:string[];removed:string[];renamed:{before:string;after:string;name:string}[]}};
-export type IndexStatus={indices:IndexInfo[];backup?:'available'|'restored';migration:{
-  replace:{name:string;count:number}[];retain:number;fingerprint:string}};
-export type IndexAction={action:'import'|'refresh'|'auto'|'background'|'restore'|'preview'|'migrate'|'rollback';
+export type IndexStatus={replaced?:boolean;delivery:{enabled:boolean;hours:number;last?:string;date?:string;failed:boolean;bundle_error:boolean};indices:IndexInfo[];backup?:'available'|'restored';migration:{
+  numbered:boolean;replace:{name:string;count:number}[];retain:number;fingerprint:string}};
+export type IndexAction={include_numbered?:boolean;action:'sync'|'import'|'refresh'|'auto'|'background'|'restore'|'preview'|'migrate'|'rollback';
   id?:string;enabled?:boolean;source?:string;effective?:string;count?:number;confirm_reduction?:boolean;content?:string;confirm?:boolean;fingerprint?:string};
 export type IndexResult=WatchlistResult & IndexStatus & {watchlist:Workspace['watchlist']};
 export type IndexRequest=(op:IndexAction)=>Promise<IndexStatus>;
 export const indexList=(id:string)=>id.startsWith('nifty-');
 
-// Only consult the owner's locally authorized reference cache. No remote fallback.
+// Licensed delivery and the optional local reference cache share a single schedule.
 export function useMembershipSchedule(active:boolean,request:IndexRequest,scheduleVersion:number) {
   const latest=useRef(request);
   latest.current=request;
@@ -32,11 +32,19 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
   workspace:Workspace;request:IndexRequest;onClose:()=>void;warning:string;
 }){
   const [info,setInfo]=useState<IndexStatus>();
+  const [online,setOnline]=useState(navigator.onLine);
+  useEffect(()=>{
+    const update=()=>setOnline(navigator.onLine);
+    window.addEventListener('online',update);
+    window.addEventListener('offline',update);
+    return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+  },[]);
   const [id,setId]=useState(indexList(workspace.active_watchlist)?workspace.active_watchlist:'nifty-50');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
   const [source,setSource]=useState(''),[effective,setEffective]=useState(''),[count,setCount]=useState('');
   const [file,setFile]=useState<{name:string;content:string}>(),[authorized,setAuthorized]=useState(false);
   const [reduction,setReduction]=useState(false);
+  const [numbered,setNumbered]=useState(false);
   const [confirm,setConfirm]=useState<'restore'|'migrate'|'rollback'>();
   const index=info?.indices.find(x=>x.id===id);
   const linked=workspace.watchlists.find(x=>x.id===id);
@@ -47,8 +55,9 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
     setBusy(true);setNote('');setError('');
     try{
       const value=await request(op);
-      setInfo(value);setConfirm(undefined);
+      setInfo(value);setConfirm(undefined);if(!op.include_numbered)setNumbered(false);
       if(op.action==='import'){setFile(undefined);setAuthorized(false);setNote('Complete file validated and stored locally.');}
+      if(op.action==='sync')setNote('Checked for constituent updates.');
       if(op.action==='refresh')setNote('Checked the local reference cache.');
       if(op.action==='migrate')setNote('Replaced the confirmed lists. Verified backup retained in this profile.');
       if(op.action==='rollback')setNote('Previous watchlists restored.');
@@ -69,14 +78,20 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
   const complete=info?.indices.filter(x=>x.current.count).length??0;
   return <WatchlistDialog title="Index memberships" onClose={()=>{if(!busy)onClose();}}>
     <div className="watchlist-dialog-body nifty-membership">
-      <p>Local reference data · {complete}/15 current files. Automatic downloads are disabled.</p>
+      <p>{complete}/15 cached · {info?.delivery.enabled
+        ? !online?'Offline · saved lists retained':info.delivery.failed?'Sync unavailable · saved lists retained':'Automatic constituent updates enabled'
+        :'Automatic downloads disabled · no authorized feed'}</p>
+      {info?.delivery.bundle_error&&<p role="alert">Offline dataset unavailable or invalid. Saved lists retained.</p>}
+      {info?.delivery.date&&<div>Dataset · {info.delivery.date} · Last online sync · {info.delivery.last?new Date(info.delivery.last).toLocaleString():'Never'}</div>}
+      {info?.delivery.enabled&&<button disabled={busy} onClick={()=>void act({action:'sync'})}>Refresh Constituents</button>}
+      {legacy&&!complete&&<p>Previous lists preserved. Replacement needs a complete authorized dataset for all 15 indices.</p>}
       {warning&&<p>{warning}</p>}
       {index&&info&&<>
         <label>Index<select aria-label="Reference index" value={id} disabled={busy} onChange={e=>{
           setId(e.target.value);setFile(undefined);setAuthorized(false);setCount('');setEffective('');setSource('');setConfirm(undefined);setNote('');setError('');
         }}>{info.indices.map(i=><option key={i.id} value={i.id}>{i.name} · {i.current.count??'No data'}</option>)}</select></label>
         <strong>{linked?.name??'Not in watchlists'} · {linked?.items.length??0} stocks</strong>
-        <div>{index.current.source??'Awaiting an authorized CSV'} {index.current.effective&&' · effective '+index.current.effective+' IST'}</div>
+        <div>{index.current.source??'No authorized membership available'} {index.current.effective&&(index.current.effective_known===false?' · as of ':' · effective ')+index.current.effective+' IST'}</div>
         <div>Last synchronized · {index.updated?new Date(index.updated).toLocaleString():'Never'}</div>
         {index.pending.effective&&<div>Scheduled · {index.pending.count} stocks on {index.pending.effective} IST</div>}
         {linked&&<div className="nifty-actions">
@@ -99,6 +114,9 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
           <button className="primary-button" disabled={(reduced&&!reduction)||!authorized||!file||!source.trim()||!effective||!(index.fixed??Number(count))}
             onClick={()=>void act({action:'import',id,content:file?.content,confirm_reduction:reduction,effective,source,count:index.fixed??Number(count),confirm:true})}>Validate and import</button>
         </fieldset>
+        {legacy&&info.migration.numbered&&!info.backup&&<label><input type="checkbox" checked={numbered} disabled={busy}
+          onChange={e=>{const checked=e.target.checked;setNumbered(checked);void act({action:'preview',include_numbered:checked});}}/>
+          Also replace my custom lists named Nifty 1 through Nifty 5</label>}
         <div className="nifty-actions">
           {legacy&&!info.backup&&<button disabled={busy||complete!==15} onClick={()=>setConfirm('migrate')}>Replace legacy defaults…</button>}
           {!legacy&&<button disabled={busy} onClick={()=>setConfirm('restore')}>Restore Default Watchlists</button>}
@@ -108,7 +126,7 @@ export function NiftyMembership({workspace,request,onClose,warning}:{
           {confirm==='migrate'?<p>Back up and export the following lists before replacing {info.migration.replace.map(x=>x.name+' ('+x.count+')').join(', ')} with 15 index lists. Keep {info.migration.retain} custom lists.</p>
             :<p>{confirm==='rollback'?'Restore all replaced lists, including any numbered Nifty lists, from the verified backup?':'Restore missing defaults? Lists without an effective file will be empty.'} Custom lists are preserved.</p>}
           <button disabled={busy} onClick={()=>setConfirm(undefined)}>Cancel</button>
-          <button disabled={busy} onClick={()=>void act({action:confirm,confirm:true,fingerprint:info.migration.fingerprint})}>Confirm {confirm}</button>
+          <button disabled={busy} onClick={()=>void act({action:confirm,confirm:true,include_numbered:confirm==='migrate'&&numbered,fingerprint:info.migration.fingerprint})}>Confirm {confirm}</button>
         </section>}
       </>}
       {error&&<p role="alert">{error}</p>}{note&&<p role="status">{note}</p>}

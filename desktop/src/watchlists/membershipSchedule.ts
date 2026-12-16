@@ -1,8 +1,8 @@
-// A single timer owns each schedule. Every check reads the local reference cache.
+// Use a single timer for a licensed feed and local effective dates.
 type LocalIndex={auto:boolean;pending:{effective?:string}};
 type Clock=Pick<Window,'setTimeout'|'clearTimeout'|'addEventListener'|'removeEventListener'>;
 export function scheduleMembership(
-  read:()=>Promise<{indices:LocalIndex[]}>, warn:(message:string)=>void, clock:Clock=window, now=Date.now
+  read:()=>Promise<{indices:LocalIndex[];delivery?:{hours:number}}>, warn:(message:string)=>void, clock:Clock=window, now=Date.now
 ){
   let disposed=false, busy=false, due=0, failures=0, timer:number|undefined;
   const check=async()=>{
@@ -11,14 +11,14 @@ export function scheduleMembership(
     if(remaining>0){timer=clock.setTimeout(check,remaining);return;}
     busy=true;
     try{
-      const {indices}=await read();
+      const {indices,delivery}=await read();
       if(disposed)return;
       failures=0;
       warn('');
       const time=now();
       const upcoming=indices.filter(x=>x.auto&&x.pending.effective)
         .map(x=>Date.parse(x.pending.effective+'T00:00:00+05:30')).filter(t=>t>time);
-      due=Math.min(time+86400000,...upcoming);
+      due=Math.min(time+(delivery?.hours??24)*3600000,...upcoming);
     }catch{
       if(disposed)return;
       warn('Index refresh paused. Last saved lists retained. Check the NSE directory.');

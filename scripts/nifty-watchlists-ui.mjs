@@ -109,6 +109,8 @@ try{
   await page.screenshot({path:'test-results/nifty-dropdown.png'});
   await page.keyboard.press('Escape');
   await button('Import authorized index CSV…').click();
+  await expect(page.getByText(/0\/15 cached · Automatic downloads disabled/)).toBeVisible();
+  await expect(button('Refresh Constituents')).toHaveCount(0);
   await label('Reference index').selectOption('nifty-500');
   await label('Source').fill('Fictional fixture');
   await label('Effective date (IST)').fill('2025-01-01');

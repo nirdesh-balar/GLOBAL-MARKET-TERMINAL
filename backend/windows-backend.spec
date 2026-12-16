@@ -7,10 +7,16 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 import os
 from pathlib import Path
 
+import subprocess
+import sys
+
+subprocess.run([sys.executable, '-m', 'backend.app.nifty_delivery'], check=True)
+
 block_cipher = None
 
 # Collect all data and submodules for dynamic/packaged dependencies
 datas = [
+    (os.path.abspath('backend/resources/nifty-membership.v1.json'), 'resources'),
     (os.path.abspath('backend/resources/index-verification.json'), 'resources'),
     (os.path.abspath('backend/resources/EQUITY_L.csv'), 'resources'),
     (os.path.abspath('backend/resources/SME_EQUITY_L.csv'), 'resources'),

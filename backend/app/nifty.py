@@ -1,4 +1,4 @@
-"""Owner-supplied reference files only. No network, market snapshots or price calls."""
+"""Transactional index metadata. No quote or price requests."""
 from copy import deepcopy
 import csv
 import hashlib
@@ -49,7 +49,7 @@ def write(c, key, value):
 
 class Operation(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
-    action: Literal['import', 'auto', 'refresh', 'background', 'restore', 'preview', 'migrate', 'rollback']
+    action: Literal['import', 'auto', 'refresh', 'background', 'check', 'restore', 'preview', 'migrate', 'rollback']
     revision: int = Field(ge=0)
     id: str = Field(default='', max_length=80)
     content: str = Field(default='', max_length=1_000_000)
@@ -58,12 +58,14 @@ class Operation(BaseModel):
     source: str = Field(default='', max_length=120)
     effective: str = Field(default='', max_length=10)
     confirm: bool = False
+    manual: bool = False
+    include_numbered: bool = False
     enabled: bool | None = None
     fingerprint: str = Field(default='', max_length=64)
 
 
-def parse(op):
-    require(op.confirm and op.count > 0 and op.count == FIXED.get(op.id, op.count),
+def parse(op, *, publication=False):
+    require(op.confirm and op.count > 0 and (publication or op.count == FIXED.get(op.id, op.count)),
             'Confirm the licensed source and independently published full count.')
     require(re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', op.effective), 'Use the effective date YYYY-MM-DD.')
     try:
@@ -80,6 +82,7 @@ def parse(op):
                 'Require unique Symbol, Series and ISIN Code columns.')
         rows = {}
         symbols = set()
+        details = {}
         for values in reader:
             require(len(values) == len(headers) and len(rows) < op.count, 'Malformed or extra constituent row.')
             row = dict(zip(headers, (v.strip().upper() for v in values)))
@@ -90,12 +93,19 @@ def parse(op):
                     and isin not in rows and symbol not in symbols, 'Invalid, duplicate or conflicting constituent.')
             if 'yahoo symbol' in headers:
                 require(row['yahoo symbol'] == symbol + '.NS', 'Inconsistent Yahoo ticker.')
+            if publication:
+                company = row.get('company name', row.get('name of company', ''))
+                industry = row.get('industry', row.get('sector', ''))
+                require(0 < len(company) <= 160 and len(industry) <= 160 and
+                        all(ch.isprintable() for ch in company+industry), 'Invalid company metadata.')
+                details[isin] = dict(company=company, industry=industry)
             symbols.add(symbol)
             rows[isin] = symbol
         require(len(rows) == op.count, 'Incomplete membership. The published count must match the entire file.')
     except (csv.Error, StopIteration):
         raise HTTPException(422, 'Malformed constituent CSV.')
     return dict(source=op.source.strip(), effective=op.effective, symbols=rows,
+                **({'details':details} if publication else {}),
                 hash=hashlib.sha256(op.content.encode()).hexdigest(), count=op.count)
 
 
@@ -155,26 +165,27 @@ def apply_one(row, meta, lookup, registry, today, stamp):
 def describe(cache):
     return [dict(id=k, name=name, fixed=FIXED.get(k), auto=cache.get(k,{}).get('auto',True),
                  updated=cache.get(k,{}).get('updated'), changes=cache.get(k,{}).get('changes'),
-                 **{state:{a:b for a,b in cache.get(k,{}).get(state,{}).items() if a!='symbols'}
+                 **{state:{a:b for a,b in cache.get(k,{}).get(state,{}).items() if a not in ('symbols','details','url')}
                     for state in ('current','pending')}) for k,name in NAMES.items()]
 
 
-def replacement_ids(w):
+def replacement_ids(w, include_numbered=False):
     # Only the confirmed legacy migration includes these five manually named
     # lists. A fresh profile may use those same names for unrelated custom lists.
     legacy = {r['id'] for r in w['watchlists']} & dict(MARKETS).keys()
-    if legacy and not any(r['id'] in NAMES for r in w['watchlists']):
+    if include_numbered and legacy and not any(r['id'] in NAMES for r in w['watchlists']):
         legacy.update(r['id'] for r in w['watchlists'] if re.fullmatch(r'Nifty [1-5]', r['name']))
     return legacy
 
 
-def catalog_preview(w, cache):
-    removing = replacement_ids(w)
+def catalog_preview(w, cache, include_numbered=False):
+    removing = replacement_ids(w, include_numbered)
     legacy = [r for r in w['watchlists'] if r['id'] in removing]
     stable = {k:{field:meta.get(field) for field in ('current','pending','auto')} for k,meta in cache.items()}
     return dict(replace=[dict(name=r['name'],count=len(r['items'])) for r in legacy],
+                numbered=bool(replacement_ids(w, True) - replacement_ids(w)),
                 retain=sum(r['id'] not in removing and r['id'] not in NAMES for r in w['watchlists']),
-                fingerprint=digest([w['watchlists'],w['hidden_symbols'],w['sidebar']['groups'],stable]))
+                fingerprint=digest([sorted(removing),w['watchlists'],w['hidden_symbols'],w['sidebar']['groups'],stable]))
 
 
 def replace_lists(w, replacements, removing):
@@ -188,7 +199,55 @@ def replace_lists(w, replacements, removing):
         w['sidebar']['groups'].pop(key,None)
 
 
-def operate(service, op):
+def stage_publication(cache, publication, lookup, registry, today):
+    require(set(publication) == set(NAMES), 'Incomplete publication.')
+    for k, batch in publication.items():
+        resolve(batch, lookup, registry, importing=True)
+        meta = cache.setdefault(k, {})
+        previous = meta.get('current')
+        require(batch['effective'] <= today, 'Publication not yet effective.')
+        if previous:
+            require(batch['effective'] >= previous['effective'], 'Outdated publication.')
+            require(batch['effective'] != previous['effective'] or batch['symbols'] == previous['symbols'],
+                    'Conflicting publication for the same date.')
+        pending = meta.get('pending')
+        if pending and pending['effective'] <= batch['effective']:
+            require(pending['effective'] < batch['effective'] or pending['symbols'] == batch['symbols'],
+                    'Conflicting scheduled membership.')
+            del meta['pending']
+        meta['current'] = batch
+
+
+def protect_custom(w, removing):
+    # Preserve editable favourites as an ordinary, independent list on upgrade.
+    remapped = {}
+    aliases = {}
+    names = {v.casefold() for v in NAMES.values()}
+    occupied = names | {r['name'].strip().casefold() for r in w['watchlists']}
+    for row in w['watchlists']:
+        key = row['id']
+        if key == 'favourites' and row['items']:
+            new_id = 'personal-' + digest(row)[:24]
+            require(not any(r['id'] == new_id for r in w['watchlists']), 'Conflicting personal list ID.')
+            row.update(id=new_id, market=None)
+            remapped[new_id] = key
+            for data in (w['sidebar']['groups'], w['hidden_symbols']):
+                if key in data:
+                    data[new_id] = data.pop(key)
+        if row['id'] not in removing and row['name'].strip().casefold() in names:
+            base = row['name']
+            for i in range(1, 42):
+                alias = f'{base[:48]} (custom {i})'
+                if alias.casefold() not in occupied:
+                    aliases[row['id']] = [base, alias]
+                    row['name'] = alias
+                    occupied.add(alias.casefold())
+                    break
+    return remapped, aliases
+
+
+def operate(service, op, *, publication=None, offline=False):
+    from .nifty_delivery import SYNC
     now = datetime.now(IST)
     today, stamp = now.date().isoformat(), now.isoformat(timespec='seconds')
     action, target = op.action, op.id
@@ -202,7 +261,7 @@ def operate(service, op):
         w = normalize_for_write(deepcopy(raw),service.restore)
         cache = read(c,CACHE)
         backup = read(c,BACKUP)
-        preview = catalog_preview(w,cache)
+        preview = catalog_preview(w,cache,op.include_numbered and not publication)
         if action=='preview':
             # A legacy profile may have staged future publications before migration.
             for meta in cache.values():
@@ -212,6 +271,30 @@ def operate(service, op):
         by_id = {r['id']:r for r in w['watchlists']}
         ids = set(by_id) & NAMES.keys()
         lookup = None
+        automatic = False
+        if publication is not None:
+            if backup.get('state') == 'restored':
+                return dict(indices=describe(cache), migration=preview, backup='restored',
+                            watchlist_revision=op.revision)
+            state = read(c, SYNC)
+            batch = publication['nifty-50']
+            require(batch['published'] >= state.get('date',''), 'Older publication rejected.')
+            # A pinned offline bundle must never replace a later online snapshot.
+            if offline and batch['published'] == state.get('date') and state.get('last'):
+                return None
+            lookup = directory(c)
+            stage_publication(cache, publication, lookup, service.registry, today)
+            if preview['replace']:
+                action = 'migrate'
+                automatic = True
+            elif not ids and not raw:
+                raise HTTPException(422, 'No default watchlists available.')
+            if offline and state.get('checksum') == batch['publication'] and all(
+                    by_id[k]['items'] or not cache[k].get('auto',True) for k in ids):
+                return None
+            write(c, SYNC, dict(version=1, date=batch['published'], checksum=batch['publication'],
+                                last=state.get('last') if offline else stamp,
+                                checked=state.get('checked',0) if offline else now.timestamp()))
         if action=='import':
             lookup = directory(c)
             resolve(batch,lookup,service.registry,importing=True)
@@ -238,14 +321,17 @@ def operate(service, op):
         elif action=='refresh':
             require(target in ids and any(cache.get(target,{}).get(x) for x in ('current','pending')), 'Import an authorized full CSV first.')
         elif action in ('restore','migrate'):
-            require(op.confirm and preview['fingerprint']==op.fingerprint,'Review the current lists before confirming.',409)
+            require(automatic or op.confirm and preview['fingerprint']==op.fingerprint,'Review the current lists before confirming.',409)
             if action=='migrate':
                 require(not backup and preview['replace'] and not ids,'Migration already completed or not applicable.',409)
                 original = json.dumps(raw or w,sort_keys=True)
                 # Keep the immutable export opaque to unrelated instrument-ID migrations.
                 keys = ('watchlists','watchlist','active_watchlist','sidebar','hidden_symbols')
-                removing = replacement_ids(w)
-                export = json.dumps({**{k:w[k] for k in keys}, 'replaced_ids':sorted(removing)}, sort_keys=True)
+                removing = replacement_ids(w, op.include_numbered and not automatic)
+                snapshot = deepcopy({k:w[k] for k in keys})
+                remapped, aliases = protect_custom(w, removing) if automatic else ({}, {})
+                export = json.dumps({**snapshot, 'replaced_ids':sorted(removing), 'version':2,
+                                     'remapped':remapped, 'aliases':aliases}, sort_keys=True)
                 backup = dict(state='available',workspace=original,export=export,hash=digest([original,export]))
                 write(c,BACKUP,backup)
                 require(read(c,BACKUP)==backup,'Could not verify backup.',500)
@@ -269,7 +355,25 @@ def operate(service, op):
             removed = set(saved.get('replaced_ids', dict(MARKETS)))
             old = [r for r in saved['watchlists'] if r['id'] in removed]
             require(not removed.intersection(by_id.keys() - ids), 'Resolve conflicting list identities first.')
-            replace_lists(w,old,set(NAMES))
+            for row in w['watchlists']:
+                alias = saved.get('aliases',{}).get(row['id'])
+                if alias and row['name'] == alias[1] and not any(
+                        r['name'].casefold() == alias[0].casefold() for r in w['watchlists']
+                        if r['id'] not in NAMES):
+                    row['name'] = alias[0]
+            # Fold an untouched migrated favourites copy back into the original.
+            # Preserve later user edits by keeping a changed copy independently.
+            discard = set(NAMES)
+            for new_id, original_id in saved.get('remapped',{}).items():
+                original_row = next(r for r in old if r['id']==original_id)
+                copy = by_id.get(new_id)
+                if copy and copy['items']==original_row['items'] and copy['name']==original_row['name'] and (
+                    w['hidden_symbols'].get(new_id)==saved['hidden_symbols'].get(original_id)
+                    and w['sidebar']['groups'].get(new_id)==saved['sidebar']['groups'].get(original_id)):
+                    discard.add(new_id)
+                elif copy and copy['name']==original_row['name']:
+                    copy['name'] = copy['name'][:51] + ' (retained)'
+            replace_lists(w,old,discard)
             order = {row['id']: i for i, row in enumerate(saved['watchlists'])}
             w['watchlists'].sort(key=lambda row: order.get(row['id'], len(order)))
             for r in old:
@@ -307,7 +411,7 @@ def operate(service, op):
             c.execute('INSERT OR REPLACE INTO watchlists VALUES(?,?)',('Favourites',json.dumps(new['watchlist'])))
         if cache:
             write(c,CACHE,cache)
-        return dict(watchlist=new['watchlist'],watchlists=new['watchlists'], active_watchlist=new['active_watchlist'],
+        return dict(_replaced=automatic,watchlist=new['watchlist'],watchlists=new['watchlists'], active_watchlist=new['active_watchlist'],
                     watchlist_revision=new['watchlist_revision'],groups=new['sidebar']['groups'],
                     hidden_symbols=new['hidden_symbols'],summary=dict(action=action),
                     indices=describe(cache),backup=backup.get('state'),migration=catalog_preview(new,cache))
@@ -317,6 +421,24 @@ def routes(service):
     router=APIRouter()
 
     @router.post('/api/watchlists/nifty')
-    def update(op: Operation):
-        return operate(service,op)
+    async def update(op: Operation):
+        import asyncio
+        if op.action == 'check':
+            return await service.delivery.fetch(op.manual)
+        return await asyncio.to_thread(commit, op)
+
+    def commit(op):
+        delivery = service.delivery
+        pending = delivery.pending if op.action == 'background' else None
+        try:
+            result = operate(service, op, publication=pending)
+        except HTTPException as exc:
+            if pending is not None and pending is delivery.pending and exc.status_code != 409:
+                delivery.failed = True
+                delivery.pending = None
+            raise
+        if pending is not None and pending is delivery.pending:
+            delivery.pending = None
+        replaced = result.pop('_replaced', False)
+        return dict(result, delivery=delivery.status(), replaced=replaced)
     return router

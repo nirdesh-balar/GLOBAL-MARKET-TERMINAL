@@ -1,5 +1,9 @@
 # Codex development log
 
+## Nifty constituent delivery
+
+Added permission-gated publication validation, offline initialization, migration with rollback and update scheduling. Automatic migration preserves numbered custom lists. No production constituent snapshot or endpoint has been approved. See [delivery and release verification](NIFTY_WATCHLISTS.md).
+
 ## Continuous Watchlists
 
 Replaced sidebar pages with a virtual list and bounded visible-row quotes. Updated the reversible replacement preview and backup to include legacy Nifty 1 through Nifty 5. Scanner batches and Grid limits are unchanged.
