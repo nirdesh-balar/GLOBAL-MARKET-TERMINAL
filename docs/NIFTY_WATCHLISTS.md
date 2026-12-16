@@ -22,10 +22,14 @@ The default check interval is 24 hours. The scheduler also handles stale reconne
 
 1. Load the complete official NSE mainboard and SME directories in Settings. These identify instruments and do not establish index membership.
 2. Select the reference index. Check the file's publisher, effective date and independently published constituent count. Use only a complete file you have permission to use. The application cannot establish licensing rights or detect an incorrect selection from an unlabeled file.
-3. Supply a short source label, effective date in India and count. Choose a UTF-8 CSV up to 1 MB with unique **Symbol**, **Series** and **ISIN Code** headers. Optional **Index**, **Exchange** and **Yahoo Symbol** columns must agree. The file must identify distinct NSE Mainboard EQ constituents with one match per ISIN. Yahoo mappings are checked against directory metadata. Live quote availability is a separate check.
+3. Supply a short source label, effective date in India and count. Choose a UTF-8 CSV up to 1 MB with unique **Symbol**, **Series** and **ISIN Code** headers. Optional **Index**, **Exchange** and **Yahoo Symbol** columns must agree. The file must identify distinct securities with one verified match per ISIN. Mainboard EQ and the verified STLTECH BE mapping require a matching current directory row. BAGMANE, BIRET and EMBASSY are REIT units in RR. Their Yahoo tickers include the -RR.NS suffix. The application checks these supplemental identities separately because EQUITY_L omits REIT units. It rejects conflicts and unsupported series for the entire import. Live quote availability is a separate check.
 4. Confirm authorization and select **Validate and import**. A decrease in a variable count requires additional confirmation. A conflict, incomplete file or unresolved row leaves the prior snapshot intact. A different composition cannot overwrite the same effective date.
 
 The local cache supports one future file per index. Auto-sync rechecks local data at startup, at least daily, when a scheduled publication becomes effective, and on a stale reconnect. Failed checks back off from one minute to one hour. **Refresh Now** checks local data even with auto-sync disabled. Local imports work independently of the disabled remote feed.
+
+## Security reference verification
+
+The 16 December 2026 [NSE security master](https://nsearchives.nseindia.com/content/cm/NSE_CM_security_16122026.csv.gz) identifies the eligible normal-market series by ISIN, symbol and ElgbltyNrmlMkt. The file includes inactive series for the same ISIN. Check [NSE series definitions](https://www.nseindia.com/market-data/legend-of-series) separately from Yahoo routing. Yahoo uses its equity interface for these REIT units. Before a publication or release, revalidate the dated mappings and provider identities. A changed series requires review. These mappings provide no index membership or data license.
 
 ## Recovery
 

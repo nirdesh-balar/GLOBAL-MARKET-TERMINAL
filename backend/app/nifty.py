@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
-from .instruments import SOURCES
+from .instruments import SOURCES, REIT_UNITS, reit_conflict, reit_unit
 from .markets import MARKETS, canonical, entry
 from .models import SymbolEntry, Workspace
 from .watchlists import load, normalize_for_write
@@ -64,6 +64,16 @@ class Operation(BaseModel):
     fingerprint: str = Field(default='', max_length=64)
 
 
+def ticker_for(isin, symbol, series):
+    if series == 'RR' and isin in REIT_UNITS and REIT_UNITS[isin][0] == symbol:
+        return symbol + '-RR.NS'
+    if series == 'BE' and (isin, symbol) == ('INE089C01029', 'STLTECH'):
+        return symbol + '.NS'
+    require(series == 'EQ' and isin not in REIT_UNITS and
+            all(symbol != name for name, _ in REIT_UNITS.values()), 'Unsupported NSE security or series.')
+    return symbol + '.NS'
+
+
 def parse(op, *, publication=False):
     require(op.confirm and op.count > 0 and (publication or op.count == FIXED.get(op.id, op.count)),
             'Confirm the licensed source and independently published full count.')
@@ -82,17 +92,21 @@ def parse(op, *, publication=False):
                 'Require unique Symbol, Series and ISIN Code columns.')
         rows = {}
         symbols = set()
+        non_eq = {}
         details = {}
         for values in reader:
             require(len(values) == len(headers) and len(rows) < op.count, 'Malformed or extra constituent row.')
             row = dict(zip(headers, (v.strip().upper() for v in values)))
             isin, symbol = row['isin'], row['symbol']
             require(re.fullmatch('IN[A-Z0-9]{10}', isin) and re.fullmatch('[A-Z0-9&_.-]{1,50}', symbol)
-                    and row['series'] == 'EQ' and row.get('exchange','NSE') == 'NSE'
+                    and row.get('exchange','NSE') == 'NSE'
                     and row.get('index',NAMES[op.id].upper()) == NAMES[op.id].upper()
                     and isin not in rows and symbol not in symbols, 'Invalid, duplicate or conflicting constituent.')
+            ticker = ticker_for(isin, symbol, row['series'])
+            if row['series'] != 'EQ':
+                non_eq[isin] = row['series']
             if 'yahoo symbol' in headers:
-                require(row['yahoo symbol'] == symbol + '.NS', 'Inconsistent Yahoo ticker.')
+                require(row['yahoo symbol'] == ticker, 'Inconsistent Yahoo ticker.')
             if publication:
                 company = row.get('company name', row.get('name of company', ''))
                 industry = row.get('industry', row.get('sector', ''))
@@ -105,6 +119,7 @@ def parse(op, *, publication=False):
     except (csv.Error, StopIteration):
         raise HTTPException(422, 'Malformed constituent CSV.')
     return dict(source=op.source.strip(), effective=op.effective, symbols=rows,
+                **({'non_eq':non_eq} if non_eq else {}),
                 **({'details':details} if publication else {}),
                 hash=hashlib.sha256(op.content.encode()).hexdigest(), count=op.count)
 
@@ -116,8 +131,13 @@ def directory(c):
                 'SELECT COUNT(*) FROM securities').fetchone()[0],
             'Load the complete official NSE directory in Settings first.')
     result = {}
-    for row in c.execute("SELECT * FROM securities WHERE board='MAINBOARD' AND series='EQ'"):
+    for row in c.execute("SELECT * FROM securities WHERE board='MAINBOARD' AND series IN ('EQ','BE')"):
         result.setdefault(row['isin'], []).append(dict(row))
+    # EQUITY_L excludes REIT units. Never override a conflicting directory row.
+    for isin in REIT_UNITS:
+        unit = reit_unit(isin)
+        if not reit_conflict(c, unit):
+            result[isin] = [unit]
     return result
 
 
@@ -129,8 +149,11 @@ def resolve(batch, lookup, registry, *, importing=False):
         require(len(matches) == 1, 'Missing or ambiguous NSE ISIN. Refresh the official directory first.')
         raw = matches[0]
         require(not importing or raw['base_symbol'] == symbol, 'Symbol and NSE ISIN do not match.')
+        # Old profiles contained only EQ. Never reinterpret an old row as RR/BE.
+        series = batch.get('non_eq', {}).get(isin, 'EQ')
+        require(raw['series'] == series, 'NSE trading series mismatch. Verify the complete publication.')
+        ticker = ticker_for(isin, raw['base_symbol'], series)
         security = registry.equity(raw)
-        ticker = raw['base_symbol'] + '.NS'
         require(raw['yahoo_symbol'] == ticker and security['provider'] == 'yahoo'
                 and security['exchange'] == 'NSE' and security['kind'] == 'equity'
                 and security['canonical_id'] == canonical(ticker,'NSE','equity'),
@@ -165,7 +188,7 @@ def apply_one(row, meta, lookup, registry, today, stamp):
 def describe(cache):
     return [dict(id=k, name=name, fixed=FIXED.get(k), auto=cache.get(k,{}).get('auto',True),
                  updated=cache.get(k,{}).get('updated'), changes=cache.get(k,{}).get('changes'),
-                 **{state:{a:b for a,b in cache.get(k,{}).get(state,{}).items() if a not in ('symbols','details','url')}
+                 **{state:{a:b for a,b in cache.get(k,{}).get(state,{}).items() if a not in ('symbols','non_eq','details','url')}
                     for state in ('current','pending')}) for k,name in NAMES.items()]
 
 

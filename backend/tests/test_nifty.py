@@ -43,6 +43,71 @@ def lab(tmp_path):
         yield SimpleNamespace(**locals())
 
 
+def test_verified_rr_and_be_roundtrip_and_atomic_rejection(lab, tmp_path):
+    from app.instruments import parse_directory
+    from app.nifty import Operation, parse, directory, resolve
+    from app.market_router import MarketDataRouter
+
+    rows = [
+        ('BAGMANE', 'RR', 'INE2OVN25015', 'BAGMANE-RR.NS'),
+        ('BIRET', 'RR', 'INE0FDU25010', 'BIRET-RR.NS'),
+        ('EMBASSY', 'RR', 'INE041025011', 'EMBASSY-RR.NS'),
+        ('STLTECH', 'BE', 'INE089C01029', 'STLTECH.NS'),
+        ('MOTHERSON', 'EQ', 'INE775A01035', 'MOTHERSON.NS'),
+        ('MSUMI', 'EQ', 'INE0FS801015', 'MSUMI.NS'),
+    ]
+    # Isolated test list, not an assertion of index membership.
+    data = 'Symbol,Series,ISIN Code,Yahoo Symbol\n' + ''.join(','.join(r)+'\n' for r in rows)
+    raw = 'SYMBOL,SERIES,ISIN NUMBER,NAME OF COMPANY\n' + ''.join(
+        f'{s},{series},{isin},Test {s}\n' for s,series,isin,_ in rows[3:])
+    with lab.db.connect() as c:
+        for i, row in enumerate(parse_directory(raw.encode(), 'MAINBOARD')):
+            c.execute('DELETE FROM securities WHERE base_symbol=?', (f'LAB{i:04}',))
+            c.execute('INSERT INTO securities VALUES(:token,:symbol,:base_symbol,:name,:company_name,'
+                      ':isin,:series,:board,:yahoo_symbol)', row)
+    def supply(content, status=200):
+        return lab.supply('nifty-it', len(rows), content=content, status=status)
+    supply(data)
+    before = lab.get()
+    assert lab.client.put('/workspace', json=before).status_code == 200
+    restarted = create_app(tmp_path, TOKEN, FixtureProvider(count=100))
+    reg = restarted.state.registry
+    saved = restore_workspace(restarted.state.db, reg)
+    items = next(w['items'] for w in saved['watchlists'] if w['id']=='nifty-it')
+    selection = restarted.state.screener.selection(SimpleNamespace(mode='watchlist', watchlist='nifty-it'))
+    assert len(items) == len(selection) == len(rows)
+    for (symbol, series, isin, ticker), item, security in zip(rows, items, selection):
+        assert item['canonical_id'] == f'yahoo:{ticker}:NSE:equity'
+        assert item['instrument_id'] == f'equity:{isin}:{series}'
+        assert (security['base_symbol'], security['isin'], security['series']) == (symbol, isin, series)
+        assert security['native_id'] == ticker and MarketDataRouter.validate(security) == 'yahoo'
+        assert security['board'] == ('REIT' if series=='RR' else 'MAINBOARD')
+        for key in ('token','instrument_id','canonical_id','symbol'):
+            assert reg.resolve(item[key])['canonical_id'] == item['canonical_id']
+    publication = 'Company Name,' + data.splitlines(True)[0] + ''.join(
+        'Test issuer,' + line for line in data.splitlines(True)[1:])
+    batch = parse(Operation(action='import', id='nifty-it', source='Test publication', revision=before['watchlist_revision'],
+                            effective='2026-12-16', count=len(rows), content=publication, confirm=True),
+                  publication=True)
+    with lab.db.connect() as c:
+        assert list(resolve(batch, directory(c), reg, importing=True).values()) == items
+    snapshot = lab.db.get(CACHE)
+    assert 'non_eq' not in str(lab.send('preview')['indices'])
+    for old,new in [('BIRET-RR.NS','BIRET.NS'), ('BIRET,RR','BIRET,RT'),
+                    ('EMBASSY,RR','EMBASSY,EQ'), ('INE2OVN25015','INE2OVN25016'),
+                    ('STLTECH,BE','STLTECH,EQ'), ('MSUMI,EQ','MSUMI,BE'),
+                    ('MOTHERSON,EQ','MSUMI,EQ')]:
+        assert old in data
+        supply(data.replace(old,new), 422)
+    assert lab.db.get(CACHE) == snapshot
+    assert lab.get()['watchlists'] == saved['watchlists']
+    with lab.db.connect() as c:
+        c.execute("UPDATE securities SET base_symbol='BAGMANE' WHERE base_symbol='LAB0010'")
+    assert reg.resolve(items[0]['canonical_id']) is None
+    supply(data, 422)
+    assert lab.db.get(CACHE) == snapshot
+
+
 def test_fresh_order_and_full_500_restart(lab,tmp_path):
     w=lab.get()
     names=['Nifty 50','Nifty 500','Nifty Auto','Nifty IT','Nifty Bank','Nifty Metal','Nifty Infrastructure',

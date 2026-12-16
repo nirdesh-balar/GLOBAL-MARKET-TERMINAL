@@ -1,5 +1,9 @@
 # Codex development log
 
+## Nifty exchange identity verification
+
+Added exact matching for the three verified RR units and the directory-backed STLTECH BE listing. Offline tests cover imports, persistence, Scanner identity and rejection of conflicting data. No new constituent source or grant is enabled.
+
 ## Nifty review profile
 
 Separated reversible list metadata from membership validation. Empty index lists show a pending status. The optional macOS development review uses a dedicated copy. Ordinary migration and publication checks remain strict. Native Windows validation remains pending.

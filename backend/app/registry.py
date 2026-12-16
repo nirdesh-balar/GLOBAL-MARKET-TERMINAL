@@ -2,6 +2,17 @@
 import json
 import time
 from .markets import samples, instrument, canonical
+from .instruments import REIT_UNITS, reit_conflict, reit_unit
+
+# Resolve saved RR entries after restart without adding them to the equity
+# catalogue, its coverage counts or the default watchlists.
+_RR_ALIASES = {}
+for _isin in REIT_UNITS:
+    _unit = reit_unit(_isin)
+    for _alias in (_unit['symbol'], _unit['token'], _unit['yahoo_symbol'],
+                   f'equity:{_isin}:RR', canonical(_unit['yahoo_symbol'], 'NSE', 'equity')):
+        _RR_ALIASES[_alias] = _isin
+
 from .market_router import enrich,MarketDataRouter,selectable
 INDICES=[('nifty50','NIFTY 50','^NSEI','NSE'),('niftybank','NIFTY BANK','^NSEBANK','NSE'),('nifty500','NIFTY 500','^CRSLDX','NSE'),('sensex','SENSEX','^BSESN','BSE')]
 def matches_category(row, category):
@@ -51,6 +62,12 @@ class InstrumentRegistry:
             return self.hyperliquid.rows.get(value) if getattr(self,'hyperliquid',None) else next((r for r in self.hyperliquid_candidates() if r['canonical_id']==value),None)
         for row in self.indices():
             if upper in (row['symbol'].upper(),row['name'].upper(),row['id'].upper(),row['canonical_id'].upper()):return row
+        if value in _RR_ALIASES:
+            unit = reit_unit(_RR_ALIASES[value])
+            with self.db.connect() as c:
+                if reit_conflict(c, unit):
+                    return None
+            return self.equity(unit)
         if value.startswith('equity:'):
             parts=value.split(':')
             if len(parts)==3:return next((self.equity(r) for r in self.db.search(parts[1]) if r['isin']==parts[1] and r['series']==parts[2]),None)

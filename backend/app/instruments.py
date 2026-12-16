@@ -14,6 +14,28 @@ SOURCES = {
     'SME': 'https://archives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv',
 }
 
+# NSE CM master 2026-12-16, normal-market eligible series. Security
+# identities only. No index membership, prices or automatic download.
+REIT_UNITS = {
+    'INE2OVN25015': ('BAGMANE', 'Bagmane Prime Office REIT'),
+    'INE0FDU25010': ('BIRET', 'Brookfield India Real Estate Trust'),
+    'INE041025011': ('EMBASSY', 'Embassy Office Parks REIT'),
+}
+
+
+def reit_conflict(c, unit):
+    return c.execute('SELECT 1 FROM securities WHERE isin=? OR base_symbol=? OR token=? OR symbol=? OR yahoo_symbol=?',
+                     tuple(unit[k] for k in ('isin','base_symbol','token','symbol','yahoo_symbol'))).fetchone() is not None
+
+
+def reit_unit(isin):
+    symbol, name = REIT_UNITS[isin]
+    token = str(int(hashlib.sha256(f'{isin}:RR'.encode()).hexdigest()[:12], 16))
+    return dict(token=token, symbol=symbol+'-RR', base_symbol=symbol, isin=isin,
+                series='RR', board='REIT', name=name, company_name=name,
+                yahoo_symbol=symbol+'-RR.NS')
+
+
 def header(value):
     return re.sub(r'[^A-Z0-9]', '', value.strip().upper())
 
