@@ -101,10 +101,13 @@ if __name__=='__main__':
   app.state.alerts.clock=clock;app.state.alerts.started=clock();app.state.history.config['min_interval']=0
  if os.environ.get('IMT_FAST_SCREENER_UI')=='1' or os.environ.get('IMT_REFRESH_UI')=='1':app.state.history.config['min_interval']=0 # Synthetic provider only; packaged launcher never imports this file.
  # Older regression scenarios explicitly simulate a pre-cleanup saved profile.
- if app.state.db.get('workspace') is None:
-  from app.main import restore_workspace
+ if os.environ.get('GMT_NIFTY_UI') == '1':
+  from nifty_fixture import install
+  if not app.state.db.resolve('LAB0000'):install(app.state.db)
+ elif app.state.db.get('workspace') is None:
+  from app.main import normalize_workspace,default_workspace
   from app.markets import samples,entry
-  saved=restore_workspace(app.state.db,app.state.registry)
+  saved=normalize_workspace(app.state.db,app.state.registry,default_workspace(app.state.db))
   next(w for w in saved['watchlists'] if w['id']=='crypto')['items']=[entry(r) for r in samples() if r['kind']=='crypto']
   if os.environ.get('IMT_B4_UI') == '1':
    # Open the study fixture directly. Do not enqueue unrelated default symbols

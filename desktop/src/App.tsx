@@ -29,6 +29,7 @@ import { ChartPane } from './charts/ChartPane';
 import { Search } from './components/Search';
 import { Settings } from './components/Settings';
 import { WorkspaceRail } from './components/WorkspaceRail';
+import {indexList,useMembershipSchedule,type IndexAction,type IndexResult} from './watchlists/NiftyMembership';
 import { WatchlistSidebar } from './components/WatchlistSidebar';
 import { OrderFlowPanel } from './orderFlow/OrderFlowPanel';
 import { IndicatorManager } from './components/IndicatorManager';
@@ -187,6 +188,30 @@ export default function App(){
   };
   const mutateWatchlist=(op:WatchlistMutation)=>changeWatchlists('/api/watchlists/mutate',op);
   const importWatchlist=(op:ImportCommit)=>changeWatchlists('/api/watchlists/import/commit',op);
+  const [scheduleVersion,reschedule]=useState(0);
+  const membership=(op:IndexAction)=>{
+    if(op.action!=='preview'&&savePending.current)flushWorkspace();
+    return enqueue(async()=>{
+      const revision=watchlistState.current?.watchlist_revision??0;
+      const result=await api<IndexResult>('/api/watchlists/nifty','POST',{...op,revision});
+      if(op.action==='import'||op.action==='auto'||op.action==='restore')reschedule(v=>v+1);
+      if(op.action==='preview'||result.watchlist_revision===revision)return result;
+      const lists={watchlists:result.watchlists,watchlist_revision:result.watchlist_revision};
+      watchlistState.current=lists;
+      setWorkspace(w=>{
+        if(!w||w.watchlist_revision>result.watchlist_revision)return w;
+        const replace=op.action==='migrate'||op.action==='rollback';
+        const active=replace||(!w.active_watchlist.startsWith('color:')&&!lists.watchlists.some(v=>v.id===w.active_watchlist))
+          ? result.active_watchlist : w.active_watchlist;
+        return {...w,...lists,active_watchlist:active,
+          watchlist:replace?result.watchlist:w.watchlist,
+          sidebar:replace?{...w.sidebar,groups:result.groups}:w.sidebar,
+          hidden_symbols:replace?result.hidden_symbols:w.hidden_symbols};
+      });
+      return result;
+    });
+  };
+  const indexWarning=useMembershipSchedule(!!workspace?.watchlists.some(x=>indexList(x.id)),membership,scheduleVersion);
   const savePending=useRef<Workspace|null>(null),saveRunning=useRef(false),saveTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
   // Each immutable workspace object identifies one edit generation. Only a committed
   // generation whose write completed (or which came from the backend) can own a read.
@@ -323,7 +348,7 @@ export default function App(){
     else updatePane(intent.paneId,entry(row));
     closeSearch(intent);
   };
-  const watch=(row:Instrument)=>{const targetId=workspace?.active_watchlist.startsWith('color:')?'favourites':workspace?.active_watchlist;const list=watchlistState.current?.watchlists.find(l=>l.id===targetId);if(!list)return;const id=row.canonical_id||row.id;void mutateWatchlist({action:list.items.some(r=>r.canonical_id===id)?'remove':'add',id:list.id,instrument:id}).catch(e=>setError(e.message));};
+  const watch=(row:Instrument)=>{const targetId=workspace?.active_watchlist.startsWith('color:')?'favourites':workspace?.active_watchlist;const list=watchlistState.current?.watchlists.find(l=>l.id===targetId);if(!list||indexList(list.id)){setError('Create or select a custom watchlist to edit its symbols.');return;}const id=row.canonical_id||row.id;void mutateWatchlist({action:list.items.some(r=>r.canonical_id===id)?'remove':'add',id:list.id,instrument:id}).catch(e=>setError(e.message));};
   const open=(row:SymbolEntry,id:string)=>{const old=workspace?.panes.find(p=>p.id===id);if(old&&legacyCrypto(old)&&row.provider==='hyperliquid'){migration(old,true,row.canonical_id||undefined);return;}setActive(id);setExpanded(null);setWorkspace(w=>w?{...w,layout:([1,2,4,6,8] as const).find(n=>n>=Math.max(w.layout,Number(id)+1))||8,panes:w.panes.map(p=>p.id===id?{...p,...entry(row)}:p)}:w);};
   const changeGrid=useCallback((change:(current:GridPreferences)=>GridPreferences)=>{
     setWorkspace(current=>current?{...current,chart_grid:change(current.chart_grid||DEFAULT_GRID)}:current);
@@ -407,7 +432,7 @@ export default function App(){
     </main>
     {editorVisible&&editor&&<PineEditor key={JSON.stringify(editor)} target={editor} scripts={workspace.pine_scripts??[]} legacy={workspace.local_studies??[]}
       onClose={()=>setEditor(null)} onSave={saveScript} onApply={scriptId=>applyScript(editor.paneId,scriptId)}/>}
-    {showWatchlist&&<WatchlistSidebar onClose={toggleWatchlist} onGrid={openGridRows} activeTimeframe={activeTimeframe} onMigration={row=>migration(row,true)} snapshots={watchlistQuotes.snapshot} quoteError={watchlistQuotes.error||refreshPreferences.error} onQuoteRefresh={watchlistQuotes.refresh} refreshPreferences={refreshPreferences.value} onRefreshPreferences={refreshPreferences.change} refreshPaused={refreshPaused} onMutate={mutateWatchlist} onImport={importWatchlist} onAlert={row=>createAlert({instrument:entry(row),interval:selected.timeframe,price:quotes[row.canonical_id||row.instrument_id||row.symbol]?.candle.close})} workspace={workspace} indices={indices} active={active} onChange={next=>setWorkspace(prev=>prev?(typeof next==='function'?(next as any)(prev):{...prev,...next,watchlists:prev.watchlists}):prev)} onOpen={open} onSearch={()=>{if(selectedWatchlist)setSearch({kind:'watchlist',listId:selectedWatchlist.id,name:selectedWatchlist.name});}}/>}
+    {showWatchlist&&<WatchlistSidebar onClose={toggleWatchlist} onGrid={openGridRows} activeTimeframe={activeTimeframe} onMigration={row=>migration(row,true)} snapshots={watchlistQuotes.snapshot} quoteError={watchlistQuotes.error||refreshPreferences.error} onQuoteRefresh={watchlistQuotes.refresh} refreshPreferences={refreshPreferences.value} onRefreshPreferences={refreshPreferences.change} refreshPaused={refreshPaused} onMutate={mutateWatchlist} membership={membership} indexWarning={indexWarning} onImport={importWatchlist} onAlert={row=>createAlert({instrument:entry(row),interval:selected.timeframe,price:quotes[row.canonical_id||row.instrument_id||row.symbol]?.candle.close})} workspace={workspace} indices={indices} active={active} onChange={next=>setWorkspace(prev=>prev?(typeof next==='function'?(next as any)(prev):{...prev,...next,watchlists:prev.watchlists}):prev)} onOpen={open} onSearch={()=>{if(selectedWatchlist)setSearch({kind:'watchlist',listId:selectedWatchlist.id,name:selectedWatchlist.name});}}/>}
     {inspectionVisible&&<div className="inspection-dock" ref={setDockHost}/>}
     {flowOpen&&<OrderFlowPanel covered={inspectionVisible} key={JSON.stringify([selected.canonical_id||selected.instrument_id,selected.native_mapping])} instrument={selected} onClose={closeOrderFlow}/>}
     {chartsOpen&&<WorkspaceRail inspectionOpen={inspectionVisible} inspectionButton={inspectionButton} onInspect={()=>setInspectionOpen(open=>!open)}

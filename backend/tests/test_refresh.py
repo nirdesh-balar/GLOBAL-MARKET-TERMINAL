@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 import pandas as pd
 import pytest
+from fixtures import legacy_watchlists
 from fastapi.testclient import TestClient
 from app.main import create_app
 from app.history import HistoryService
@@ -42,7 +43,7 @@ class Provider:
 
 
 def app_for(path, provider=None):
-    app=create_app(path,TOKEN,provider or Provider());app.state.history.config['min_interval']=0
+    app=create_app(path,TOKEN,provider or Provider());legacy_watchlists(app);app.state.history.config['min_interval']=0
     return app
 
 

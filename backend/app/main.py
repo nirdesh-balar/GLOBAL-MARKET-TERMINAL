@@ -21,6 +21,7 @@ from .alerts import AlertEngine,routes as alert_routes
 from .flags import routes as flag_routes
 from .watchlists import Watchlists,routes as watchlist_routes,persist as persist_workspace,load as load_workspace,normalize_for_write,validate_workspace_deletions
 from .database import Database
+from . import nifty
 from .instruments import bootstrap, refresh, refresh_startup, install_files
 from .chart_intervals import ChartInterval, LEGACY, validate_interval
 from .models import Workspace, WorkspaceSave, CacheConfig, GridPreferences, IndicatorRequest
@@ -48,7 +49,8 @@ def restore_workspace(db,registry=None,*,hydrate_grid=False):
 
 def normalize_workspace(db, registry, saved, *, hydrate_grid=False):
     if not isinstance(saved, dict) or not saved:
-        saved = default_workspace(db)
+        saved = dict(default_workspace(db), watchlist=[], watchlists=nifty.defaults(),
+                     active_watchlist='nifty-50', watchlist_defaults_initialized=True)
     defaults = default_workspace(db)
     if saved.get('layout') not in (1, 2, 4, 6, 8):
         saved['layout'] = 2
@@ -88,12 +90,13 @@ def normalize_workspace(db, registry, saved, *, hydrate_grid=False):
             if any(w['id']==key or w.get('market')==key for w in saved['watchlists']):continue
             if len(saved['watchlists'])>=40:break
             from .market_router import selectable
-            rows=[r for r in registry.globals() if r['category']==key and selectable(r)][:100] # Watchlist capacity; discovery still exposes the full catalogue.
+            rows=[r for r in registry.globals() if r['category']==key and selectable(r)][:100] # Keep the original legacy seed size. Discovery exposes the full catalogue.
             saved['watchlists'].append(dict(id=key,name=name,market=key,items=[entry(r) for r in rows]))
         for w in saved['watchlists']:
             if w['id'] in dict(MARKETS):w.setdefault('market',w['id'] if w['id']!='favourites' else None)
     saved['watchlist_defaults_initialized'] = True
-    all_rows=saved['panes']+saved.get('watchlist',[])+[r for w in saved['watchlists'] for r in w['items']]
+    # An index is an atomic, validated snapshot. Never rebind individual rows on GET.
+    all_rows=saved['panes']+saved.get('watchlist',[])+[r for w in saved['watchlists'] if w['id'] not in nifty.NAMES for r in w['items']]
     for row in all_rows:
         security=(registry.resolve(row.get('canonical_id')) or registry.resolve(row.get('token')) or registry.resolve(row.get('instrument_id')) or registry.resolve(row.get('symbol'))) if registry else db.resolve(row['symbol']) or db.instrument(row['token'])
         if security:
@@ -220,7 +223,9 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     def restore_saved(saved):
         return normalize_workspace(db, registry, saved)
 
-    app.include_router(watchlist_routes(Watchlists(db,registry,restore_saved)))
+    lists = Watchlists(db,registry,restore_saved)
+    app.include_router(watchlist_routes(lists))
+    app.include_router(nifty.routes(lists))
     app.include_router(refresh_routes(quotes));app.state.quotes=quotes
     migration=MigrationService(db,registry,service);app.include_router(migration_routes(migration));app.state.migration=migration
     app.state.db=db;app.state.history=service;app.state.registry=registry;app.state.discovery=discovery
@@ -310,7 +315,7 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     def workspace(): return restore_workspace(db,registry,hydrate_grid=True)
     @app.put('/workspace')
     def save_workspace(value:WorkspaceSave):
-        for row in [p.model_dump() for p in value.panes]+[r.model_dump() for r in value.watchlist]+[r.model_dump() for w in value.watchlists for r in w.items]:
+        for row in [p.model_dump() for p in value.panes]+[r.model_dump() for r in value.watchlist]+[r.model_dump() for w in value.watchlists if w.id not in nifty.NAMES for r in w.items]:
             security=registry.resolve(row.get('canonical_id')) or registry.resolve(row.get('token')) or registry.resolve(row.get('instrument_id')) or registry.resolve(row.get('symbol'))
             if row['token']=='0': continue # Preserve unavailable old selections, visibly unavailable in chart.
             if security:

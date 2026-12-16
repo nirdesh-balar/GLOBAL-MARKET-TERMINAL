@@ -95,9 +95,12 @@ def test_add_legacy_rejected_saved_row_retained(client,application):
 
 
 def test_fresh_profile_does_not_create_legacy_crypto_watchlist(client,application):
- w=client.get('/workspace').json();items=next(r for r in w['watchlists'] if r['id']=='crypto')['items'];assert items==[]
+ w=client.get('/workspace').json();assert not any(r['id']=='crypto' for r in w['watchlists'])
+ from app.main import default_workspace,normalize_workspace
+ db=application.state.db
+ assert next(r for r in normalize_workspace(db,application.state.registry,default_workspace(db))['watchlists'] if r['id']=='crypto')['items']==[]
  client.get('/api/hyperliquid/catalogue')
- w=restore_workspace(application.state.db,application.state.registry);items=next(r for r in w['watchlists'] if r['id']=='crypto')['items'];assert items
+ w=normalize_workspace(db,application.state.registry,default_workspace(db));items=next(r for r in w['watchlists'] if r['id']=='crypto')['items'];assert items
  assert all(selectable(application.state.registry.resolve(r['canonical_id'])) and r['provider']=='hyperliquid' for r in items)
 
 
@@ -109,5 +112,9 @@ def test_full_catalogue_cannot_overflow_new_watchlist(client,application):
   r=dict(market(),symbol=f'COIN{n}',native_id=f'COIN{n}',base_asset=f'COIN{n}')
   r['canonical_id']=r['id']=r['token']=hyperliquid_id('perpetual',r['native_id'],r['base_asset'],'USDC');cat.rows[r['canonical_id']]=r
  w=restore_workspace(application.state.db,application.state.registry)
- assert len(next(r for r in w['watchlists'] if r['id']=='crypto')['items'])==100
+ assert not any(r['id']=='crypto' for r in w['watchlists'])
+ from app.main import normalize_workspace,default_workspace
+ db=application.state.db
+ legacy=normalize_workspace(db,application.state.registry,default_workspace(db))
+ assert len(next(r for r in legacy['watchlists'] if r['id']=='crypto')['items'])==100
  assert len(application.state.registry.search('',40000,'crypto'))==125

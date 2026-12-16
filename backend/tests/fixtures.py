@@ -16,3 +16,11 @@ class FixtureProvider:
         if security['base_symbol']=='RKFAL': raise ProviderError('Yahoo has no available history. TEST FIXTURE error for manual NSE fallback.', 'missing')
         return History([dict(r) for r in self.rows],self.name,[dict(time=self.rows[20]['time'],date='1995-01-21',dividend=1.,split=0.)],notice='Synthetic fixture for offline tests only.')
     def close(self):self.closed=True
+
+
+def legacy_watchlists(application):
+    """Pre-index profile for regressions that operate on the original market lists."""
+    from app.main import default_workspace, normalize_workspace
+    db = application.state.db
+    if db.get('workspace') is None:
+        db.put('workspace', normalize_workspace(db, application.state.registry, default_workspace(db)))

@@ -1,0 +1,234 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app, restore_workspace
+from app.nifty import BACKUP, CACHE, IST, NAMES
+from fixtures import FixtureProvider, legacy_watchlists
+from nifty_fixture import install
+
+TOKEN = 'nifty-fixture-' + 'x'*40
+PATH = '/api/watchlists/nifty'
+
+
+def csv_data(indices):
+    return 'Company Name,Industry,Symbol,Series,ISIN Code\n' + ''.join(
+        f'Test {i},Test,LAB{i:04},EQ,INLAB{i:07}\n' for i in indices)
+
+
+@pytest.fixture
+def lab(tmp_path):
+    app=create_app(tmp_path,TOKEN,FixtureProvider(count=100))
+    db=app.state.db
+    install(db)
+    with TestClient(app,headers={'Authorization':'Bearer '+TOKEN}) as client:
+        def get():
+            return client.get('/workspace').json()
+        def send(action, status=200, **values):
+            values.setdefault('revision',db.get('workspace',{}).get('watchlist_revision',0))
+            response=client.post(PATH,json=dict(action=action,**values))
+            assert response.status_code==status, response.text[:200]
+            return response.json()
+        def supply(index='nifty-50', n=50, **values):
+            args=dict(id=index,source='Local fixture',effective='2025-01-01',count=n,confirm=True,content=csv_data(range(n)))
+            return send('import',**{**args,**values})
+        def mutate(action,**kw):
+            response=client.post('/api/watchlists/mutate',json=dict(action=action,revision=get()['watchlist_revision'],**kw))
+            assert response.status_code==200,response.text[:150]
+            return response.json()
+        yield SimpleNamespace(**locals())
+
+
+def test_fresh_order_and_full_500_restart(lab,tmp_path):
+    w=lab.get()
+    names=['Nifty 50','Nifty 500','Nifty Auto','Nifty IT','Nifty Bank','Nifty Metal','Nifty Infrastructure',
+           'Nifty FMCG','Nifty Pharma','Nifty Next 50','Nifty Private Bank','Nifty Midcap 50','Nifty Realty','Nifty Healthcare','Nifty Media']
+    assert [r['name'] for r in w['watchlists']]==names and w['active_watchlist']=='nifty-50'
+    assert not any(r['items'] for r in w['watchlists'])
+    lab.supply()
+    lab.supply('nifty-500',500)
+    saved=lab.get()
+    assert lab.client.put('/workspace',json=saved).status_code==200
+    restarted=create_app(tmp_path,TOKEN,FixtureProvider(count=100))
+    restored=restore_workspace(restarted.state.db,restarted.state.registry)
+    items=restored['watchlists'][1]['items']
+    assert items==saved['watchlists'][1]['items'] and len(set(r['canonical_id'] for r in items))==500
+    assert restored['watchlists'][0]['items']==items[:50]
+    assert lab.app.state.screener.selection(SimpleNamespace(mode='watchlist',watchlist='nifty-500'))[-1]['base_symbol']=='LAB0499'
+
+
+@pytest.mark.parametrize('bad',[
+    dict(content=''),dict(content=csv_data(range(49))),dict(content=csv_data([0]*50)),
+    dict(content=csv_data(range(50)).replace('LAB0000,EQ','LAB0001,EQ')),
+    dict(content=csv_data(range(50)).replace(',EQ,',',SM,')),dict(effective='2024-01-01'),
+    dict(content=csv_data(range(1,51))),dict(count=49),dict(confirm=False),dict(source='https://invalid'),
+    dict(content=csv_data(range(50)).replace('INLAB0000000','INLAB9999999')),
+    dict(content='symbol,isin,isin,series\n'),dict(content=csv_data(range(51)))])
+def test_reject_preserves_previous_snapshot(lab,bad):
+    lab.supply()
+    saved=lab.db.get('workspace'),lab.db.get(CACHE)
+    lab.supply(status=422,**bad)
+    assert saved==(lab.db.get('workspace'),lab.db.get(CACHE))
+
+
+def test_disabled_scheduled_membership_manual_and_automatic_update(lab,monkeypatch):
+    import app.nifty as nifty
+    lab.supply()
+    lab.mutate('rename',id='nifty-50',name='My index')
+    lab.send('auto',id='nifty-50',enabled=False)
+    later=datetime.now(IST)+timedelta(days=2)
+    lab.supply(content=csv_data(range(1,51)),effective=later.date().isoformat())
+    assert lab.get()['watchlists'][0]['items'][0]['symbol']=='LAB0000-EQ'
+    monkeypatch.setattr(nifty,'datetime',SimpleNamespace(now=lambda tz:later))
+    assert lab.send('background')['watchlists'][0]['items'][0]['symbol']=='LAB0000-EQ'
+    changed=lab.send('refresh',id='nifty-50')
+    assert changed['indices'][0]['changes']==dict(added=['LAB0050-EQ'],removed=['LAB0000-EQ'],renamed=[])
+    lab.send('auto',id='nifty-50',enabled=True)
+    with lab.db.connect() as c:
+        c.execute("UPDATE securities SET symbol='NEW-EQ',base_symbol='NEW',yahoo_symbol='NEW.NS',name='New Co' WHERE base_symbol='LAB0001'")
+    changed=lab.send('background')
+    assert changed['watchlists'][0]['name']=='My index'
+    assert changed['indices'][0]['changes']['renamed']==[dict(before='LAB0001-EQ',after='NEW-EQ',name='New Co')]
+    assert changed['watchlists'][0]['items'][0]['canonical_id']=='yahoo:NEW.NS:NSE:equity'
+
+
+def test_duplicate_custom_delete_and_restore(lab):
+    lab.supply()
+    dupe=lab.mutate('duplicate',id='nifty-50',name='Independent')['watchlists'][-1]
+    lab.mutate('delete',id='nifty-50',confirm=True)
+    lab.send('background')
+    assert not any(r['id']=='nifty-50' for r in lab.get()['watchlists'])
+    lab.supply(effective='2025-01-02',content=csv_data(range(1,51)))
+    assert not any(r['id']=='nifty-50' for r in lab.get()['watchlists'])
+    state=lab.send('preview')
+    restored=lab.send('restore',confirm=True,fingerprint=state['migration']['fingerprint'])
+    assert restored['watchlists'][-1]==dupe
+    assert restored['watchlists'][0]['items']!=dupe['items']
+
+
+def test_concurrent_revision_and_atomic_membership(lab):
+    lab.supply()
+    before=lab.get()
+    def update(i):
+        return lab.client.post(PATH,json=dict(action='import',id='nifty-50',source='Local',confirm=True,
+            effective='2025-02-02',count=50,revision=before['watchlist_revision'],content=csv_data(range(i,i+50)))).status_code
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(update,[1,2]))==[200,409]
+    assert lab.client.put('/workspace',json=before).status_code==409
+    changed=lab.get()
+    changed['watchlists'][0]['items'].pop()
+    assert lab.client.put('/workspace',json=changed).status_code==422
+    assert len(lab.get()['watchlists'][0]['items'])==50
+
+
+def test_legacy_backup_replacement_and_rollback(lab):
+    legacy_watchlists(lab.app)
+    lab.mutate('create',name='My picks')
+    initial=lab.get()
+    def apply(action,status=200,**kw):
+        preview=lab.send('preview')['migration']
+        return lab.send(action,status=status,fingerprint=preview['fingerprint'],**kw)
+    apply('migrate',422,confirm=True)
+    assert lab.db.get(BACKUP) is None
+    for k in NAMES:
+        lab.supply(k,{'nifty-500':500,'nifty-next-50':50,'nifty-50':50,'nifty-midcap-50':50}.get(k,7))
+    apply('migrate',409,confirm=False)
+    original=lab.db.get('workspace')
+    apply('migrate',confirm=True)
+    saved=lab.get()
+    assert len(saved['watchlists'])==16 and saved['watchlists'][-1]==initial['watchlists'][-1]
+    assert saved['panes']==initial['panes'] and json.loads(lab.db.get(BACKUP)['export'])['watchlists']==original['watchlists']
+    verified = lab.db.get(BACKUP)
+    lab.db.put(BACKUP,{**verified,'export':'{}'})
+    apply('rollback',422,confirm=True)
+    assert lab.get()==saved
+    lab.db.put(BACKUP,verified)
+    lab.mutate('create',name='Created later')
+    changed=lab.get()
+    changed['layout']=4
+    assert lab.client.put('/workspace',json=changed).status_code==200
+    apply('rollback',confirm=True)
+    rolled=lab.get()
+    assert rolled['layout']==4 and rolled['watchlists'][:-1]==initial['watchlists']
+    assert rolled['watchlists'][-1]['name']=='Created later'
+    apply('migrate',409,confirm=True)
+
+
+def test_thousand_reorder_and_duplicate(lab):
+    lab.supply('nifty-auto',1000)
+    result=lab.mutate('duplicate',id='nifty-auto',name='Large custom')
+    items=result['watchlists'][-1]['items']
+    assert len(items)==1000
+    keys=[r['canonical_id'] for r in reversed(items)]
+    lab.mutate('reorder',id=result['active_watchlist'],order=keys,manual_order=True)
+    assert [r['canonical_id'] for r in lab.get()['watchlists'][-1]['items']]==keys
+
+
+def test_restore_placeholder_requires_explicit_action(lab):
+    lab.mutate('delete',id='nifty-bank',confirm=True)
+    lab.send('background')
+    assert len(lab.get()['watchlists']) == 14
+    token = lab.send('preview')['migration']['fingerprint']
+    lab.send('restore',status=409,fingerprint=token)
+    lab.send('restore',confirm=True,fingerprint=token)
+    assert lab.get()['watchlists'][4]['id'] == 'nifty-bank'
+    lab.send('auto',id='nifty-bank',enabled=True)
+    lab.send('refresh',status=422,id='nifty-bank')
+
+
+def test_reduced_publication_requires_second_confirmation(lab):
+    lab.supply('nifty-auto',12)
+    update = dict(index='nifty-auto',n=9,effective='2025-02-01')
+    lab.supply(**update,status=422)
+    assert len(lab.get()['watchlists'][2]['items']) == 12
+    lab.supply(**update,confirm_reduction=True)
+    assert len(lab.get()['watchlists'][2]['items']) == 9
+
+
+def test_offline_cache_and_recovery_after_invalid_directory(lab):
+    lab.supply()
+    saved=lab.db.get('workspace'),lab.db.get(CACHE)
+    original=lab.db.get('catalogue')
+    lab.db.put('catalogue',{**original,'urls':{}})
+    lab.send('background',status=422)
+    assert len(lab.get()['watchlists'][0]['items'])==50
+    lab.db.put('catalogue',original)
+    with lab.db.connect() as c:
+        c.execute("UPDATE securities SET yahoo_symbol='WRONG.NS' WHERE base_symbol='LAB0003'")
+    lab.send('background',status=422)
+    assert (lab.db.get('workspace'),lab.db.get(CACHE))==saved
+    install(lab.db)
+    assert lab.send('background')['watchlists']==saved[0]['watchlists']
+
+
+def test_custom_csv_thousand_hide_groups_and_restart(lab):
+    from test_watchlists import commit
+    data='symbol,exchange\n'+''.join(f'LAB{i:04},NSE\n' for i in range(1000))
+    result=commit(lab.client,data)
+    assert result.status_code==200 and result.json()['summary']['imported']==1000
+    state=lab.get()
+    active=state['active_watchlist']
+    state['hidden_symbols'][active]=[r['canonical_id'] for r in state['watchlists'][-1]['items']]
+    state['sidebar']['groups'][active]=['stocks']
+    assert lab.client.put('/workspace',json=state).status_code==200
+    lab.supply()
+    final=lab.get()
+    assert final['hidden_symbols'][active]==state['hidden_symbols'][active]
+    assert final['sidebar']['groups'][active]==['stocks']
+    assert final['watchlists'][-1]==state['watchlists'][-1]
+
+
+def test_newer_effective_date_wins_after_resume(lab,monkeypatch):
+    import app.nifty as nifty
+    later=datetime.now(IST)+timedelta(days=3)
+    lab.supply()
+    lab.supply(content=csv_data(range(1,51)),effective=(later-timedelta(days=1)).date().isoformat())
+    monkeypatch.setattr(nifty,'datetime',SimpleNamespace(now=lambda tz:later))
+    lab.supply(content=csv_data(range(2,52)),effective=later.date().isoformat())
+    result=lab.send('background')
+    assert not result['indices'][0]['pending']
+    assert result['watchlists'][0]['items'][0]['symbol']=='LAB0002-EQ'

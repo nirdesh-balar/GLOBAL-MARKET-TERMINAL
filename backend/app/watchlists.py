@@ -33,7 +33,7 @@ class Mutation(BaseModel):
     destination:str=Field(default='',max_length=80)
     move:bool=False
     manual_order:bool=False
-    order:list[str]=Field(default_factory=list,max_length=100)
+    order:list[str]=Field(default_factory=list,max_length=1000)
     confirm:bool=False
 class Commit(CSVInput):
     revision:int=Field(ge=0)
@@ -46,7 +46,7 @@ class Commit(CSVInput):
 
 def key(row):return row.get('canonical_id') or row.get('instrument_id') or row.get('symbol')
 def reserved_watchlist(row):
-    return row['id'] in SYSTEM_IDS or row.get('market') in SYSTEM_IDS or row['id'].startswith('color:')
+    return row['id'].startswith('nifty-') or row['id'] in SYSTEM_IDS or row.get('market') in SYSTEM_IDS or row['id'].startswith('color:')
 
 def validate_workspace_deletions(old, new):
     retained_ids = {row['id'] for row in new['watchlists']}
@@ -60,6 +60,8 @@ def validate_changes(old, new):
         previous = prior.get(row['id'])
         if previous is None and reserved_watchlist(row):
             raise HTTPException(422, 'Reserved watchlist identifier')
+        if previous and row['id'].startswith('nifty-') and previous['items'] != row['items']:
+            raise HTTPException(422, 'Use Index memberships to update this list, or duplicate it to edit manually.')
         if previous and reserved_watchlist(previous) and row.get('market') != previous.get('market'):
             raise HTTPException(422, 'A default watchlist keeps its market identifier')
 
@@ -217,8 +219,8 @@ class Watchlists:
                     items = []
                     if flagged_copy:
                         items = [flag_row_to_symbol_entry(row) for row in self.db.get_flags_by_color(color, conn=c)]
-                        if len(items) > 100:
-                            raise HTTPException(422, 'This flagged view exceeds the 100-instrument watchlist limit')
+                        if len(items) > 1000:
+                            raise HTTPException(422, 'This flagged view exceeds the 1,000-instrument watchlist limit')
                     elif op.action == 'duplicate':
                         items = current['items'].copy()
                     list_id = uuid.uuid4().hex
@@ -255,7 +257,7 @@ class Watchlists:
                 if not dest:raise HTTPException(404,'Destination watchlist no longer exists')
                 if op.action=='transfer' and not source:raise HTTPException(422,'Instrument is no longer in the source list')
                 if not any(key(r)==op.instrument for r in dest['items']):
-                    if len(dest['items'])>=100:raise HTTPException(422,'Maximum 100 items per watchlist')
+                    if len(dest['items'])>=1000:raise HTTPException(422,'Maximum 1,000 items per watchlist')
                     dest['items'].append(entry(security))
                 if op.move and dest is not current:current['items']=[r for r in current['items'] if key(r)!=op.instrument]
             return {'action':op.action}
@@ -286,7 +288,7 @@ class Watchlists:
                     except Exception:pass
                 if key(row) in seen:duplicates+=1;continue
                 items.append(row);seen.add(key(row));imported+=1
-            if len(items)>100:raise HTTPException(422,'Import would exceed 100 items; no changes were saved')
+            if len(items)>1000:raise HTTPException(422,'Import would exceed 1,000 items; no changes were saved')
             current['items']=items;w['active_watchlist']=current['id']
             return dict(imported=imported,duplicates=duplicates,failed=failed,skipped=failed+duplicates,total=preview['total'])
         return self.transact(op.revision,apply)
