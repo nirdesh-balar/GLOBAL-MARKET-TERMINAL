@@ -789,6 +789,7 @@ export const ChartPane=memo(function ChartPane({dock,panel,onPanel,onClosePanel,
       }}/>}
     {appearanceOpen&&<ChartSettings pane={pane} theme={theme} onChange={onChange} onClose={()=>setAppearanceOpen(false)}/>}
     {pendingRecipe&&<RecipeSettingsDialog item={pendingRecipe}
+      source={'script_id' in pendingRecipe?pineScripts?.find(script=>script.id===pendingRecipe.script_id)?.revisions.at(-1)?.source:undefined}
       outputs={pendingRecipe.visible&&!pane.indicators_hidden?calculated.series.filter(s=>s.id===pendingRecipe.id):
         'recipe' in pendingRecipe?recipeSeries([],[{...pendingRecipe,visible:true}]):pineSeries([],[{...pendingRecipe,visible:true}],pineScripts??[])}
       onEditor={()=>{if('script_id' in pendingRecipe){setRecipeId(null);onScriptEdit?.(pendingRecipe.script_id)}}}

@@ -40,7 +40,7 @@ export function studyLegendValues(
     }
     const point = study.points[low];
     const value = time !== undefined && point?.time === time && Number.isFinite(point.value) ? point.value : null;
-    const color = study.histogram
+    const color = study.histogram && !study.scripted
       ? value !== null && value < 0 ? study.down_color ?? study.color : study.color
       : value !== null ? point?.color ?? study.color : study.color;
     const list = values.get(study.id) ?? [];

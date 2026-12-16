@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from typing import Literal,Union,Annotated
 from pydantic import BaseModel,Field,ConfigDict,model_validator
 from .models import Timeframe,Source
+from .scan_comparison import Comparison,ScanInterval,compare
 from .indicators import IndicatorCalculator,rolling
 UTC=timezone.utc
 CATALOG={}
@@ -89,6 +90,25 @@ class ConditionGroup(BaseModel):
     op:Literal['and','or']='and'
     children:list[Annotated[Union[Condition,'ConditionGroup'],Field(discriminator='type')]]=Field(min_length=1,max_length=12)
 ConditionGroup.model_rebuild()
+
+
+# Alerts still accept the original ConditionGroup only.
+class ScanCondition(Condition):
+    interval: ScanInterval | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class ScanGroup(ConditionGroup):
+    children: list[Annotated[Union[ScanCondition, Comparison, 'ScanGroup'], Field(discriminator='type')]] = Field(min_length=1, max_length=12)
+
+    @model_validator(mode='before')
+    @classmethod
+    def legacy(cls, value):
+        return value.model_dump() if isinstance(value, ConditionGroup) else value
+
+
+ScanGroup.model_rebuild()
+
+
 class ScreenConfig(BaseModel):
     model_config=ConfigDict(extra='forbid')
     version:Literal[1]=1
@@ -102,7 +122,18 @@ class ScreenConfig(BaseModel):
     adjusted:bool=False
     batch_size:int=Field(default=25,ge=1,le=100,strict=True)
     offset:int=Field(default=0,ge=0,le=20000,strict=True)
-    conditions:ConditionGroup=Field(default_factory=lambda:ConditionGroup(children=[Condition(kind='rsi_below',params={'period':14,'value':30})]))
+    conditions:ScanGroup=Field(default_factory=lambda:ScanGroup(children=[ScanCondition(kind='rsi_below',params={'period':14,'value':30})]))
+    def intervals(self):
+        frames = [self.interval]
+        def walk(node):
+            if node.type == 'group':
+                for child in node.children:
+                    walk(child)
+            elif node.interval and node.interval not in frames:
+                frames.append(node.interval)
+        walk(self.conditions)
+        return frames
+
     @model_validator(mode='after')
     def bounded(self):
         count=0
@@ -113,6 +144,11 @@ class ScreenConfig(BaseModel):
             if node.type=='group':
                 for child in node.children:visit(child,depth+1)
         visit(self.conditions,0)
+        frames = self.intervals()
+        if len(frames) > 3:
+            raise ValueError('Select at most three intervals including the main interval')
+        if len(frames) > 1 and not self.completed and self.as_of is None:
+            raise ValueError('Multi-timeframe scans require completed candles')
         if any(not s or len(s)>180 for s in self.symbols):raise ValueError('Invalid instrument identity')
         return self
 class Preset(BaseModel):
@@ -166,13 +202,23 @@ def completed_rows(rows,security,interval,cutoff,completed=True):
     return result
 
 class Evaluation:
-    def __init__(self,rows,security,interval):
+    def __init__(self,rows,security,interval,stopped=None):
+        self.stopped = stopped
         self.rows=rows;self.security=security;self.interval=interval;self.cache={};self.details=[]
         self.valid=all(all(type(r.get(k)) in (int,float) and math.isfinite(r[k]) for k in ('open','high','low','close')) and r['high']>=max(r['open'],r['low'],r['close']) and r['low']<=min(r['open'],r['close']) for r in rows)
     def indicator(self,kind,**params):
+        if self.stopped and self.stopped():
+            raise InterruptedError('Scan cancelled')
+        if params.get('source') == 'close':
+            params.pop('source')  # Match the calculator default across preset and custom leaves.
         key=(kind,tuple(sorted(params.items())))
-        if key not in self.cache:self.cache[key]=IndicatorCalculator.calculate(self.rows,[dict(id='screen',kind=kind,**params)],self.interval,self.security.get('timezone','UTC'))['series']
-        return [[p['value'] for p in s['points']] for s in self.cache[key]]
+        if key not in self.cache:
+            series = IndicatorCalculator.calculate(self.rows,[dict(id='screen',kind=kind,**params)],self.interval,self.security.get('timezone','UTC'))['series']
+            # Job leaves and snapshots consume only the two trailing values.
+            # Calculate from the full history first, then discard the unused prefix.
+            start = -2 if self.stopped is not None else 0
+            self.cache[key] = [[p['value'] for p in s['points'][start:]] for s in series]
+        return self.cache[key]
     def condition(self,c):
         p=c.params;k=c.kind;rows=self.rows;v=p.get('value',0);n=p.get('period',20)
         def unknown(message):return None,message
@@ -248,9 +294,28 @@ class Evaluation:
             if avg==0:return unknown('Zero average volume; relative volume is undefined')
             return vol[-1]/avg>(v if k=='relative_volume' else 1),None
         return unknown('Unavailable condition')
-    def tree(self,node):
-        if node.type=='group':return combine(node.op,[self.tree(c) for c in node.children])
-        value,reason=self.condition(node);self.details.append(dict(kind=node.kind,state='unknown' if value is None else 'matched' if value else 'no_match',reason=reason));return value
+    def tree(self, node, engines=None, unavailable=None, stopped=None):
+        if stopped and stopped():
+            raise InterruptedError('Scan cancelled')
+        if node.type == 'group':
+            return combine(node.op, [self.tree(c, engines, unavailable, stopped) for c in node.children])
+        frame = getattr(node, 'interval', None) or self.interval
+        engine = (engines or {self.interval: self}).get(frame)
+        custom = node.type == 'comparison'
+        evidence = {}
+        if engine is None:
+            value, reason = None, (unavailable or {}).get(frame, 'Interval unavailable')
+        elif custom:
+            value, reason, evidence = compare(engine, node)
+        else:
+            value, reason = engine.condition(node)
+        if engines is not None or custom:
+            evidence.update(interval=frame, candle_time=engine.rows[-1]['time'] if engine and engine.rows else None)
+        self.details.append(dict(kind='comparison' if custom else node.kind,
+                                 state='unknown' if value is None else 'matched' if value else 'no_match',
+                                 reason=reason, **evidence))
+        return value
+
     def snapshot(self):
         if not self.rows or not self.valid:return {}
         def value(kind,index=0,**params):return self.indicator(kind,**params)[index][-1]
@@ -258,12 +323,25 @@ class Evaluation:
         valid_volume=self.security.get('kind') not in ('index','forex')
         periods={20,50,200}
         for kind,params in self.cache:
-            if kind in ('EMA','SMA'):periods.add(dict(params)['length'])
+            if kind in ('EMA','SMA') and dict(params).get('source','close') == 'close':periods.add(dict(params)['length'])
         return dict(close=closes[-1],change=(closes[-1]-closes[-2])/abs(closes[-2])*100 if len(closes)>1 and closes[-2] else None,rsi=value('RSI',period=14),ema={str(p):value('EMA',length=p) for p in sorted(periods)},sma={str(p):value('SMA',length=p) for p in sorted(periods)},macd=value('MACD',fast=12,slow=26,signal=9),volume=vol[-1] if valid_volume else None,relative_volume=vol[-1]/avg if valid_volume and avg and vol[-1] is not None else None,volume_unit=(self.security.get('base_asset') or 'provider base')+' (base)' if self.security.get('provider')=='hyperliquid' else 'provider units (base/quote unconfirmed)' if self.security.get('kind')=='crypto' else 'provider units (contract reference)' if self.security.get('kind')=='future' else 'shares' if valid_volume else 'unavailable',candle_time=self.rows[-1]['time'])
 
-def evaluate(history,security,config,now=None):
+def evaluate(history,security,config,now=None,*,additional=None,unavailable=None,stopped=None):
     instant=time.time() if now is None else now
     cutoff=min(config.as_of,instant) if config.as_of is not None else instant
-    rows=completed_rows(history['candles'],{**security,'timezone':history.get('timezone') or security.get('timezone','UTC')},config.interval,cutoff,config.completed or config.as_of is not None)
-    engine=Evaluation(rows,{**security,'currency':history.get('currency') or security.get('currency','')},config.interval);matched=engine.tree(config.conditions)
+    def prepare(frame, data):
+        if stopped and stopped():
+            raise InterruptedError('Scan cancelled')
+        instrument = {**security, 'timezone': data.get('timezone') or security.get('timezone','UTC'),
+                      'currency': data.get('currency') or security.get('currency','')}
+        eligible = completed_rows(data['candles'], instrument, frame, cutoff, config.completed or config.as_of is not None)
+        return Evaluation(eligible, instrument, frame, stopped)
+    engine = prepare(config.interval, history)
+    rows = engine.rows
+    engines = None
+    if additional is not None:
+        engines = {config.interval: engine}
+        for frame, data in additional.items():
+            engines[frame] = prepare(frame, data)
+    matched = engine.tree(config.conditions, engines, unavailable, stopped)
     return dict(currency=history.get('currency') or security.get('currency',''),timezone=history.get('timezone') or security.get('timezone','UTC'),status='matched' if matched is True else 'no_match' if matched is False else 'unknown',details=engine.details,**engine.snapshot(),bars=len(rows),source=history['source'],fetched_at=history['fetched_at'],first_available=history['first_available'],last_available=history['last_available'],adjusted=config.adjusted,as_of=cutoff,notice=history.get('notice','')+(' Current Yahoo adjustment factors are not point-in-time reconstructed.' if config.adjusted else '')+' Completed periods use exchange calendars where available; unknown session calendars conservatively wait for the next local period boundary.')

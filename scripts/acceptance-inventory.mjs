@@ -61,6 +61,8 @@ const native = [
   ['envelope-ui.mjs', 2, 2],
   ['balance-of-power-ui.mjs', 1, 2],
   ['b4-indicators-ui.mjs', 2, 4],
+  ['advanced-scanner-ui.mjs', 1, 2],
+  ['pine-advanced-ui.mjs', 2, 2],
 ];
 
 export const calculations = [
@@ -101,6 +103,8 @@ export const calculations = [
   'fullscreen-coordination-unit.mjs',
   'native-runner-regression.mjs',
   'object-inspection-math.mjs',
+  'advanced-scanner-math.mjs',
+  'pine-advanced-math.mjs',
 ];
 export const interactions = native.map(([name]) => name);
 export const expectedLaunches = Object.fromEntries(native.map(([name, , count]) => [name, count]));

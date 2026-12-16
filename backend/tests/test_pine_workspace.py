@@ -57,3 +57,22 @@ def test_layout_preserves_ordinary_budget_and_valid_local_height():
     assert pane.study_layout[INSTANCE_ID].height == 160
     with pytest.raises(ValidationError, match='At most 21 ordinary'):
         Pane(id='0', symbol='AAPL', token='test', study_layout=layout)
+
+
+def test_pine_input_instance_round_trip():
+    inputs = {'0': False, '1': 5, '2': 0.25, '3': 'hlcc4', '4': '#3366cc', '5': 'Mode B'}
+    first = AppliedPineScript(id=INSTANCE_ID, name='Fixture', script_id=SCRIPT_ID, inputs=inputs)
+    pane = Pane(id='0', symbol='AAPL', token='test', local_studies=[first])
+    restored = Pane.model_validate_json(pane.model_dump_json())
+    assert restored.local_studies[0].inputs == inputs
+    assert restored.local_studies[0].inputs['0'] is False
+    assert 'inputs' not in AppliedPineScript(id=INSTANCE_ID, name='Fixture', script_id=SCRIPT_ID).model_dump()
+
+
+@pytest.mark.parametrize('inputs', [
+    {'0': None}, {'01': 'abc'}, {'-1': 5}, {'112': 5}, {'__proto__': True},
+    {'1': float('inf')}, {'3': 'x'*129}, {'4': ['open']}, {'1': {'value': 2}},
+])
+def test_invalid_pine_inputs_rejected(inputs):
+    with pytest.raises(ValidationError):
+        AppliedPineScript(id=INSTANCE_ID, name='Fixture', script_id=SCRIPT_ID, inputs=inputs)

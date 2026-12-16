@@ -9,7 +9,7 @@ export interface RecipeRule {recipe:StudyRecipe;output:RecipeOutput;direction:'a
 export interface StudyRevision extends RecipeRule {number:number}
 export interface LocalStudy {id:string;name:string;category:'indicator'|'rule'|'library';revisions:StudyRevision[]}
 interface StudyInstance extends Presentable {line_options?:IndicatorConfig["line_options"];id:string;name:string;visible:boolean}
-export type AppliedStudy=StudyInstance&({recipe:StudyRecipe}|{script_id:string});
+export type AppliedStudy=StudyInstance&({recipe:StudyRecipe}|{script_id:string;inputs?:import('./pine').PineValues});
 
 export const defaultRecipe:StudyRecipe={version:1,source:'close',rsi:9,ema:3,wma:21};
 export const recipeSources:PriceSource[]=['close','open','high','low','HL2','HLC3','OHLC4'];

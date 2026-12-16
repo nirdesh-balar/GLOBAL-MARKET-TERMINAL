@@ -1,3 +1,4 @@
+import {replayEvidenceRegressions} from './replay-evidence-regression.mjs';
 import {observeLayoutReturn,startLayoutReport,encodeLayoutFailure,saveLayoutFailure} from './layout-menu-evidence.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -5,6 +6,7 @@ import {readFile,chmod,mkdtemp,realpath,rm,stat,symlink} from 'node:fs/promises'
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createContext,runInContext} from 'node:vm';
+import {b4Lifecycle,observeB4Input} from './b4-lifecycle-evidence.mjs';
 import {startBbpEvidence} from './bbp-crosshair-evidence.mjs';
 import {captureFailure,closeAfterDiagnostic} from './native-ui-failure-evidence.mjs';
 import {modalSummary,fullscreenSummary} from './ui-diagnostic-summary.mjs';
@@ -170,24 +172,31 @@ async function bbpReportingRegressions() {
       getVisibleRange:()=>({from:bars[offset],to:latest}),
       coordinateToLogical:x=>offset+Math.round(x/10),coordinateToTime:x=>bars[offset+Math.round(x/10)],
       subscribeVisibleLogicalRangeChange:f=>on('range',f),unsubscribeVisibleLogicalRangeChange:f=>off('range',f)};
-    const canvas={tagName:'CANVAS'},cover={tagName:'PRIVATE',textContent:'private fixture'};
+    const canvas={tagName:'CANVAS',nodeType:1},cover={tagName:'PRIVATE',textContent:'private fixture'};
     const plot={contains:n=>n===canvas,getBoundingClientRect:()=>({left:0,top:0,right:1100,bottom:200,width:1100,height:200})};
     const chart={timeScale:()=>scale,panes:()=>[{getHTMLElement:()=>({cells:[null,plot]})}],
       subscribeCrosshairMove:f=>on('callback',f),unsubscribeCrosshairMove:f=>off('callback',f)};
-    const host={__chart:chart,__mainSeries:{},dataset:{crosshairTime:String(current)}};
+    const host={contains:n=>n===canvas,__chart:chart,__mainSeries:{},dataset:{crosshairTime:String(current)}};
     const dock={dataset:{candleTime:String(current)},querySelector:()=>({getAttribute:()=>'-0.25'})};
     const doc={querySelector:s=>s.includes('chart-canvas')?host:dock,
       elementFromPoint:()=>overlay?cover:canvas,addEventListener:(k,f)=>on(k,f),removeEventListener:off};
     function observer(key) {
       return class {constructor(fn){this.fn=fn;} observe(){on(key,this.fn);} disconnect(){off(key,this.fn);}};
     }
-    const globals={window:{},document:doc,performance,CSS:{escape:s=>s},ResizeObserver:observer('resize'),
+    doc.hasFocus=()=>true;
+    const win={addEventListener:on,removeEventListener:off};
+    const globals={window:win,document:doc,performance,CSS:{escape:s=>s},ResizeObserver:observer('resize'),
       MutationObserver:observer('mutation'),JSON:{stringify:v=>{if(invalid)throw primary;return JSON.stringify(v);}}};
     if(failSetup)delete globals.ResizeObserver;
     const ctx=createContext(globals);
     const page={evaluate:async(fn,arg)=>{ctx.arg=arg;return runInContext('('+fn.toString()+')(arg)',ctx);},
       screenshot:async()=>{},close:async()=>{closeCount++;}};
-    return {page, listeners, closed:()=>closeCount,
+    return {page, listeners, leave(){
+      win.event={type:'mouseleave',target:canvas,relatedTarget:cover,currentTarget:canvas,isTrusted:true};
+      listeners.get('mouseleave')(win.event);
+      listeners.get('callback')({point:undefined,logical:undefined});
+      win.event=undefined;
+    }, closed:()=>closeCount,
       pointer:()=>listeners.get('pointermove')({isTrusted:true,clientX:230,clientY:40,target:overlay?cover:canvas}),
       cross:time=>listeners.get('callback')({time,logical:time===null?null:bars.indexOf(time)}),
       shift:()=>{offset=45;listeners.get('range')(scale.getVisibleLogicalRange());},
@@ -252,6 +261,16 @@ async function bbpReportingRegressions() {
     assert.ok(data.records<=96 && data.bytes<=24576 && Buffer.byteLength(JSON.stringify({bbpContinuous:result},null,2))<=65536);
     assert.equal(data.bytes,Buffer.byteLength(JSON.stringify(data.rows)));assert.equal(long.listeners.size,0);
   }
+  const leave=fixture(), monitor=await startBbpEvidence(leave.page,'fixture');
+  for(let i=0;i<120;i++) leave.pointer();
+  leave.leave();
+  const trace=await monitor.finish(true);
+  const [boundary,empty]=trace.renderer.rows.slice(-2);
+  assert.equal(boundary.event,'mouseleave');assert.equal(boundary.target,'canvas');
+  assert.equal(empty.event.current,boundary.node);assert.equal(empty.event.related,boundary.related);
+  assert.equal(empty.indexKind,'missing');assert.equal(empty.point,null);assert.ok(Array.isArray(empty.frames));
+  assert.ok(!JSON.stringify(trace).includes('PRIVATE') && trace.renderer.dropped>0);
+  assert.equal(leave.listeners.size,0);
   const success=fixture(), clean=await startBbpEvidence(success.page,'fixture');
   success.pointer();const summary=await clean.finish(false);
   assert.ok(summary.complete && !('rows' in summary.renderer) && !('markers' in summary));
@@ -384,7 +403,38 @@ async function layoutMenuRegressions() {
   console.log('PASS Stage 1 layout reporting: menu chronology, actionability, dismissal, observer limits, disposal and original error identity');
 }
 
+async function inputRegressions() {
+  const app=new EventEmitter(), w=new EventEmitter(), web=w.webContents=new EventEmitter();
+  Object.assign(w,{isFocused:()=>true,isVisible:()=>true,getContentBounds:()=>({x:10,y:20,width:800,height:600})});
+  const env={IMT_AUTOMATED_TEST:'1',IMT_OFFLINE:'1',IMT_UI_FIXTURE:'1',IMT_B4_UI:'1'};
+  const observe=runInContext('('+observeB4Input.toString()+')',createContext({performance,process:{pid:4,env}}));
+  const api={app,BrowserWindow:{getAllWindows:()=>[w]},screen:{getCursorScreenPoint:()=>({x:15,y:40})}};
+  assert.equal(observe(api,5),null);
+  app.isPackaged=true;assert.equal(observe(api,4),null);app.isPackaged=false;
+  const probe=b4Lifecycle();probe.begin();
+  probe.attach({process:()=>({pid:4}),evaluateHandle:async fn=>{
+    assert.equal(fn,observeB4Input);
+    const main=observe(api,4);
+    return {evaluate:async f=>f(main),dispose:async()=>{}};
+  }});
+  for(let i=0;i<90;i++) {
+    w.emit('focus');
+    web.emit('before-mouse-event',{}, {type:'mouseMove',x:i,y:2,private:'PRIVATE'});
+  }
+  const result=await probe.failure();
+  assert.equal(result.main.input.length,48);assert.equal(result.main.lifecycle.length,24);
+  assert.ok(result.main.dropped>0 && result.main.input.at(-1).inside);
+  assert.ok(!JSON.stringify(result).includes('PRIVATE') && Buffer.byteLength(JSON.stringify(result,null,4))<=24576);
+  const disposed=()=>assert.deepEqual([w,web,app].flatMap(e=>e.eventNames()),[]);
+  disposed();observe(api,4);w.emit('closed');disposed();
+  probe.begin();probe.attach({process(){throw Error('PRIVATE');}});
+  assert.equal((await probe.failure()).main,null);
+  console.log('PASS B4 bounded native input, privacy, missing registration and listener cleanup');
+}
+
 export async function uiDiagnosticRegressions() {
+  await inputRegressions();
+  await replayEvidenceRegressions();
   await layoutMenuRegressions();
   await bbpReportingRegressions();
   await exitRegressions();

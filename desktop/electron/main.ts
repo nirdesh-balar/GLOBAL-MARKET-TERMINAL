@@ -1,3 +1,4 @@
+import {pineFile} from './pineFiles';
 import {backendProcess,electronProcess,performanceSampler} from './performanceDiagnostics';
 import type {MarketPerformance} from '../src/services/performanceTypes';
 import {startUpdates} from './updateRuntime';
@@ -182,13 +183,13 @@ async function localFetch(path:string,method:string,body?:unknown,signal?:AbortS
 }
 ipcMain.handle('api',async(event,path:string,method='GET',body?:unknown,requestId?:string)=>{
   trusted(event);const url=new URL(path,'http://127.0.0.1');
-  if(url.origin!=='http://127.0.0.1'||!(allowed.has(url.pathname)||alertPath(url.pathname)||flagPath(url.pathname)||/^\/api\/screener\/(universes|conditions|presets|jobs(?:\/[a-f0-9]{32}(?:\/(?:results|cancel))?)?)$/.test(url.pathname))||!['GET','POST','PUT','DELETE'].includes(method))throw new Error('API operation not allowed');
+  if(url.origin!=='http://127.0.0.1'||!(allowed.has(url.pathname)||alertPath(url.pathname)||flagPath(url.pathname)||/^\/api\/screener\/(universes|conditions|presets|history|jobs(?:\/[a-f0-9]{32}(?:\/(?:results|cancel))?)?)$/.test(url.pathname))||!['GET','POST','PUT','DELETE'].includes(method))throw new Error('API operation not allowed');
   if(JSON.stringify(body??'').length>(url.pathname.startsWith('/api/watchlists/import/')?1_500_000:url.pathname==='/api/indicators/calculate'?16_000_000:(url.pathname==='/workspace'||url.pathname==='/api/screener/presets')?4_000_000:256_000))throw new Error('Request too large');
   if(requestId!==undefined&&(typeof requestId!=='string'||requestId.length>80||requests.has(requestId)))throw new Error('Invalid request identifier');
   const controller=new AbortController();if(requestId)requests.set(requestId,controller);
   const document=url.pathname===quoteClientPath?getQuoteDocument(event.sender):undefined;
   const operation=localFetch(url.pathname+url.search,method,body,controller.signal);
-  if((url.pathname==='/workspace'||url.pathname==='/api/refresh/preferences'||url.pathname==='/api/screener/presets'||alertPath(url.pathname)||flagPath(url.pathname)||url.pathname.startsWith('/api/watchlists/')||url.pathname.startsWith('/api/crypto-migration/'))&&(method==='PUT'||method==='POST'||method==='DELETE')){pendingSaves.add(operation);operation.finally(()=>pendingSaves.delete(operation)).catch(()=>{});}
+  if((url.pathname==='/workspace'||url.pathname==='/api/refresh/preferences'||url.pathname==='/api/screener/presets'||url.pathname==='/api/screener/history'||alertPath(url.pathname)||flagPath(url.pathname)||url.pathname.startsWith('/api/watchlists/')||url.pathname.startsWith('/api/crypto-migration/'))&&(method==='PUT'||method==='POST'||method==='DELETE')){pendingSaves.add(operation);operation.finally(()=>pendingSaves.delete(operation)).catch(()=>{});}
   try{
     const value=await operation;
     if(document){
@@ -270,6 +271,11 @@ ipcMain.handle('select-drawing-image',async(event)=>{
  trusted(event);if(!window)throw Error('Application window is unavailable');
  const selected=await dialog.showOpenDialog(window,{title:'Select local image annotation',properties:['openFile'],filters:[{name:'Local PNG/JPEG image',extensions:['png','jpg','jpeg']}]});
  if(selected.canceled)return null;if(selected.filePaths.length!==1)throw Error('Select one local image.');const info=await stat(selected.filePaths[0]);if(!info.isFile()||info.size>8_000_000)throw Error('Select an image no larger than 8 MB.');return normalizeDrawingImage(await readFile(selected.filePaths[0]));
+});
+ipcMain.handle('pine-file',(event,action:unknown,data:unknown)=>{
+  trusted(event);
+  if(!window)throw Error('Application window is unavailable.');
+  return pineFile(window,action,data);
 });
 ipcMain.handle('drawing-file',async(event,action:string,data?:string)=>{
   trusted(event);if(!window||!['import','export'].includes(action))throw new Error('Invalid drawing file operation');

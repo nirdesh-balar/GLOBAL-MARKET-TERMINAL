@@ -1,8 +1,10 @@
+import {startReplayEvidence} from './replay-failure-evidence.mjs';
 import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {boundedNativeOperation} from './native-cleanup.mjs';
+import {b4Lifecycle} from './b4-lifecycle-evidence.mjs';
 import {startBbpEvidence} from './bbp-crosshair-evidence.mjs';
 import {captureFailure,crosshairSnapshot,closeAfterDiagnostic} from './native-ui-failure-evidence.mjs';
 import {candlePointerTarget,moveCrosshairToCandle} from './chart-crosshair.mjs';
@@ -15,7 +17,8 @@ const profile=await mkdtemp(join(tmpdir(),'gmt-b4-'));
 const studies=[{kind:'BBP',name:'Bollinger Bands %B',color:'#2962ff',levels:[0,.5,1],type:'Line'},
   {kind:'EFI',name:'Elder Force Index',color:'#f44336',levels:[0],type:'Line'},
   {kind:'NETVOL',name:'Net Volume',color:'#2196f3',levels:[],type:'Histogram'}];
-let app,page,crosshairContext,functionalError,bbpObserver;
+let app,page,crosshairContext,functionalError,bbpObserver,replayObserver;
+const lifecycle=b4Lifecycle();
 const errors=[], evidence={}, ids=new Map();
 const button=name=>page.getByRole('button',{name,exact:true});
 const canvas=()=>page.getByTestId('pane-0').locator('.chart-canvas');
@@ -24,12 +27,16 @@ const request=path=>page.evaluate(p=>window.terminal.request(p),path);
 const dialog=()=>page.getByRole('dialog',{name:'Indicator settings',exact:true});
 const field=name=>dialog().getByLabel(name,{exact:true});
 async function launch(){
+  lifecycle.begin();
   app=await _electron.launch({executablePath:sourceElectron,args:['.'],env:{...process.env,
     IMT_TEST_DATA_DIR:profile,IMT_UI_FIXTURE:'1',IMT_OFFLINE:'1',IMT_B4_UI:'1',IMT_BOP_UI:'1',IMT_VOLUME_REDESIGN_UI:'1',IMT_ADVANCED_INTERVAL_UI:'1'}});
+  lifecycle.attach(app);
   page=await app.firstWindow();
+  lifecycle.mark('window');
   page.on('pageerror',err=>errors.push(err.message));
   await page.setViewportSize({width:1440,height:834});
   await expect(button('Indicators')).toBeVisible({timeout:45000});
+  lifecycle.mark('ready');
 }
 async function counters(){
   const h=await request('/api/history/status'),s=await request('/api/streams/status');
@@ -262,11 +269,14 @@ try{
     await selectChartStyle(page,style);await expect(button('Active chart type')).toHaveAttribute('data-chart-style',style);
     await expect.poll(plots).toEqual(initial);
   }
+  replayObserver=await startReplayEvidence(app,page,'b4-default');
   await button('Historical replay').click();await expect(canvas()).toHaveAttribute('data-replay','true');
-  const replay=source.length-6;await page.getByLabel('Replay position').fill(String(replay));
+  const replay=source.length-6;replayObserver?.mark('request',replay,source[replay].time);await page.getByLabel('Replay position').fill(String(replay));
   await expect(canvas()).toHaveAttribute('data-last-rendered-time',String(source[replay].time));
   for(const study of studies)assert.deepEqual((await plots())[study.kind],initial[study.kind].filter(([t])=>t<=source[replay].time));
+  replayObserver?.mark('rendered',replay,source[replay].time);
   await shot('replay');await button('Exit replay').click();await expect.poll(plots).toEqual(initial);
+  evidence.replayDefault=await replayObserver?.finish(false).catch(()=>null);replayObserver=null;
   await button('Indicators').click();await manager();
   await page.getByLabel('Preset name').fill('B4 studies');await button('Save preset').click();await close();
   await expect.poll(async()=>(await request('/workspace')).presets.some(p=>p.name==='B4 studies')).toBe(true);
@@ -455,6 +465,7 @@ try{
   }
   const styled=async()=>Promise.all(studies.map((s,i)=>display(s,palette[i])));
   const target=await styled();
+  replayObserver=await startReplayEvidence(app,page,'b4-custom');
   for(const frame of ['1h','1d','1w','15m']){
     await go(frame);
     for(const color of palette)await expect.poll(async()=>(await rendered(color)).length).toBe(frame==='1d'?0:1);
@@ -467,19 +478,25 @@ try{
   await canvas().evaluate(el=>el.__chart.timeScale().setVisibleLogicalRange({from:23,to:79}));await checkedBand('pan');
   await button('Historical replay').click();await expect(canvas()).toHaveAttribute('data-replay','true');
   for(const index of [1,2,19,source.length-5,source.length-4]){
+    replayObserver?.mark('request',index,source[index].time);
     await page.getByLabel('Replay position').fill(String(index));
     await expect(canvas()).toHaveAttribute('data-last-rendered-time',String(source[index].time));
+    replayObserver?.mark('rendered',index,source[index].time);
     if(index===source.length-5){
+      replayObserver?.mark('fit',index);
       await canvas().evaluate(el=>el.__chart.timeScale().fitContent());
       await expect.poll(async()=>(await display(studies[0],palette[0])).data.filter(([,v])=>Number.isFinite(v)).length).toBeGreaterThan(10);
       await checkedBand('replay');
     }
     for(const [i,s] of studies.entries()){
+      replayObserver?.mark(s.kind,index,source[index].time);
       const finite=ps=>ps.filter(([,v])=>Number.isFinite(v));
       await expect.poll(async()=>finite((await display(s,palette[i]))?.data??[])).toEqual(finite(target[i].data.filter(([t])=>t<=source[index].time)));
     }
   }
+  replayObserver?.mark('exit');
   await button('Exit replay').click();await expect.poll(styled).toEqual(target);
+  evidence.replayCustom=await replayObserver?.finish(false).catch(()=>null);replayObserver=null;
   await button('Indicators').click();await manager();await page.getByLabel('Preset name').fill('B4 custom');
   await button('Save preset').click();await close();
   const config=async()=>(await request('/workspace')).panes[0].indicators.filter(c=>studies.some(s=>s.kind===c.kind));
@@ -527,7 +544,7 @@ try{
   functionalError=error;
   bbpObserver?.mark('assertion-failed',crosshairContext);
   await captureFailure({script:'b4-indicators-ui.mjs',directory:output,error,page,errors,
-    context:crosshairContext,observations:{...(crosshairContext && {chart:()=>page.evaluate(crosshairSnapshot,crosshairContext)}),
+    context:crosshairContext,observations:{lifecycle:()=>lifecycle.failure(),...(replayObserver && {replay:()=>replayObserver.finish(true)}),...(crosshairContext && {chart:()=>page.evaluate(crosshairSnapshot,crosshairContext)}),
       ...(bbpObserver && {bbpContinuous:()=>bbpObserver.finish(true)})}}).catch(()=>console.error('GMT local failure evidence unavailable'));
   throw error;
 } finally {

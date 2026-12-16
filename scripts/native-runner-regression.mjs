@@ -681,9 +681,9 @@ async function mainShutdownRegressions(root) {
 async function partitionRegressions() {
   const modes = ['math','ui-partition-1','ui-partition-2','official-ui'];
   const expectedDigests = [
-    '43dc5714e82024d7793b6f6e0eb5303870ed6ca21e7369ff727537e3e1961e3e',
-    '01e77a3399d4a70a7c467e2574cfca23881b8a5994d204fd6633291f3a03cf60',
-    '16f7d8010c6936a0a2cea0d014c8a0caf6b9f32ecf211372820dc92d2bf2b431',
+    'af691c57200927a270b9cc982714616bd1d6b0c6f6ff1396e78c5f73101e2293',
+    '81a339599789501044e449b57dc993081117106690b578c8144dc1bc1ac0bb73',
+    '36ef9a5a9ed2658ac2e5498815f5d4a95aad0a650fb07caf1aa6184a2bb9187d',
     '654806bbf656cb465ef50aabf990c44831d294e8d434ea03381a34f7bad1719b',
   ];
   const jobs = ['deterministic','native-1','native-2','official-nse'];
@@ -693,7 +693,7 @@ async function partitionRegressions() {
   const native = suiteSelection(['--ui'],false).selected;
   const first = suiteSelection(['--ui-partition=1'],true).selected;
   const second = suiteSelection(['--ui-partition=2'],true).selected;
-  assert.deepEqual([native.length,new Set(native).size,first.length,second.length],[60,60,30,30]);
+  assert.deepEqual([native.length,new Set(native).size,first.length,second.length],[62,62,31,31]);
   assert.deepEqual([...first,...second].sort(),[...native].sort());
   for (const split of [first,second]) assert.deepEqual(split,native.filter(s => split.includes(s)));
   const commands = ['--math','--ui-partition=1','--ui-partition=2','--official-ui'];
@@ -947,7 +947,7 @@ try {
   assert.deepEqual(suiteSelection(['--official-ui'], true).selected, official);
   const math = suiteSelection(['--math'], true).selected;
   const ui = suiteSelection(['--ui'], true).selected;
-  assert.deepEqual([math.length, ui.length], [37, 60]);
+  assert.deepEqual([math.length, ui.length], [39, 62]);
   assert.deepEqual(suiteSelection([], true).selected, [...math, ...ui]);
   for (const script of official) assert.equal(ui.filter(item => item === script).length, 1);
   for (const option of ['--math','--ui','--resume','--rerun=terminal-ui.mjs','--cleanup-focused','terminal-ui.mjs']) {

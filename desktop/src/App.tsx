@@ -6,7 +6,7 @@ import {hasChartPopup, isEditingText} from './charts/keyboardTarget';
 import {useChartRestoreTiming} from './services/chartRestoreTiming';
 import {volumeInstancePatch} from './charts/volumeIndicator';
 import {PineEditor,type EditorTarget} from './studies/PineEditor';
-import type {PineScript} from './studies/pineScripts';
+import {programFor,type PineScript} from './studies/pineScripts';
 import {compilePine} from './studies/pine';
 import './reference-analysis.css';
 import {legacyCrypto,type MigrationRequest} from './providers/legacy';
@@ -363,9 +363,14 @@ export default function App(){
   const saveScript=(script:PineScript)=>setWorkspace(current=>{
     if(!current)return current;
     const scripts=current.pine_scripts??[];
+    const previous=scripts.find(item=>item.id===script.id)?.revisions.at(-1)?.source;
+    const latest=script.revisions.at(-1)!.source;
+    const sameInputs=previous&&JSON.stringify(programFor(previous)?.inputs)===JSON.stringify(programFor(latest)?.inputs);
     return {...current,pine_scripts:scripts.some(item=>item.id===script.id)?scripts.map(item=>item.id===script.id?script:item):[...scripts,script],
-      panes:current.panes.map(pane=>pane.local_studies?.some(item=>'script_id' in item&&item.script_id===script.id&&item.name!==script.name)?
-        {...pane,local_studies:pane.local_studies.map(item=>'script_id' in item&&item.script_id===script.id?{...item,name:script.name}:item)}:pane)};
+      panes:current.panes.map(pane=>pane.local_studies?.some(item=>'script_id' in item&&item.script_id===script.id&&(item.name!==script.name||item.inputs))?
+        {...pane,local_studies:pane.local_studies.map(item=>'script_id' in item&&item.script_id===script.id?{
+          ...item,name:script.name,...(item.inputs&&(!sameInputs||!programFor(latest,item.inputs))?{inputs:undefined}:{})
+        }:item)}:pane)};
   });
   const applyScript=(paneId:string,scriptId:string)=>{
     const script=workspace.pine_scripts?.find(item=>item.id===scriptId);
@@ -413,7 +418,7 @@ export default function App(){
       }}
       onAlerts={navigateToAlerts} onGrid={navigateToGrid} onScanner={navigateToScreener} onData={()=>command(active,'data')}
       onOrderFlow={()=>{setInspectionOpen(false);setOrderFlowOpen(!flowVisible);}}/>}
-    </div></div>{visitedScreen&&<ScreenerPage onGrid={openGridRows} onAlert={row=>createAlert({instrument:entry(row),interval:row.timeframe,price:row.close??undefined})} active={screen} watchlists={workspace.watchlists} onBack={()=>setScreen(false)} onChart={row=>{open(entry(row),active);updatePane(active,{timeframe:row.timeframe});setScreen(false);}} onAdd={(row,id)=>{const r:SymbolEntry={symbol:row.symbol,token:row.token,instrument_id:row.instrument_id,kind:row.kind,name:row.name,exchange:row.exchange,canonical_id:row.canonical_id,provider:row.provider,category:row.category,country:row.country,currency:row.currency,timezone:row.timezone,calendar:row.calendar,precision:row.precision,contract:row.contract,market_type:row.market_type,native_id:row.native_id,base_asset:row.base_asset,quote_asset:row.quote_asset,identity_version:row.identity_version,legacy_unresolved:row.legacy_unresolved,native_mapping:row.native_mapping,size_decimals:row.size_decimals,trading_availability:row.trading_availability,verified_at:row.verified_at};void mutateWatchlist({action:'add',id,instrument:r.canonical_id||r.instrument_id||r.symbol}).catch(e=>setError(e.message));}}/>}{visitedAlerts&&<AlertsPage active={alertsOpen} current={{instrument:entry(selected),interval:selected.timeframe}} onBack={()=>setAlertsOpen(false)} onCreate={()=>createAlert({instrument:entry(selected),interval:selected.timeframe})} onEdit={row=>{const instrument=workspace.watchlists.flatMap(w=>w.items).find(r=>r.canonical_id===row.definition.instrument)||workspace.panes.find(r=>r.canonical_id===row.definition.instrument);if(instrument){setEditingAlert(row);setAlertSeed({instrument:entry(instrument),interval:row.definition.interval});}else{void api<Instrument[]>('/api/instruments/search?q='+encodeURIComponent(decodeURIComponent(row.definition.instrument.split(':')[1]||row.definition.instrument))).then(rows=>{const r=rows.find(r=>r.canonical_id===row.definition.instrument);if(r){setEditingAlert(row);setAlertSeed({instrument:entry(r),interval:row.definition.interval});}else setError('Alert identity no longer resolves. Disable/delete it or select a replacement.');}).catch(e=>setError(e.message));}}} onOpen={openAlertChart} revision={alertRevision}/>}{gridOpen&&<GridWorkspace key={gridEpoch} preferences={workspace.chart_grid||DEFAULT_GRID}
+    </div></div>{visitedScreen&&<ScreenerPage onGrid={openGridRows} onAlert={row=>createAlert({instrument:entry(row),interval:row.timeframe,price:row.close??undefined})} active={screen} watchlists={workspace.watchlists} onBack={()=>setScreen(false)} onChart={row=>{open(entry(row),active);updatePane(active,{timeframe:row.timeframe});setScreen(false);}} onAdd={async(row,id)=>{await mutateWatchlist({action:'add',id,instrument:row.canonical_id||row.instrument_id||row.symbol});}}/>}{visitedAlerts&&<AlertsPage active={alertsOpen} current={{instrument:entry(selected),interval:selected.timeframe}} onBack={()=>setAlertsOpen(false)} onCreate={()=>createAlert({instrument:entry(selected),interval:selected.timeframe})} onEdit={row=>{const instrument=workspace.watchlists.flatMap(w=>w.items).find(r=>r.canonical_id===row.definition.instrument)||workspace.panes.find(r=>r.canonical_id===row.definition.instrument);if(instrument){setEditingAlert(row);setAlertSeed({instrument:entry(instrument),interval:row.definition.interval});}else{void api<Instrument[]>('/api/instruments/search?q='+encodeURIComponent(decodeURIComponent(row.definition.instrument.split(':')[1]||row.definition.instrument))).then(rows=>{const r=rows.find(r=>r.canonical_id===row.definition.instrument);if(r){setEditingAlert(row);setAlertSeed({instrument:entry(r),interval:row.definition.interval});}else setError('Alert identity no longer resolves. Disable/delete it or select a replacement.');}).catch(e=>setError(e.message));}}} onOpen={openAlertChart} revision={alertRevision}/>}{gridOpen&&<GridWorkspace key={gridEpoch} preferences={workspace.chart_grid||DEFAULT_GRID}
       sources={isColoredWatchlist&&selectedWatchlist?[selectedWatchlist,...workspace.watchlists]:workspace.watchlists}
       notice={gridNotice} theme={workspace.theme} fullscreen={nativeState.fullscreen} transitioning={nativeState.transitioning}
       onBack={navigateToCharts} onFullscreen={nativeFullscreen} onExitFullscreen={exitNativeFullscreen}

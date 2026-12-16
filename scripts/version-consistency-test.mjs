@@ -4,10 +4,10 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const EXPECTED_VERSION = '1.1.0-rc.8';
+const EXPECTED_VERSION = '1.1.0-rc.12';
 const EXPECTED_API_VERSION = '1.0.0';
 const EXPECTED_MAC_BUNDLE_VERSION = '1.1.0';
-const EXPECTED_MAC_BUILD_VERSION = '1.1.0.3';
+const EXPECTED_MAC_BUILD_VERSION = '1.1.0.7';
 
 console.log('=== Running Automated Version Consistency Test ===');
 console.log(`Target Release Version: ${EXPECTED_VERSION}`);

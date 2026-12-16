@@ -1,4 +1,4 @@
-import {compilePine,runPine,type PineProgram} from './pine';
+import {compilePine,runPine,type PineProgram,type PineValues} from './pine';
 import type {AppliedStudy,LocalStudy} from './recipes';
 import type {Candle} from '../types';
 import type {Study} from '../charts/indicators';
@@ -23,11 +23,12 @@ export function legacySource(item:LocalStudy, revision=item.revisions.at(-1)!){
 }
 
 const programs=new Map<string,PineProgram|null>();
-function programFor(source:string){
-  if(programs.has(source))return programs.get(source);
+export function programFor(source:string,inputs?:PineValues){
+  const key=JSON.stringify([source,inputs]);
+  if(programs.has(key))return programs.get(key);
   let program:PineProgram|null=null;
-  try{program=compilePine(source);}catch{/* Imported/corrupt source is never executed without validation. */}
-  programs.set(source,program);
+  try{program=compilePine(source,inputs);}catch{/* Imported/corrupt source is never executed without validation. */}
+  programs.set(key,program);
   if(programs.size>32)programs.delete(programs.keys().next().value!);
   return program;
 }
@@ -37,12 +38,14 @@ export function pineSeries(rows:Candle[], instances:readonly AppliedStudy[], scr
     if(!item.visible||!('script_id' in item))return [];
     const revision=scripts.find(script=>script.id===item.script_id)?.revisions.at(-1);
     if(!revision)return [];
-    const program=programFor(revision.source);
+    const program=programFor(revision.source,item.inputs);
     if(!program)return [];
     const output=runPine(program,rows);
     return output.plots.map((plot,index)=>({
       id:item.id,name:plot.name,pane:program.overlay?'main':item.id,
-      histogram:false,color:plot.points.at(-1)?.color?.slice(0,7)??'#7f9feb',width:plot.width,style:plot.hline?2:0,levels:[],
+      histogram:['plot.style_histogram','plot.style_columns'].includes(plot.style),
+      dots:plot.style==='plot.style_circles',step:plot.style==='plot.style_stepline',
+      color:plot.points.at(-1)?.color?.slice(0,7)??'#7f9feb',width:plot.width,style:plot.style==='hline.style_dashed'?2:plot.style==='hline.style_dotted'?1:0,levels:[],
       points:plot.points.map(point=>({...point,color:point.color??'#00000000'})),
       scripted:true,
       scriptedFills:output.fills.filter(fill=>fill.left===index).map(fill=>({
