@@ -684,36 +684,78 @@ def test_workspace_validation_reuses_only_identity_reads(lab, monkeypatch):
     from app.markets import entry
     from app.registry import InstrumentRegistry
     from contextlib import contextmanager
+    from contextvars import ContextVar
+    from threading import Event
 
     db, registry = lab.db, lab.app.state.registry
     # The measured PUT follows initial profile creation and default normalization.
     assert lab.client.put('/workspace', json=lab.get()).status_code == 200
     workspace = lab.get()
     rows = [entry(registry.resolve(f'LAB{i:04}')) for i in range(1000)]
-    for n in [50, 80, 94, 100, 1000]:
+    sizes = [50, 80, 94, 100, 1000]
+    for n in sizes:
         workspace['watchlists'].append(dict(id=f'custom-{n}', name=f'Local {n}', items=rows[:n]))
     calls, opens = [], []
     lookup, connect = InstrumentRegistry.resolve, db.connect
 
+    # TestClient propagates the caller's context through ASGI and the sync
+    # endpoint's worker thread. Lifespan tasks keep their own context.
+    measuring = ContextVar('measured_workspace_put', default=False)
+    reading, release = Event(), Event()
+
+    def measured_put():
+        token = measuring.set(True)
+        try:
+            return lab.client.put('/workspace', json=workspace)
+        finally:
+            measuring.reset(token)
+
     def counted(self, key):
-        calls.append(key)
+        if measuring.get():
+            calls.append(key)
+            if len(calls) == 1:
+                reading.set()
+                assert release.wait(5)
         return lookup(self, key)
 
     @contextmanager
     def counted_connection():
         with connect() as c:
-            opens.append(1)
+            if measuring.get():
+                transaction = []
+                opens.append(transaction)
+
+                def trace(sql):
+                    if sql in ('PRAGMA query_only=ON', 'BEGIN', 'BEGIN IMMEDIATE'):
+                        transaction.append(sql)
+
+                c.set_trace_callback(trace)
             yield c
 
-    with monkeypatch.context() as patch:
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
         patch.setattr(InstrumentRegistry, 'resolve', counted)
         patch.setattr(db, 'connect', counted_connection)
-        result = lab.client.put('/workspace', json=workspace)
-    assert result.status_code == 200
+        request = pool.submit(measured_put)
+        try:
+            # Exercise the same DB and resolver outside the PUT while its
+            # identity snapshot is open, independent of alert polling cadence.
+            assert reading.wait(5)
+            lab.app.state.alerts.store.settings()
+            lab.app.state.alerts.store.list()
+            assert registry.resolve(rows[0]['canonical_id'])
+        finally:
+            release.set()
+        result = request.result()
+    assert result.status_code == 200 and result.json()['saved'] is True
     assert len(opens) == 2  # one read snapshot, one guarded write
+    assert opens == [['PRAGMA query_only=ON', 'BEGIN'], ['BEGIN IMMEDIATE']]
     assert calls.count(rows[0]['canonical_id']) == 1
     assert all(calls.count(r['canonical_id']) == 1 for r in rows)
     assert lab.client.put('/workspace', json=workspace).status_code == 409
+    persisted = db.get('workspace')
+    assert persisted['watchlist_revision'] == result.json()['watchlist_revision']
+    assert [[item['canonical_id'] for item in w['items']] for w in persisted['watchlists'][-len(sizes):]] == [
+        [item['canonical_id'] for item in rows[:n]] for n in sizes]
     saved = lab.get()
     repeated = saved['watchlists'][-1]['items'][0]
     repeated['token'] = rows[1]['token']
