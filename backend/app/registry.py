@@ -1,4 +1,7 @@
 """Canonical global metadata with stable legacy NSE/index aliases."""
+from contextlib import contextmanager
+from copy import copy
+from functools import lru_cache
 import json
 import time
 from .markets import samples, instrument, canonical
@@ -35,6 +38,17 @@ class InstrumentRegistry:
             try: rows=json.loads((resources/'index-verification.json').read_text())
             except (OSError,ValueError): rows=[]
             db.put('index_metadata',{r['ticker']:r for r in rows})
+    @contextmanager
+    def workspace_reader(self):
+        # A private view preserves the full resolver (including aliases and RR
+        # conflict checks). Neither identities nor misses survive the request.
+        with self.db.read_snapshot() as db:
+            reader = copy(self)
+            reader.db = db
+            indices = reader.indices()
+            reader.indices = lambda: indices
+            yield db, lru_cache(maxsize=4096)(reader.resolve)
+
     def indices(self):
         checked=self.db.get('index_metadata',{});result=[]
         for key,name,ticker,exchange in INDICES:

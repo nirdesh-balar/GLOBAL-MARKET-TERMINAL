@@ -2,7 +2,7 @@
 import json
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 VALID_FLAG_COLORS = frozenset({'red', 'blue', 'green', 'orange', 'yellow', 'purple', 'cyan', 'pink'})
@@ -53,6 +53,14 @@ class Database:
         try:
             with c: yield c
         finally: c.close()
+
+    @contextmanager
+    def read_snapshot(self):
+        """One SQLite snapshot for synchronous directory reads on this thread."""
+        with self.connect() as connection:
+            connection.execute('PRAGMA query_only=ON')
+            connection.execute('BEGIN')
+            yield _ReadSnapshot(connection)
 
     def get(self, key, default=None):
         with self.connect() as c:
@@ -206,3 +214,12 @@ class Database:
             aliases.pop(col, None)
         self.put('flag_color_aliases', aliases)
         return aliases
+
+
+class _ReadSnapshot(Database):
+    def __init__(self, connection):
+        self._connection = connection
+
+    def connect(self):
+        # Only the outer read_snapshot owns commit and close.
+        return nullcontext(self._connection)

@@ -310,7 +310,9 @@ export default function App(){
               lists.watchlists.some(list=>list.id===next.active_watchlist)?next.active_watchlist:lists.watchlists[0]?.id||'';
             const grid=next.chart_grid||DEFAULT_GRID;
             const chart_grid={...grid,cards:grid.cards.map(({instrument,...card})=>card)};
-            const result=await api<{watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
+            const result=await api<{saved:boolean;watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
+            if(result?.saved!==true||!Number.isSafeInteger(result.watchlist_revision)||
+               result.watchlist_revision<lists.watchlist_revision)throw new Error('Workspace save was not acknowledged.');
             if(watchlistState.current)watchlistState.current.watchlist_revision=result.watchlist_revision;
             durable.current=next;
             if(!savePending.current)setSaveReceipt({snapshot:next,status:'Saved locally'});
@@ -330,12 +332,25 @@ export default function App(){
     if(delay===0)flushWorkspace();
     else saveTimeout.current=setTimeout(flushWorkspace,delay);
   };
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!workspace)return;
     if(received.current.has(workspace))return;
     requestWorkspaceSave(workspace,250);
     return()=>{if(saveTimeout.current)clearTimeout(saveTimeout.current);};
   },[workspace]);
+  useLayoutEffect(()=>window.terminal.onWorkspaceFlush(async()=>{
+    // The shared operation queue serializes watchlist mutations and saves. Join
+    // the running write and any newer committed edit without retrying failures.
+    for(;;){
+      if(saveTimeout.current!==null)clearTimeout(saveTimeout.current);
+      saveTimeout.current=null;
+      flushWorkspace();
+      const tail=operations.current;
+      await tail.catch(()=>{});
+      if(tail===operations.current&&!savePending.current&&!saveRunning.current)
+        return durable.current===committed.current;
+    }
+  }),[]);
   useEffect(()=>{const handle=(e:KeyboardEvent)=>{if(!chartsOpen||alertSeed)return;const input=isEditingText(e.target);const modal=!!document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]');if(e.key==='Escape'){if(workspaceMenuOpen){setWorkspaceMenuOpen(false);workspaceButtonRef.current?.focus();return;}if(modal){closeSearch();setSettings(false);setIndicatorPane(null);return;}if(layoutMenu){setLayoutMenu(false);return;}if(tool!=='cursor'){setTool('cursor');return;}if(focus){setFocus(false);return;}if(expanded){setExpanded(null);return;}if(nativeState.fullscreen)exitNativeFullscreen();return;}if(input||hasChartPopup())return;if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();openChartSearch(active);}if(!e.metaKey&&!e.ctrlKey&&!e.altKey){if(e.key==='f'){setExpanded(v=>v===active?null:active);}if(e.key==='i'){setIndicatorPane(active);}}};window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle);},[active,chartsOpen,alertSeed,expanded,focus,nativeState.fullscreen,layoutMenu,tool,closeSearch,openChartSearch,exitNativeFullscreen]);
   const updatePane=(id:string,value:Partial<Pane>)=>setWorkspace(w=>w?{...w,panes:w.panes.map(p=>p.id===id?{...p,...(value.timeframe ? {recovered_interval:null} : {}),...value,...(value.local_studies?localStudyPatch(p,value.local_studies):{})}:p)}:w);
   const entry=(row:Instrument|SymbolEntry):SymbolEntry=>({symbol:row.symbol,token:row.token,instrument_id:(row as Instrument).id||(row as SymbolEntry).instrument_id,kind:row.kind,name:row.name,exchange:row.exchange,canonical_id:row.canonical_id,provider:row.provider,category:row.category,country:row.country,currency:row.currency,timezone:row.timezone,calendar:row.calendar,precision:row.precision,contract:row.contract,market_type:row.market_type,native_id:row.native_id,base_asset:row.base_asset,quote_asset:row.quote_asset,identity_version:row.identity_version,legacy_unresolved:row.legacy_unresolved,native_mapping:row.native_mapping,size_decimals:row.size_decimals,trading_availability:row.trading_availability,verified_at:row.verified_at});

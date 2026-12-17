@@ -1,5 +1,22 @@
 # Codex development log
 
+## PR 43 workspace saves and normal shutdown
+
+Quote reads resolve the selected watchlist off the event loop. An initialized
+profile retains the stored index snapshot. Custom identities use a per-read
+directory snapshot. Workspace PUT still validates each row and guards the
+write with the stored watchlist revision.
+
+On normal quit or window close, Electron requests a renderer flush inside the
+existing three-second save budget. The renderer drains the shared queue and
+checks the latest committed snapshot. A failed or timed-out acknowledgement
+is reported as unconfirmed. Forced termination and power loss remain outside
+this contract.
+
+Isolated macOS ARM64 regressions cover concurrent refresh, stale generations,
+revision conflicts, 1,324 custom entries, shutdown with pending debounce,
+SQLite persistence and restart. The historical hosted timeout remains unexplained.
+
 ## Nifty exchange identity verification
 
 Added exact matching for the three verified RR units and the directory-backed STLTECH BE listing. Offline tests cover imports, persistence, Scanner identity and rejection of conflicting data. No new constituent source or grant is enabled.

@@ -620,3 +620,128 @@ def test_automatic_upgrade_rollback_on_error(lab,monkeypatch):
         lab.app.state.nifty.install(batches)
     assert lab.db.get('workspace')==before
     assert all(lab.db.get(k) is None for k in [BACKUP,CACHE,delivery.SYNC])
+
+
+def test_quote_membership_uses_only_selected_list_and_current_directory(lab, monkeypatch):
+    from app.markets import entry
+    import app.main as main
+
+    db, quotes = lab.db, lab.app.state.quotes
+    assert quotes.items('nifty-50') == []
+    lab.supply('nifty-500', 500)
+    original = lab.get()
+    indexed = original['watchlists'][1]['items']
+    custom = [entry(lab.app.state.registry.resolve(f'LAB{i:04}')) for i in range(1000)]
+    original['watchlists'].append(dict(id='local', name='Local', items=custom))
+    db.put('workspace', original)
+    expected = lab.get()['watchlists'][-1]['items']
+    monkeypatch.setattr(main, 'restore_workspace', lambda *a, **kw: pytest.fail('full restore'))
+    monkeypatch.setattr(main, 'normalize_workspace', lambda *a, **kw: pytest.fail('full normalization'))
+    assert quotes.items('nifty-500') == indexed
+    assert quotes.items('local') == expected
+    with db.connect() as c:
+        c.execute("UPDATE securities SET name='New name' WHERE base_symbol='LAB0000'")
+        c.execute("DELETE FROM securities WHERE base_symbol='LAB0001'")
+    original['watchlists'][-1]['name'] = 'Renamed'
+    db.put('workspace', original)
+    updated = quotes.items('local')
+    assert updated[0]['name'] == 'New name' and updated[1]['token'] == '0'
+    assert quotes.items('nifty-500') == indexed
+    original['watchlists'].pop()
+    db.put('workspace', original)
+    assert lab.client.get('/api/quotes/status?watchlist=local').status_code == 404
+
+
+def test_quote_status_does_not_block_concurrent_workspace_put(lab, monkeypatch):
+    from threading import Event
+
+    workspace = lab.get()
+    quotes = lab.app.state.quotes
+    started, release = Event(), Event()
+    read = quotes.membership
+
+    def held(key):
+        started.set()
+        assert release.wait(5)
+        return read(key)
+
+    monkeypatch.setattr(quotes, 'membership', held)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(lab.client.get, '/api/quotes/status?watchlist=nifty-50')
+        try:
+            assert started.wait(5)
+            workspace['sidebar']['sort'] = 'symbol_desc'
+            result = lab.client.put('/workspace', json=workspace)
+            assert result.status_code == 200 and result.json()['saved']
+            assert lab.db.get('workspace')['sidebar']['sort'] == 'symbol_desc'
+            assert not request.done()
+        finally:
+            release.set()
+        assert request.result().json()['accepted']
+
+
+def test_workspace_validation_reuses_only_identity_reads(lab, monkeypatch):
+    from app.markets import entry
+    from app.registry import InstrumentRegistry
+    from contextlib import contextmanager
+
+    db, registry = lab.db, lab.app.state.registry
+    # The measured PUT follows initial profile creation and default normalization.
+    assert lab.client.put('/workspace', json=lab.get()).status_code == 200
+    workspace = lab.get()
+    rows = [entry(registry.resolve(f'LAB{i:04}')) for i in range(1000)]
+    for n in [50, 80, 94, 100, 1000]:
+        workspace['watchlists'].append(dict(id=f'custom-{n}', name=f'Local {n}', items=rows[:n]))
+    calls, opens = [], []
+    lookup, connect = InstrumentRegistry.resolve, db.connect
+
+    def counted(self, key):
+        calls.append(key)
+        return lookup(self, key)
+
+    @contextmanager
+    def counted_connection():
+        with connect() as c:
+            opens.append(1)
+            yield c
+
+    with monkeypatch.context() as patch:
+        patch.setattr(InstrumentRegistry, 'resolve', counted)
+        patch.setattr(db, 'connect', counted_connection)
+        result = lab.client.put('/workspace', json=workspace)
+    assert result.status_code == 200
+    assert len(opens) == 2  # one read snapshot, one guarded write
+    assert calls.count(rows[0]['canonical_id']) == 1
+    assert all(calls.count(r['canonical_id']) == 1 for r in rows)
+    assert lab.client.put('/workspace', json=workspace).status_code == 409
+    saved = lab.get()
+    repeated = saved['watchlists'][-1]['items'][0]
+    repeated['token'] = rows[1]['token']
+    assert lab.client.put('/workspace', json=saved).status_code == 422
+    assert db.get('workspace')['watchlists'][-1]['items'][0]['token'] == rows[0]['token']
+
+
+def test_status_rechecks_generation_after_membership_read(lab, monkeypatch):
+    from threading import Event
+    quotes = lab.app.state.quotes
+    client = lab.client.post('/api/quotes/client').json()['client']
+    owner = dict(client=client, generation=1)
+    assert lab.client.put('/api/quotes/selection', json=dict(
+        watchlist='nifty-50', timeframe='1d', ownership=owner)).json()['accepted']
+    started, release = Event(), Event()
+    read = quotes.membership
+
+    def held(key):
+        started.set()
+        assert release.wait(5)
+        return read(key)
+
+    monkeypatch.setattr(quotes, 'membership', held)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(lab.client.get, '/api/quotes/status', params=dict(watchlist='nifty-50', **owner))
+        try:
+            assert started.wait(5)
+            assert lab.client.request('DELETE', '/api/quotes/selection', json=owner).json()['cancelled']
+        finally:
+            release.set()
+        assert request.result().json() == {'accepted': False}

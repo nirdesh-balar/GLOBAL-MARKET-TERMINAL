@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {holdPendingDebounce} from './workspace-race-barriers.mjs';
 import {mkdtemp, mkdir, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -147,14 +149,21 @@ try{
   await expect(rows()).toHaveCount(1);
   await filter.press('Escape');
   await openWatchlistOptions(page);
+  // Keep the edit pending until the normal quit handshake, even on slow hosts.
+  await page.evaluate(holdPendingDebounce);
   await label('Watchlist sort').selectOption('symbol_desc');
   await label('Watchlist sort').press('Escape');
   await expect(rows().first()).toHaveAttribute('data-testid','watchlist-symbol-LAB0499-EQ');
   await expect.poll(async()=>(await workspace()).active_watchlist).toBe('nifty-500');
+  assert.equal(await page.evaluate(()=>typeof window.releaseWorkspaceDebounce),'function');
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saving…');
   await app.close();
   app=null;
+  assert.equal(execFileSync('/usr/bin/sqlite3',['-readonly',join(profile,'terminal.sqlite3'),
+    "SELECT json_extract(value,'$.sidebar.sort') FROM settings WHERE key='workspace'"],{encoding:'utf8'}).trim(),'symbol_desc');
   await launch();
   const restored=await workspace();
+  assert.equal(restored.sidebar.sort,'symbol_desc');
   assert.equal(restored.active_watchlist,'nifty-500');
   assert.equal(restored.watchlists.length,15);
   assert.deepEqual(restored.watchlists[1].items.map(r=>r.symbol),symbols.map(s=>s+'-EQ'));
@@ -227,6 +236,19 @@ try{
   await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
   const extra=await workspace();
   assert.equal(extra.watchlists.length,20);
+  assert.equal(extra.sidebar.sort,'symbol_desc');
+  assert.equal(extra.active_watchlist,'nifty-500');
+  // Rapid successive edits must publish and persist only the latest sort.
+  await chooseWatchlist(page,'scroll-1000');
+  await openWatchlistOptions(page);
+  for(const order of ['symbol_desc','symbol','symbol_desc','symbol'])
+    await label('Watchlist sort').selectOption(order);
+  await label('Watchlist sort').press('Escape');
+  await expect(rows().first()).toHaveAttribute('data-testid','watchlist-symbol-LAB0000-EQ');
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
+  const latest=await workspace();
+  assert.equal(latest.active_watchlist,'scroll-1000');
+  assert.equal(latest.sidebar.sort,'symbol');
 
   assert.deepEqual(errors,[]);
   console.log('PASS fictional local import, 500 rows, restart, two scanner batches and bounded Grid');

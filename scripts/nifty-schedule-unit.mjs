@@ -55,3 +55,46 @@ await Promise.resolve();
 assert.equal(timer,undefined);
 assert.equal(listeners.size,0);
 console.log('PASS local startup, effective date IST, daily, stale reconnect, single in-flight, bounded backoff, disposal');
+
+// Test normal quit without a real clock or an Electron process.
+const {EventEmitter}=await import('node:events');
+const shutdown=await build({entryPoints:['desktop/electron/quitSaves.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const {drainQuitSaves}=await import('data:text/javascript;base64,'+Buffer.from(shutdown.outputFiles[0].text).toString('base64'));
+const ipc=new EventEmitter();
+const contents={mainFrame:{},isCrashed:()=>false,isDestroyed:()=>false,
+  send(channel,id){assert.equal(channel,'drain-workspace');this.id=id;}};
+const reply=(ok,id=contents.id,frame=contents.mainFrame)=>ipc.emit('workspace-drained',{sender:contents,senderFrame:frame},id,ok);
+const nativeTimeout=globalThis.setTimeout,nativeClear=globalThis.clearTimeout;
+try{
+  let expire;
+  globalThis.setTimeout=(cb,ms)=>{assert.equal(ms,3000);assert.equal(expire,undefined);expire=cb;return cb;};
+  globalThis.clearTimeout=cb=>{assert.equal(cb,expire);expire=undefined;};
+  const pending=new Set();
+  const drain=()=>drainQuitSaves(ipc,contents,pending);
+  const first=drain();
+  const stale=contents.id;
+  reply(false,'wrong');reply(false,stale,{});
+  const last=Promise.withResolvers();
+  pending.add(last.promise);
+  reply(true);
+  assert.equal(await Promise.race([first,Promise.resolve('pending')]),'pending');
+  last.resolve();
+  assert.equal(await first,'confirmed');
+  pending.clear();
+  const rejected=drain();
+  reply(true,stale);reply(false);
+  assert.equal(await rejected,'unconfirmed');
+  pending.add(Promise.reject(Error('fixture failure')));
+  const failed=drain();reply(true);
+  assert.equal(await failed,'unconfirmed');
+  pending.clear();
+  const timeout=drain();expire();
+  assert.equal(await timeout,'timeout');
+  reply(true);
+  assert.equal(ipc.listenerCount('workspace-drained'),0);
+  assert.equal(expire,undefined);
+}finally{
+  globalThis.setTimeout=nativeTimeout;
+  globalThis.clearTimeout=nativeClear;
+}
+console.log('PASS shutdown save correlation, late writes, failure, timeout and listener disposal');

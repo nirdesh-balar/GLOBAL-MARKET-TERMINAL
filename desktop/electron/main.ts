@@ -1,3 +1,4 @@
+import { drainQuitSaves } from './quitSaves';
 import {pineFile} from './pineFiles';
 import {backendProcess,electronProcess,performanceSampler} from './performanceDiagnostics';
 import type {MarketPerformance} from '../src/services/performanceTypes';
@@ -316,6 +317,12 @@ function createWindow(){
       }))).catch(()=>{});
     });
   }
+  // A window-close request can otherwise destroy the renderer before before-quit.
+  window.on('close',event=>{
+    if(shutdownFinished)return;
+    event.preventDefault();
+    if(!quitting)app.quit();
+  });
   nativeWindow.observe(window);
   const contents=window.webContents;
   window.webContents.on('did-finish-load',()=>{void readiness?.then(()=>localFetch('/api/streams/events?cursor=0&wait=0','GET')).then(value=>window?.webContents.send('market-stream',value)).catch(()=>{});});
@@ -357,7 +364,8 @@ app.on('before-quit',event=>{
  if(shutdown){if(!shutdownFinished)event.preventDefault();return;}
  event.preventDefault();quitting=true;streamBridge?.abort();alertNotifications?.close();updates?.close();
  shutdown=(async()=>{
-  if(pendingSaves.size)await Promise.race([Promise.allSettled([...pendingSaves]),new Promise(resolve=>setTimeout(resolve,3000))]);
+  const result=await drainQuitSaves(ipcMain,window?.webContents,pendingSaves).catch(()=>'unconfirmed');
+  if(result!=='confirmed')console.error('Workspace save not confirmed during shutdown',result);
   for(const controller of requests.values())controller.abort();requests.clear();
   try{await stopOwnedBackend(backend,auth);}catch{reportBackendError(PRODUCT_NAME+' shutdown','The owned backend did not confirm shutdown. Its owned process did not exit. Relaunch after checking the saved application logs.');}
  })().finally(()=>{shutdownFinished=true;app.quit();});

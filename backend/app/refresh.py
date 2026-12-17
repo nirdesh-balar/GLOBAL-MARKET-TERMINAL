@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Annotated, Literal
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from .models import Timeframe
@@ -160,7 +161,8 @@ class WatchlistRefresh:
     MAX_CLIENTS = 8
     MAX_VALUES = 512
 
-    def __init__(self, db, registry, history, workspace, clock=time.time):
+    def __init__(self, db, registry, history, workspace, *, membership, clock=time.time):
+        self.membership = membership
         self.db, self.registry, self.history, self.workspace = db, registry, history, workspace
         self.clock = clock
         self.values = OrderedDict()
@@ -191,29 +193,39 @@ class WatchlistRefresh:
                 rows = self.db.get_flags_by_color(color)
                 return [flag_row_to_symbol_entry(r) for r in rows]
             raise HTTPException(404, f'Unknown color watchlist: {color}')
-        selected = next((w for w in self.workspace()['watchlists'] if w['id'] == watchlist), None)
-        if selected is None:
-            raise HTTPException(404, 'Watchlist no longer exists.')
-        return selected['items']
+        return self.membership(watchlist)
 
-    def status(self, watchlist, timeframe='1d', owner=None, sequence=None, job_id=None):
-        selection = Selection(watchlist=watchlist, timeframe=timeframe)
+    def _status_client(self, selection, owner, sequence, job_id):
         if owner:
             client = self.clients.get(owner.client)
             if not self._owns(client, owner, selection):
-                return dict(accepted=False)
+                return None
             if sequence is not None and (client.sequence != sequence or not client.job or client.job['id'] != job_id):
-                return dict(accepted=False)
+                return None
         else:
             # Unscoped reads support existing diagnostics. Unscoped writes can
             # only affect the separate legacy job.
             matching = (c for c in (*self.clients.values(), self.legacy) if c.selection == selection)
             client = max(matching, key=lambda c: c.revision, default=self.legacy)
-        return self._status(selection, client)
+        return client
 
-    def _status(self, selection, client):
+    def status(self, watchlist, timeframe='1d', owner=None, sequence=None, job_id=None, *, items=None):
+        selection = Selection(watchlist=watchlist, timeframe=timeframe)
+        client = self._status_client(selection, owner, sequence, job_id)
+        if client is None:
+            return dict(accepted=False)
+        return self._status(selection, client, self.items(watchlist) if items is None else items)
+
+    async def read_status(self, watchlist, timeframe, owner, sequence, job_id):
+        # Re-check ownership after the read. Retirement can overtake this request.
+        selection = Selection(watchlist=watchlist, timeframe=timeframe)
+        if self._status_client(selection, owner, sequence, job_id) is None:
+            return dict(accepted=False)
+        items = await run_in_threadpool(self.items, watchlist)
+        return self.status(watchlist, timeframe, owner, sequence, job_id, items=items)
+
+    def _status(self, selection, client, items):
         watchlist, timeframe = selection.watchlist, selection.timeframe
-        items = self.items(watchlist)
         job = client.job if client.selection == selection else None
         interval = self.preferences()['watchlist_interval'] or 300
         rows = {}
@@ -266,7 +278,7 @@ class WatchlistRefresh:
             client = self.clients.get(owner.client)
             if not client or owner.generation <= client.generation:
                 return dict(accepted=self._owns(client, owner, selection))
-            self.items(selection.watchlist)
+            await run_in_threadpool(self.items, selection.watchlist)
             await self._cancel(client=client)
             client.generation, client.selection = owner.generation, selection
             client.job, client.task, client.sequence = None, None, 0
@@ -314,12 +326,12 @@ class WatchlistRefresh:
                 log.debug('quote_start_rejected generation=%s sequence=%s', owner.generation, owner.sequence)
                 return dict(accepted=False)
             if owner and owner.sequence == client.sequence:
-                return self._status(selection, client)
+                return self._status(selection, client, await run_in_threadpool(self.items, watchlist))
             return await self._start(client, selection, force, automatic, active_symbol, owner, viewport)
 
     async def _start(self, client, selection, force, automatic, active_symbol, owner, viewport):
         watchlist, timeframe = selection.watchlist, selection.timeframe
-        items = self.items(watchlist)
+        items = await run_in_threadpool(self.items, watchlist)
         keys = list(dict.fromkeys(identity(r) for r in items))
         # A renderer can only narrow the selected list, never add provider targets.
         if viewport is not None:
@@ -338,7 +350,7 @@ class WatchlistRefresh:
                 and client.task and not client.task.done()
                 and (job['force'] or (not force and (automatic or not job['automatic'])))):
             log.debug('quote_start_coalesced generation=%s sequence=%s', client.generation, client.sequence)
-            return self._status(selection, client)
+            return self._status(selection, client, items)
         if owner:
             await self._cancel(client=client)
         else:
@@ -375,7 +387,7 @@ class WatchlistRefresh:
                         if key.startswith('hyperliquid:') and getattr(self.registry,'hyperliquid',None):await self.registry.hyperliquid.ensure()
                         security = self.registry.resolve(key)
                         if security and security.get('provider')=='hyperliquid':
-                            saved=next((r for w in self.workspace().get('watchlists',[]) for r in w['items'] if (r.get('canonical_id') or r.get('instrument_id'))==key),{})
+                            saved=next((r for w in (await run_in_threadpool(self.workspace)).get('watchlists',[]) for r in w['items'] if (r.get('canonical_id') or r.get('instrument_id'))==key),{})
                             if not saved and watchlist.startswith('color:'):
                                 saved=next((r for r in items if (r.get('canonical_id') or r.get('instrument_id') or r.get('symbol'))==key),{})
                             if saved.get('native_mapping'):security={**security,'native_mapping':saved['native_mapping']}
@@ -409,7 +421,7 @@ class WatchlistRefresh:
 
         client.task = asyncio.create_task(run())
         client.task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
-        return self._status(selection, client)
+        return self._status(selection, client, items)
 
     async def close(self):
         async with self.selection_lock:
@@ -459,7 +471,7 @@ def routes(service):
         if (client is None) != (generation is None) or (sequence is None) != (job is None) or (sequence and not client):
             raise HTTPException(422, 'Incomplete Watchlist refresh ownership.')
         owner = Ownership(client=client, generation=generation) if client is not None else None
-        return service.status(watchlist, timeframe, owner, sequence, job)
+        return await service.read_status(watchlist, timeframe, owner, sequence, job)
 
     @router.post('/api/quotes/snapshot')
     async def snapshot(value: SnapshotRequest):
