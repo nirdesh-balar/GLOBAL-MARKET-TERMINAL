@@ -1,3 +1,4 @@
+import { drainQuitSaves } from './quitSaves';
 import {pineFile} from './pineFiles';
 import {backendProcess,electronProcess,performanceSampler} from './performanceDiagnostics';
 import type {MarketPerformance} from '../src/services/performanceTypes';
@@ -92,11 +93,18 @@ if(process.env.GMT_TEST_APP_DATA_ROOT){const dataRoot=process.env.GMT_TEST_APP_D
 const previewSeed=['phase6-stage3','phase6-stage4','phase6-stage5','phase6-stage6','phase6-stage6.5','phase6-stage6.6'].includes(previewStage)&&!process.env.IMT_TEST_DATA_DIR?join(app.getPath('appData'),previewStage==='phase6-stage6.6'?'Indian Market Terminal Drawing Preview Stage 6.5':previewStage==='phase6-stage6.5'?'Indian Market Terminal Drawing Preview Stage 6':previewStage==='phase6-stage6'?'Indian Market Terminal Drawing Preview Stage 5':previewStage==='phase6-stage5'?'Indian Market Terminal Drawing Preview Stage 4':previewStage==='phase6-stage4'?'Indian Market Terminal Drawing Preview Stage 3':'Indian Market Terminal Drawing Preview','terminal.sqlite3'):undefined;
 if(preview&&!process.env.IMT_TEST_DATA_DIR){const directory=join(app.getPath('appData'),previewStage==='phase6-stage6.7-G1'?'Indian Market Terminal Drawing Preview Stage 6.7-G.1':previewStage==='phase6-stage6.7-G'?'Indian Market Terminal Drawing Preview Stage 6.7-G':previewStage==='phase6-stage6.7-F'?'Indian Market Terminal Drawing Preview Stage 6.7-F':previewStage==='phase6-stage6.7-E3B'?'Indian Market Terminal Drawing Preview Stage 6.7-E3B':previewStage==='phase6-stage6.7-E3A'?'Indian Market Terminal Drawing Preview Stage 6.7-E3A':previewStage==='phase6-stage6.7-E2'?'Indian Market Terminal Drawing Preview Stage 6.7-E2':previewStage==='phase6-stage6.7-E1.1'?'Indian Market Terminal Drawing Preview Stage 6.7-E1.1':previewStage==='phase6-stage6.7-E1'?'Indian Market Terminal Drawing Preview Stage 6.7-E1':previewStage==='phase6-stage6.7-D'?'Indian Market Terminal Drawing Preview Stage 6.7-D':previewStage==='phase6-stage6.7-C'?'Indian Market Terminal Drawing Preview Stage 6.7-C':previewStage==='phase6-stage6.7-B'?'Indian Market Terminal Drawing Preview Stage 6.7-B':previewStage==='phase6-stage6.7-A'?'Indian Market Terminal Drawing Preview Stage 6.7-A':previewStage==='phase6-stage6.6'?'Indian Market Terminal Drawing Preview Stage 6.6':previewStage==='phase6-stage6.5'?'Indian Market Terminal Drawing Preview Stage 6.5':previewStage==='phase6-stage6'?'Indian Market Terminal Drawing Preview Stage 6':previewStage==='phase6-stage5'?'Indian Market Terminal Drawing Preview Stage 5':previewStage==='phase6-stage4'?'Indian Market Terminal Drawing Preview Stage 4':previewStage==='phase6-stage3'?'Indian Market Terminal Drawing Preview Stage 3':'Indian Market Terminal Drawing Preview');mkdirSync(directory,{recursive:true,mode:0o700});app.setPath('userData',directory);}
 if(stable&&(!process.env.IMT_TEST_DATA_DIR||process.env.GMT_TEST_APP_DATA_ROOT)){const directory=join(app.getPath('appData'),PRODUCT_NAME);mkdirSync(directory,{recursive:true,mode:0o700});app.setPath('userData',directory);}
-if(dev&&!process.env.IMT_TEST_DATA_DIR){const directory=join(app.getPath('appData'),'GLOBAL MARKET TERMINAL Development');mkdirSync(directory,{recursive:true,mode:0o700});app.setPath('userData',directory);}
+const reviewCopy=dev&&process.argv.includes('--gmt-nifty-review');
+if(reviewCopy&&!ownerReview)rejectLaunch('Nifty review requires the background owner review launch.');
+if(dev&&!process.env.IMT_TEST_DATA_DIR){
+  const directory=join(app.getPath('appData'),reviewCopy?'GLOBAL MARKET TERMINAL Nifty Review':'GLOBAL MARKET TERMINAL Development');
+  if(reviewCopy&&!existsSync(join(directory,'terminal.sqlite3')))rejectLaunch('Prepare the isolated Nifty review copy first.');
+  mkdirSync(directory,{recursive:true,mode:0o700});
+  app.setPath('userData',directory);
+}
 if(process.env.IMT_TEST_DATA_DIR){mkdirSync(process.env.IMT_TEST_DATA_DIR,{recursive:true,mode:0o700});app.setPath('userData',process.env.IMT_TEST_DATA_DIR);}
 const alertPath=(path:string)=>/^\/api\/alerts(?:\/(?:status|settings|history(?:\/clear)?|[a-f0-9]{32}(?:\/delete)?))?$/.test(path);
 const flagPath=(path:string)=>/^\/api\/flags(?:\/.*)?$/.test(path);
-const allowed=new Set([quoteClientPath,'/api/quotes/selection','/api/studies/context','/api/streams/status','/api/streams/consumers','/api/streams/events','/api/streams/lifecycle','/api/hyperliquid/catalogue','/api/crypto-migration/candidates','/api/providers/status','/api/crypto-migration/preview','/api/crypto-migration/postpone','/api/crypto-migration/commit','/api/crypto-migration/restore','/health','/workspace','/api/securities/search','/api/securities/refresh','/api/history','/api/history/refresh','/api/quotes/snapshot','/api/quotes/status','/api/quotes/cancel','/api/refresh/preferences','/api/history/status','/api/history/preferences','/api/cache/clear','/api/instruments/search','/api/instruments/discover','/api/markets','/api/indices','/api/indicators/calculate','/api/provider/status','/api/watchlists/mutate','/api/watchlists/import/preview','/api/watchlists/import/commit','/api/flags','/api/flags/remove','/api/flags/clear','/api/flags/aliases']);
+const allowed=new Set([quoteClientPath,'/api/quotes/selection','/api/studies/context','/api/streams/status','/api/streams/consumers','/api/streams/events','/api/streams/lifecycle','/api/hyperliquid/catalogue','/api/crypto-migration/candidates','/api/providers/status','/api/crypto-migration/preview','/api/crypto-migration/postpone','/api/crypto-migration/commit','/api/crypto-migration/restore','/health','/workspace','/api/securities/search','/api/securities/refresh','/api/history','/api/history/refresh','/api/quotes/snapshot','/api/quotes/status','/api/quotes/cancel','/api/refresh/preferences','/api/history/status','/api/history/preferences','/api/cache/clear','/api/instruments/search','/api/instruments/discover','/api/markets','/api/indices','/api/indicators/calculate','/api/provider/status','/api/watchlists/nifty','/api/watchlists/mutate','/api/watchlists/import/preview','/api/watchlists/import/commit','/api/flags','/api/flags/remove','/api/flags/clear','/api/flags/aliases']);
 function python(){const candidate=backendExecutable(root,false);if(!existsSync(candidate))throw new Error('Run npm run setup to install the local Python backend.');return candidate;}
 async function startBackend(){
   const executable=app.isPackaged?backendExecutable(process.resourcesPath,true):python();
@@ -184,7 +192,7 @@ async function localFetch(path:string,method:string,body?:unknown,signal?:AbortS
 ipcMain.handle('api',async(event,path:string,method='GET',body?:unknown,requestId?:string)=>{
   trusted(event);const url=new URL(path,'http://127.0.0.1');
   if(url.origin!=='http://127.0.0.1'||!(allowed.has(url.pathname)||alertPath(url.pathname)||flagPath(url.pathname)||/^\/api\/screener\/(universes|conditions|presets|history|jobs(?:\/[a-f0-9]{32}(?:\/(?:results|cancel))?)?)$/.test(url.pathname))||!['GET','POST','PUT','DELETE'].includes(method))throw new Error('API operation not allowed');
-  if(JSON.stringify(body??'').length>(url.pathname.startsWith('/api/watchlists/import/')?1_500_000:url.pathname==='/api/indicators/calculate'?16_000_000:(url.pathname==='/workspace'||url.pathname==='/api/screener/presets')?4_000_000:256_000))throw new Error('Request too large');
+  if(JSON.stringify(body??'').length>((url.pathname.startsWith('/api/watchlists/import/')||url.pathname==='/api/watchlists/nifty')?1_500_000:url.pathname==='/api/indicators/calculate'?16_000_000:(url.pathname==='/workspace'||url.pathname==='/api/screener/presets')?4_000_000:256_000))throw new Error('Request too large');
   if(requestId!==undefined&&(typeof requestId!=='string'||requestId.length>80||requests.has(requestId)))throw new Error('Invalid request identifier');
   const controller=new AbortController();if(requestId)requests.set(requestId,controller);
   const document=url.pathname===quoteClientPath?getQuoteDocument(event.sender):undefined;
@@ -309,6 +317,12 @@ function createWindow(){
       }))).catch(()=>{});
     });
   }
+  // A window-close request can otherwise destroy the renderer before before-quit.
+  window.on('close',event=>{
+    if(shutdownFinished)return;
+    event.preventDefault();
+    if(!quitting)app.quit();
+  });
   nativeWindow.observe(window);
   const contents=window.webContents;
   window.webContents.on('did-finish-load',()=>{void readiness?.then(()=>localFetch('/api/streams/events?cursor=0&wait=0','GET')).then(value=>window?.webContents.send('market-stream',value)).catch(()=>{});});
@@ -350,7 +364,8 @@ app.on('before-quit',event=>{
  if(shutdown){if(!shutdownFinished)event.preventDefault();return;}
  event.preventDefault();quitting=true;streamBridge?.abort();alertNotifications?.close();updates?.close();
  shutdown=(async()=>{
-  if(pendingSaves.size)await Promise.race([Promise.allSettled([...pendingSaves]),new Promise(resolve=>setTimeout(resolve,3000))]);
+  const result=await drainQuitSaves(ipcMain,window?.webContents,pendingSaves).catch(()=>'unconfirmed');
+  if(result!=='confirmed')console.error('Workspace save not confirmed during shutdown',result);
   for(const controller of requests.values())controller.abort();requests.clear();
   try{await stopOwnedBackend(backend,auth);}catch{reportBackendError(PRODUCT_NAME+' shutdown','The owned backend did not confirm shutdown. Its owned process did not exit. Relaunch after checking the saved application logs.');}
  })().finally(()=>{shutdownFinished=true;app.quit();});

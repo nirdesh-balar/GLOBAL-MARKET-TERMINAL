@@ -1,4 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
+// Only return a boolean for a main-initiated drain. No IPC or nonce crosses the bridge.
+let flushWorkspace:(()=>Promise<boolean>)|undefined;
+ipcRenderer.on('drain-workspace',async(_event,id)=>{
+  let ok=false;
+  try{ok=!!flushWorkspace && await flushWorkspace()===true;}
+  catch{ok=false;}
+  finally{ipcRenderer.send('workspace-drained',id,ok);}
+});
 contextBridge.exposeInMainWorld('terminal',{
   platform:process.platform,
   updateControl:(action:'status'|'check'|'preferences'|'restart',value?:boolean)=>ipcRenderer.invoke('application-updates',action,value),
@@ -11,6 +19,10 @@ contextBridge.exposeInMainWorld('terminal',{
   selectDrawingImage:()=>ipcRenderer.invoke('select-drawing-image'),
   performanceDiagnostics:()=>ipcRenderer.invoke('performance-diagnostics'),
   windowControl:(action:unknown)=>ipcRenderer.invoke('window-control',action),
+  onWorkspaceFlush:(callback:()=>Promise<boolean>)=>{
+    flushWorkspace=callback;
+    return ()=>{if(flushWorkspace===callback)flushWorkspace=undefined;};
+  },
   onWindowState:(callback:(state:{fullscreen:boolean;transitioning:boolean})=>void)=>{const handler=(_event:unknown,state:{fullscreen:boolean;transitioning:boolean})=>{if(state&&typeof state.fullscreen==='boolean'&&typeof state.transitioning==='boolean')callback(state);};ipcRenderer.on('window-state',handler);return()=>ipcRenderer.removeListener('window-state',handler);},
   watchlistFile:(action:'import'|'export'|'export-excel',id?:string,extra?:unknown)=>ipcRenderer.invoke('watchlist-file',action,id,extra),
   pineFile:(action:'import'|'export',data?:string)=>ipcRenderer.invoke('pine-file',action,data),

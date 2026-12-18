@@ -2,6 +2,7 @@ import asyncio,copy,json,sqlite3,sys
 from pathlib import Path
 from unittest.mock import patch
 import pytest
+from fixtures import legacy_watchlists
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app.market_router import MarketDataRouter,hyperliquid_id,enrich
@@ -94,7 +95,7 @@ def test_local_crypto_apis_pending_and_no_calls(client,application):
  assert application.state.history.provider.calls==before
 
 def seed(application,with_alert=False):
- db=application.state.db;w=restore_workspace(db,application.state.registry)
+ legacy_watchlists(application);db=application.state.db;w=restore_workspace(db,application.state.registry)
  next(r for r in w['watchlists'] if r['id']=='crypto')['items']=[entry(r) for r in samples() if r['kind']=='crypto'] # Explicit pre-cleanup saved profile fixture.
  row=entry(btc());w['panes'][0].update(row)
  w['panes'][0]['drawing_sets']={btc()['canonical_id']+'/1d':[dict(id='legacy-line',kind='horizontal',version=2,anchors=[dict(time=1700000000,price=30000)],color='#86aaf9',width=2,params={})]}

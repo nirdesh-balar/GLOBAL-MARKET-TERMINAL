@@ -36,7 +36,7 @@ const isCancelled = (error: unknown) => cleanError(error).kind === 'cancelled';
 
 export function useWatchlistQuotes(
   watchlist: string, signature: string, enabled: boolean,
-  preferences: RefreshPreferences | null, timeframe = '1d', activeSymbol?: string,
+  preferences: RefreshPreferences | null, timeframe = '1d', activeSymbol?: string, viewport?: string[],
 ) {
   const selectionKey = JSON.stringify([watchlist, timeframe, signature]);
   const [display, setDisplay] = useState<{key:string;snapshot:QuoteSnapshot} | null>(null);
@@ -129,7 +129,7 @@ export function useWatchlistQuotes(
         const client = await select();
         if (!client || !isCurrent()) return;
         let value = await request<OwnedSnapshot>('/api/quotes/snapshot', 'POST', {
-          watchlist, timeframe, force, automatic, active_symbol:symbolRef.current,
+          watchlist, timeframe, force, automatic, active_symbol:symbolRef.current, viewport,
           ownership:{client, generation, sequence:current.sequence},
         });
         if (!isCurrent() || !matches(value, current.sequence) || !value.job) return;
@@ -172,7 +172,7 @@ export function useWatchlistQuotes(
       for (const id of requests) window.terminal.cancel(id);
       void clientRef.current?.then(client => api(quoteSelectionPath, 'DELETE', {client, generation})).catch(() => {});
     };
-  }, [watchlist, timeframe, selectionKey, enabled, prefsReady]);
+  }, [watchlist, timeframe, selectionKey, enabled, prefsReady, viewport]);
 
   useRefreshTask('selected-watchlist:'+watchlist+':'+timeframe, enabled && prefsReady,
     preferences?.watchlist_interval || 0, () => runRef.current(false, true));

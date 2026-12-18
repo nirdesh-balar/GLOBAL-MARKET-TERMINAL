@@ -1,5 +1,42 @@
 # Codex development log
 
+## PR 43 workspace saves and normal shutdown
+
+Quote reads resolve the selected watchlist off the event loop. An initialized
+profile retains the stored index snapshot. Custom identities use a per-read
+directory snapshot. Workspace PUT still validates each row and guards the
+write with the stored watchlist revision.
+
+On normal quit or window close, Electron requests a renderer flush inside the
+existing three-second save budget. The renderer drains the shared queue and
+checks the latest committed snapshot. A failed or timed-out acknowledgement
+is reported as unconfirmed. Forced termination and power loss remain outside
+this contract.
+
+Isolated macOS ARM64 regressions cover concurrent refresh, stale generations,
+revision conflicts, 1,324 custom entries, shutdown with pending debounce,
+SQLite persistence and restart. The historical hosted timeout remains unexplained.
+
+## Nifty exchange identity verification
+
+Added exact matching for the three verified RR units and the directory-backed STLTECH BE listing. Offline tests cover imports, persistence, Scanner identity and rejection of conflicting data. No new constituent source or grant is enabled.
+
+## Nifty review profile
+
+Separated reversible list metadata from membership validation. Empty index lists show a pending status. The optional macOS development review uses a dedicated copy. Ordinary migration and publication checks remain strict. Native Windows validation remains pending.
+
+## Nifty constituent delivery
+
+Added permission-gated publication validation, offline initialization, migration with rollback and update scheduling. Automatic migration preserves numbered custom lists. No production constituent snapshot or endpoint has been approved. See [delivery and release verification](NIFTY_WATCHLISTS.md).
+
+## Continuous Watchlists
+
+Replaced sidebar pages with a virtual list and bounded visible-row quotes. Updated the reversible replacement preview and backup to include legacy Nifty 1 through Nifty 5. Scanner batches and Grid limits are unchanged.
+
+## Local Nifty watchlists
+
+Built on PR #42 head `7049f69641b7c9d5ab00383f8c3bee18ded87f42`. New profiles start with 15 empty index lists. Existing profiles retain their lists until confirmed migration. [Import and recovery](NIFTY_WATCHLISTS.md) describes the local-only reference cache. No index feed, snapshot, release approval or production profile migration is included. The deterministic and native fixtures do not verify live composition.
+
 ## Workspace reconciliation
 
 Catalogue responses are applied only to the saved edit generation that requested them. A superseded read leaves the latest revision pending. The next health poll reconciles after a successful manual save or newer edit. Native fixtures cover autosave ordering, catalogue normalization, Watchlist revision and recovery after failed reads and writes.

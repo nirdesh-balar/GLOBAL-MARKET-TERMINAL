@@ -9,6 +9,7 @@ import {symbolLabel,api} from '../services/api';
 import type {ExcelWatchlistRow,ExcelExportPayload} from '../export/excelWorkbook';
 import {WatchlistPopover} from '../watchlists/WatchlistPopover';
 import {MARKET_SECTIONS,marketSection,type MarketSection} from '../watchlists/marketSections';
+import {NiftyMembership,indexList,type IndexRequest} from '../watchlists/NiftyMembership';
 import {WatchlistDialog} from '../watchlists/WatchlistDialog';
 import {ImportWatchlist} from '../watchlists/ImportWatchlist';
 import {identity,type WatchlistMutation,type ImportCommit,type WatchlistResult} from '../watchlists/types';
@@ -100,7 +101,11 @@ export function compareSymbolEntries(
     return 0;
 }
 
-export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRefresh, refreshPreferences, onRefreshPreferences, refreshPaused, workspace, indices, active, onChange, onOpen, onSearch, onAlert, onMutate, onImport, activeTimeframe, onGrid, onClose }: { onClose: () => void; onGrid: (rows: SymbolEntry[], source: string) => void; onMigration: (row: SymbolEntry) => void; snapshots: QuoteSnapshot | null; quoteError: string; onQuoteRefresh: () => void; refreshPreferences: RefreshPreferences | null; onRefreshPreferences: (value: RefreshPreferences) => void; refreshPaused: boolean; workspace: Workspace; indices: Instrument[]; active: string; onChange: (w: Workspace) => void; onOpen: (row: SymbolEntry, paneId: string) => void; onSearch: () => void; onAlert: (row: SymbolEntry) => void; onMutate: (op: WatchlistMutation) => Promise<WatchlistResult>; onImport: (value: ImportCommit) => Promise<WatchlistResult>; activeTimeframe?: Timeframe }) {
+// Small lists already fit in one bounded render. Larger lists share a single
+// scroll axis across market headings, collapsed sections and instrument rows.
+const rowHeight = 30, headingHeight = 26, overscan = 6;
+
+export function WatchlistSidebar({ onViewport, membership,indexWarning,onMigration, snapshots, quoteError, onQuoteRefresh, refreshPreferences, onRefreshPreferences, refreshPaused, workspace, indices, active, onChange, onOpen, onSearch, onAlert, onMutate, onImport, activeTimeframe, onGrid, onClose }: { onViewport:(view:{list:string;ids:string[]})=>void; membership:IndexRequest; indexWarning:string; onClose: () => void; onGrid: (rows: SymbolEntry[], source: string) => void; onMigration: (row: SymbolEntry) => void; snapshots: QuoteSnapshot | null; quoteError: string; onQuoteRefresh: () => void; refreshPreferences: RefreshPreferences | null; onRefreshPreferences: (value: RefreshPreferences) => void; refreshPaused: boolean; workspace: Workspace; indices: Instrument[]; active: string; onChange: (w: Workspace) => void; onOpen: (row: SymbolEntry, paneId: string) => void; onSearch: () => void; onAlert: (row: SymbolEntry) => void; onMutate: (op: WatchlistMutation) => Promise<WatchlistResult>; onImport: (value: ImportCommit) => Promise<WatchlistResult>; activeTimeframe?: Timeframe }) {
     const [query, setQuery] = useState(''), [manage, setManage] = useState(false), [name, setName] = useState(''), [action, setAction] = useState<'create' | 'rename' | 'duplicate'>('create'), [drag, setDrag] = useState<string | null>(null), [target, setTarget] = useState('active'), [width, setWidth] = useState(Math.round(workspace.sidebar.width || 320)), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [removeList, setRemoveList] = useState<Watchlist | null>(null), [clearConfirm, setClearConfirm] = useState(false), [importing, setImporting] = useState(false), [menu, setMenu] = useState<{ row: SymbolEntry; x: number; y: number } | null>(null), [destination, setDestination] = useState('');
     const [rowPicker, setRowPicker] = useState<{ row: SymbolEntry; x: number; y: number; trigger: HTMLButtonElement } | null>(null);
     const [aliasInput, setAliasInput] = useState('');
@@ -181,7 +186,22 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
  const [resortEpoch, setResortEpoch] = useState(0);
  const triggerResort = useCallback(() => setResortEpoch(e => e + 1), []);
 
- const scrollPosRef = useRef<number>(0);
+ const [viewport,setViewport]=useState({top:0,height:0});
+ const measure=useCallback(()=>{
+    const el=rows.current;
+    if(!el)return;
+    const height=el.clientHeight-(el.querySelector<HTMLElement>('.watch-columns')?.offsetHeight??0);
+    const top=el.scrollTop;
+    setViewport(v=>v.top===top&&v.height===height?v:{top,height});
+ },[]);
+ useLayoutEffect(()=>{
+    const el=rows.current;
+    if(!el)return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return ()=>observer.disconnect();
+ },[measure]);
  const reorderScroll = useRef<{ list: string; top: number; order: string[] } | null>(null);
  const anchorRef = useRef<{ id: string; offset: number } | null>(null);
 
@@ -207,9 +227,11 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         items: getSymbolsForColor(activeColor)
     } : (workspace.watchlists.find(w => w.id === workspace.active_watchlist) || workspace.watchlists[0] || { id: '', name: 'Watchlists', items: [] });
     const hasCurrent = Boolean(current.id);
+    const [membershipOpen,setMembershipOpen]=useState(false);
+    const managed=indexList(current.id);
     const favourites = workspace.watchlists.find(list => list.id === 'favourites');
 
-    const isMarket = !isColored && (Boolean(current.market) || ['stocks', 'us', 'global', 'indices', 'global_indices', 'crypto', 'forex', 'commodities', 'funds'].includes(current.id));
+    const isMarket = !isColored && (managed || Boolean(current.market) || ['stocks', 'us', 'global', 'indices', 'global_indices', 'crypto', 'forex', 'commodities', 'funds'].includes(current.id));
     const hiddenSymbols = (workspace.hidden_symbols?.[current.id] || []);
     const hasHidden = hiddenSymbols.length > 0;
 
@@ -292,36 +314,6 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         items.push(item);
     }
 
-    useLayoutEffect(() => {
-        const container = rows.current;
-        if (!container) return;
-
-        const pendingScroll = reorderScroll.current;
-        if (pendingScroll && pendingScroll.list === current.id && isManual &&
-            current.items.every((row, i) => identity(row) === pendingScroll.order[i])) {
-            container.scrollTop = pendingScroll.top;
-            scrollPosRef.current = container.scrollTop;
-            reorderScroll.current = null;
-            anchorRef.current = null;
-            return;
-        }
-        if (!busy) reorderScroll.current = null;
-        if (anchorRef.current) {
-            const anchor = anchorRef.current;
-            anchorRef.current = null;
-            const row = container.querySelector(`[data-identity="${CSS.escape(anchor.id)}"]`);
-            if (row) {
-                container.scrollTop += row.getBoundingClientRect().top - container.getBoundingClientRect().top + anchor.offset;
-                scrollPosRef.current = container.scrollTop;
-                return;
-            }
-        }
-
-        if (scrollPosRef.current > 0 && container.scrollTop === 0) {
-            container.scrollTop = scrollPosRef.current;
-        }
-    });
-
     const groupPreference = workspace.sidebar.groups?.[current.id];
     const grouped = groupPreference !== undefined;
     const collapsedGroups = groupPreference || [];
@@ -330,7 +322,78 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
     const visibleItems = groups
         ? MARKET_SECTIONS.flatMap(([id]) => collapsedGroups.includes(id) ? [] : groups.get(id)!)
         : items;
-    const visiblePositions = groups ? new Map(visibleItems.map((item,index)=>[item,index])) : null;
+    const activePaneSymbol = identity(workspace.panes.find(p => p.id === active) || workspace.panes[0]);
+    const offsets:number[]=[];
+    const groupStarts=new Map<MarketSection,number>();
+    let height=0;
+    if(groups){
+        for(const [key] of MARKET_SECTIONS){
+            const group=groups.get(key)!;
+            if(!group.length)continue;
+            height+=headingHeight;
+            groupStarts.set(key,offsets.length);
+            if(collapsedGroups.includes(key))continue;
+            for(const _ of group){offsets.push(height);height+=rowHeight;}
+        }
+    }else{
+        for(let i=0;i<visibleItems.length;i++)offsets.push(i*rowHeight);
+    }
+    const virtual=visibleItems.length>32;
+    const top=viewport.top, bottom=top+viewport.height;
+    let first=0, end=visibleItems.length;
+    if(virtual){
+        while(first<end && offsets[first]+rowHeight<=top)first++;
+        first=Math.max(0,first-overscan);
+        while(end>first && offsets[end-1]>=bottom)end--;
+        end=Math.min(visibleItems.length,end+overscan);
+    }
+
+    const reveal=(position:number)=>{
+        const el=rows.current;
+        if(!el||position<0)return;
+        const y=offsets[position];
+        const available=el.clientHeight-(el.querySelector<HTMLElement>('.watch-columns')?.offsetHeight??0);
+        if(y<el.scrollTop)el.scrollTop=y;
+        else if(y+rowHeight>el.scrollTop+available)el.scrollTop=y+rowHeight-available;
+        measure();
+    };
+    const previousView=useRef({list:'',query,sort:currentSort,active:''});
+    useLayoutEffect(()=>{
+        const el=rows.current;
+        if(!el)return;
+        const last=previousView.current;
+        const switched=last.list!==current.id;
+        previousView.current={list:current.id,query,sort:currentSort,active:activePaneSymbol};
+        const pending=reorderScroll.current, anchor=anchorRef.current;
+        anchorRef.current=null;
+        if(switched||last.query!==query){
+            el.scrollTop=0;
+        }else if(pending&&pending.list===current.id&&isManual&&current.items.every((r,i)=>identity(r)===pending.order[i])){
+            el.scrollTop=pending.top;
+            reorderScroll.current=null;
+        }else if(last.sort!==currentSort){
+            el.scrollTop=0;
+        }else if(anchor){
+            const pos=visibleItems.findIndex(({row})=>identity(row)===anchor.id);
+            if(pos>=0)el.scrollTop=offsets[pos]+anchor.offset+(el.querySelector<HTMLElement>('.watch-columns')?.offsetHeight??0);
+        }
+        if(!busy)reorderScroll.current=null;
+        if((switched||last.active!==activePaneSymbol)&&el.clientHeight>0){
+            reveal(visibleItems.findIndex(({row})=>identity(row)===activePaneSymbol));
+        }
+        if(el.scrollTop!==viewport.top)measure();
+    });
+
+    // Coalesce fast wheel/trackpad movement. Send identities, never provider
+    // parameters, and only for the current list's bounded rendered window.
+    const viewportKey=current.items.length>32 && viewport.height>0
+        ? JSON.stringify(visibleItems.slice(first,Math.min(end,first+256)).map(({row})=>identity(row))) : '';
+    useEffect(()=>{
+        if(!viewportKey)return;
+        const timer=window.setTimeout(()=>onViewport({list:current.id,ids:JSON.parse(viewportKey)}),120);
+        return ()=>window.clearTimeout(timer);
+    },[current.id,viewportKey,onViewport]);
+
     // Each visible section fills only its own original slots. Hidden, filtered
     // and collapsed rows keep their exact positions in the persisted list.
     const memberIds = current.items.map(identity);
@@ -413,7 +476,6 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         triggerResort();
     };
 
-    const activePaneSymbol = identity(workspace.panes.find(p => p.id === active) || workspace.panes[0]);
     const openRow = (row: SymbolEntry) => onOpen(row, target === 'active' ? active : target);
 
     const removeRow = async (row: SymbolEntry) => {
@@ -481,11 +543,11 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         }
         if (targetIndex < 0 || targetIndex >= visibleItems.length) return;
         const targetRow = visibleItems[targetIndex].row;
+        reveal(targetIndex);
         openRow(targetRow);
         requestAnimationFrame(() => {
             const rowEl = rows.current?.querySelector<HTMLElement>(`[data-identity="${CSS.escape(identity(targetRow))}"]`);
             if (rowEl) {
-                rowEl.scrollIntoView({ block: 'nearest' });
                 const selectBtn = rowEl.querySelector<HTMLButtonElement>('.watch-select');
                 selectBtn?.focus({ preventScroll: true });
             }
@@ -525,7 +587,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         }
     };
 
-    const context = (row: SymbolEntry, x: number, y: number) => { setMenu({ row, x: Math.max(5, Math.min(x, window.innerWidth - 290)), y: Math.max(5, Math.min(y, window.innerHeight - 380)) }); setDestination(workspace.watchlists.find(l => l.id !== current.id)?.id || ''); };
+    const context = (row: SymbolEntry, x: number, y: number) => { setMenu({ row, x: Math.max(5, Math.min(x, window.innerWidth - 290)), y: Math.max(5, Math.min(y, window.innerHeight - 380)) }); setDestination(workspace.watchlists.find(l => l.id !== current.id && !indexList(l.id))?.id || ''); };
     const exportCSV = async () => { dismissStatus(); setBusy(true); try { const result = await window.terminal.watchlistFile('export', current.id); if (result) setAutoDismissNotice(`Exported ${result}`, 'success', 4000); } catch (e) { setAutoDismissError((e as Error).message); } finally { setBusy(false); } };
 
  const handleExportExcel=async()=>{
@@ -688,12 +750,21 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         .filter(Boolean).join(' · ');
  };
   const staleBefore = Date.now()/1000 - Math.max(120,(refreshPreferences?.watchlist_interval||300)*2);
+ const renderSection = (section:typeof items,start:number)=>{
+   const from=Math.min(section.length,Math.max(0,first-start));
+   const to=Math.max(from,Math.min(section.length,end-start));
+   return <>
+     {from>0&&<div aria-hidden="true" style={{height:from*rowHeight}}/>}
+     {section.slice(from,to).map((item,i)=>renderRow(item,start+from+i))}
+     {to<section.length&&<div aria-hidden="true" style={{height:(section.length-to)*rowHeight}}/>}
+   </>;
+ };
  const renderRow = ({row}: typeof items[number], position: number) => {
    const id=identity(row),quoteRow=snapshots?.rows[id];
    const rowFlagColor=flags[id]?.color;
    const rowFlagHex=rowFlagColor?FLAG_COLORS[rowFlagColor]?.hex:undefined;
    const isHidden=hiddenSymbols.includes(id);
-   return <div data-volume={workspace.sidebar.volume} data-stream-state={snapshots?.rows[id]?.stream_state} data-quote-state={snapshots?.rows[id]?.state||'idle'} data-identity={id} data-hidden={isHidden} data-flag-color={rowFlagColor||undefined} style={rowFlagHex?({'--row-flag-color':rowFlagHex} as React.CSSProperties):undefined} className={`watch-row ${activePaneSymbol===id?'selected-symbol':''}`} key={id} draggable={editable&&!busy&&isManual&&slots.has(id)} onClick={e=>{if((e.target as HTMLElement).closest('.symbol-flag-btn, .watch-row-actions, button, a, input'))return;openRow(row);e.currentTarget.querySelector<HTMLButtonElement>('.watch-select')?.focus({preventScroll:true});}} onContextMenu={e=>{e.preventDefault();context(row,e.clientX,e.clientY);}} onDragStart={e=>{if(!editable||!isManual||!slots.has(id))return;setDrag(id);e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';}} onDragEnd={()=>setDrag(null)} onDragOver={e=>{if(editable&&drag&&isManual&&slots.has(id))e.preventDefault();}} onDrop={e=>{e.preventDefault();if(drag&&isManual)move(drag,id);setDrag(null);}}>
+   return <div data-row-index={position} data-volume={workspace.sidebar.volume} data-stream-state={snapshots?.rows[id]?.stream_state} data-quote-state={snapshots?.rows[id]?.state||'idle'} data-identity={id} data-hidden={isHidden} data-flag-color={rowFlagColor||undefined} style={rowFlagHex?({'--row-flag-color':rowFlagHex} as React.CSSProperties):undefined} className={`watch-row ${activePaneSymbol===id?'selected-symbol':''}`} key={id} draggable={editable&&!busy&&isManual&&slots.has(id)} onClick={e=>{if((e.target as HTMLElement).closest('.symbol-flag-btn, .watch-row-actions, button, a, input'))return;openRow(row);e.currentTarget.querySelector<HTMLButtonElement>('.watch-select')?.focus({preventScroll:true});}} onContextMenu={e=>{e.preventDefault();context(row,e.clientX,e.clientY);}} onDragStart={e=>{if(!editable||!isManual||!slots.has(id))return;setDrag(id);e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move';}} onDragEnd={()=>setDrag(null)} onDragOver={e=>{if(editable&&drag&&isManual&&slots.has(id))e.preventDefault();}} onDrop={e=>{e.preventDefault();if(drag&&isManual)move(drag,id);setDrag(null);}}>
     {choosingGrid?<input className="grid-source-choice" type="checkbox" aria-label={'Select '+row.symbol+' for Chart Grid'}
       checked={gridSelection.ids.has(id)} onChange={e=>{
         const ids=new Set(gridSelection.ids);
@@ -756,7 +827,8 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
     {activeColor && <FlagIcon color={activeColor} size={14}/>}
     <span>{current.name}</span><ChevronDown size={13}/>
   </button>
-  <button data-testid="watchlist-add-symbol" aria-label="Add watchlist symbol" title={hasCurrent?"Add symbol":"Create a list and add symbols"} onClick={hasCurrent?onSearch:()=>openManagement('create')}><Plus size={17}/></button>
+  {hasCurrent&&<small data-testid="watchlist-total" className="watchlist-total" title="Total instruments">{current.items.length}</small>}
+  <button data-testid="watchlist-add-symbol" disabled={managed} aria-label="Add watchlist symbol" title={managed?"Duplicate this index to edit membership":hasCurrent?"Add symbol":"Create a list and add symbols"} onClick={hasCurrent?onSearch:()=>openManagement('create')}><Plus size={17}/></button>
   <button aria-label="Watchlist options" title="Watchlist options" aria-expanded={headerMenu?.kind === 'options' || headerMenu?.kind === 'export'}
     onClick={e=>toggleHeaderMenu('options',e.currentTarget)}><MoreHorizontal size={17}/></button>
   <button aria-label="Close watchlist" title="Close watchlist" onClick={onClose}><X size={16}/></button>
@@ -770,7 +842,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
    <div className="watchlist-popover-label">Watchlists</div>
    {workspace.watchlists.map(list=><button key={list.id} type="button" data-testid={`watchlist-choice-${list.id}`}
      aria-pressed={list.id===current.id} onClick={()=>{onChange({...workspace,active_watchlist:list.id});closeHeaderMenu();}}>
-      <span>{list.name}</span>{list.id===current.id&&<Check size={13}/>}
+      <span>{list.name}</span>{indexList(list.id)&&<small aria-hidden="true" title={list.items.length?undefined:'Constituent data pending'}>{list.items.length||'Pending'}</small>}{list.id===current.id&&<Check size={13}/>}
    </button>)}
    <div className="watchlist-popover-label">Flagged</div>
    {ORDERED_FLAG_COLORS.map(col=><button key={col} type="button" data-testid={`watchlist-choice-color:${col}`}
@@ -780,6 +852,7 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
    {managementActions()}
   </>}
   {headerMenu.kind === 'options' && <>
+   <button onClick={()=>{closeHeaderMenu();setMembershipOpen(true);}}>Index memberships…</button>
    <button disabled={!hasCurrent} onClick={()=>{setFilterOpen(!filterOpen);if(filterOpen)setQuery('');closeHeaderMenu(filterOpen);}}><SearchIcon size={14}/><span>{filterOpen?'Close list filter':'Filter this watchlist'}</span></button>
    <button aria-label="Refresh watchlist prices" disabled={!hasCurrent||!!snapshots?.pending||refreshPaused} onClick={()=>{closeHeaderMenu();onQuoteRefresh();}}><RefreshCw size={14}/><span>Refresh quotes</span></button>
    <button aria-label="Import watchlist CSV" disabled={busy} onClick={()=>{closeHeaderMenu();setImporting(true);}}><Upload size={14}/>Import CSV…</button>
@@ -827,7 +900,8 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
    {(error||notice)&&!exporting&&!busy&&<button aria-label="Dismiss watchlist notification" className="watchlist-status-dismiss" onClick={dismissStatus}><X size={11}/></button>}
   </div>
  )}
- <div ref={rows} data-testid="watchlist-rows" className="watch-rows" data-editable={editable} data-volume={workspace.sidebar.volume} tabIndex={0} onKeyDown={e=>handleKeyDown(e)} onScroll={e=>{scrollPosRef.current=e.currentTarget.scrollTop;}}>
+ {managed&&<button className="watch-membership" onClick={()=>setMembershipOpen(true)}>{current.items.length?current.items.length+' stocks · Index memberships':'Import authorized index CSV…'}</button>}
+ <div ref={rows} data-testid="watchlist-rows" className="watch-rows" data-editable={editable} data-volume={workspace.sidebar.volume} tabIndex={0} onKeyDown={e=>handleKeyDown(e)} onScroll={measure}>
  <div className="watch-columns" data-volume={workspace.sidebar.volume}>
   <span className="watch-col-flag" aria-hidden="true"/>
   <button type="button" disabled={busy} className={`watch-col-btn watch-col-symbol ${isSymbol?'active':''}`} onClick={()=>handleColumnSort('symbol')} title={isSymbol?(currentSort==='symbol'?'Symbol (A to Z) · Click to sort Z to A':'Symbol (Z to A) · Click to sort A to Z'):'Click to sort by Symbol'} aria-label="Sort by Symbol">
@@ -854,14 +928,14 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         onClick={()=>updateGroups(collapsed?collapsedGroups.filter(value=>value!==id):[...collapsedGroups,id])}>
         <ChevronDown size={13}/><span>{label}</span><small>{group.length}</small>
       </button>
-      {!collapsed&&group.map(row=>renderRow(row,visiblePositions!.get(row)!))}
+      {!collapsed&&renderSection(group,groupStarts.get(id)!)}
     </div>;
-  }) : items.map(renderRow)}
+  }) : renderSection(items,0)}
   {!hasCurrent&&<div className="watchlist-empty-state">
     <p>No ordinary watchlists yet.</p>
     <button className="secondary-button" onClick={()=>openManagement('create')}>Create new list</button>
   </div>}
-  {hasCurrent&&!items.length&&<p className="empty">{current.items.length?(hasHidden&&!showHidden?`All matching symbols hidden in this list. Use Watchlist options to show hidden symbols.`:'No symbols match your search.'):isColored?`No symbols in this flagged list. Assign a flag in Search or another watchlist.`:'Add a symbol or import a CSV.'}</p>}
+  {hasCurrent&&!items.length&&<p className="empty">{current.items.length?(hasHidden&&!showHidden?`All matching symbols hidden in this list. Use Watchlist options to show hidden symbols.`:'No symbols match your search.'):isColored?`No symbols in this flagged list. Assign a flag in Search or another watchlist.`:managed?'Constituent data pending':'Add a symbol or import a CSV.'}</p>}
  </div>
  <div className="watchlist-bottom">
   <details className="quote-preferences"><summary data-testid="quote-refresh-status" title={quoteError||snapshots?.provider.error||`Historical snapshots, not a live quote feed. Updated at is the last successful provider retrieval; each row shows its own data/retrieval times. Last check completed: ${snapshots?.completed_at?new Date(snapshots.completed_at*1000).toLocaleTimeString():'pending'}`}>{refreshPaused?'Refresh paused':quoteError?'Provider unavailable':snapshots?.pending?`Loading ${snapshots.pending} prices…`:lastFetched?`Updated at ${new Date(lastFetched*1000).toLocaleTimeString()}`:'Historical prices'} · {refreshPreferences?.watchlist_interval?`Auto ${refreshPreferences.watchlist_interval}s`:'Manual'}</summary><div><label><input type="checkbox" aria-label="Fetch watchlist prices on startup" checked={!!refreshPreferences?.startup_quotes} onChange={e=>refreshPreferences&&onRefreshPreferences({...refreshPreferences,startup_quotes:e.target.checked})}/> Fetch prices on startup</label><label>Watchlist refresh<select aria-label="Watchlist auto refresh" value={refreshPreferences?.watchlist_interval??300} onChange={e=>refreshPreferences&&onRefreshPreferences({...refreshPreferences,watchlist_interval:Number(e.target.value) as RefreshPreferences['watchlist_interval']})}><option value={0}>Manual only</option><option value={60}>60 seconds</option><option value={300}>300 seconds</option><option value={900}>900 seconds</option></select></label><label>Chart checks<select aria-label="Chart refresh interval" value={refreshPreferences?.chart_interval??300} onChange={e=>refreshPreferences&&onRefreshPreferences({...refreshPreferences,chart_interval:Number(e.target.value) as RefreshPreferences['chart_interval']})}><option value={60}>60 seconds</option><option value={300}>300 seconds</option><option value={900}>900 seconds</option></select></label><small>Yahoo historical data for non-crypto; verified crypto uses public streaming when available. Daily, weekly and monthly checks use at least 300 seconds; reliably closed markets reduce requests.</small>{(quoteError||snapshots?.provider.error)&&<small role="status">{quoteError||snapshots?.provider.error}</small>}</div></details></div>
@@ -905,7 +979,8 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
         </WatchlistDialog>}
 
         {removeList && <WatchlistDialog title="Delete watchlist?" onClose={() => { if (!busy) setRemoveList(null); }}><div className="watchlist-dialog-body"><p>Delete “{removeList.name}” and its {removeList.items.length} item memberships? Securities remain in the global directory and all other watchlists.</p><button className="secondary-button" onClick={() => setRemoveList(null)}>Cancel</button><button className="secondary-button" disabled={busy} onClick={() => void run({ action: 'delete', id: removeList.id, confirm: true })}>Confirm delete watchlist</button>{error && <p role="alert" className="error">{error}</p>}</div></WatchlistDialog>}
-        {importing && <ImportWatchlist lists={workspace.watchlists} current={isColored?'':current.id} onCommit={onImport} onClose={() => setImporting(false)} />}
+        {membershipOpen&&<NiftyMembership workspace={workspace} request={membership} warning={indexWarning} onClose={()=>setMembershipOpen(false)}/>}
+        {importing && <ImportWatchlist lists={workspace.watchlists.filter(w=>!indexList(w.id))} current={isColored||managed?'':current.id} onCommit={onImport} onClose={() => setImporting(false)} />}
 
         {menu && <div ref={menuRef} role="menu" aria-label="Instrument actions" className="watchlist-context" style={{ left: menu.x, top: menu.y }}>
             <strong>{menu.row.symbol} · {menu.row.exchange}</strong>
@@ -922,9 +997,9 @@ export function WatchlistSidebar({ onMigration, snapshots, quoteError, onQuoteRe
             </div>
             {flags[identity(menu.row)] && <button role="menuitem" onClick={() => { onChange({ ...workspace, active_watchlist: `color:${flags[identity(menu.row)]!.color}` }); setMenu(null); }}>Open {aliases[flags[identity(menu.row)]!.color] || FLAG_COLORS[flags[identity(menu.row)]!.color].defaultLabel}</button>}
             {favourites&&<button role="menuitem" disabled={busy} onClick={() => void run({ action: 'add', id: favourites.id, instrument: identity(menu.row) })}>Add to favourites</button>}
-            <label>Destination<select aria-label="Destination watchlist" value={destination} onChange={e => setDestination(e.target.value)}>{workspace.watchlists.filter(w => w.id !== current.id).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+            <label>Destination<select aria-label="Destination watchlist" value={destination} onChange={e => setDestination(e.target.value)}>{workspace.watchlists.filter(w => w.id !== current.id && !indexList(w.id)).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
             <button role="menuitem" disabled={busy || !destination} onClick={() => void run({ action: 'transfer', id: current.id, instrument: identity(menu.row), destination })}>Copy to watchlist</button>
-            <button role="menuitem" disabled={busy || !destination} onClick={() => void run({ action: 'transfer', id: current.id, instrument: identity(menu.row), destination, move: true })}>Move to watchlist</button>
+            <button role="menuitem" disabled={busy || managed || !destination} onClick={() => void run({ action: 'transfer', id: current.id, instrument: identity(menu.row), destination, move: true })}>Move to watchlist</button>
             {isMarket ? (
                 hiddenSymbols.includes(identity(menu.row)) ? (
                     <button role="menuitem" disabled={busy} onClick={() => { restoreRow(identity(menu.row)); setMenu(null); }}>Restore ticker to watchlist</button>

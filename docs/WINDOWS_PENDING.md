@@ -53,3 +53,5 @@ Grouped interval menu and favorites await native Windows x64 verification. Check
 A7.2 requires native Windows x64 verification of single-row hit targets with display scaling, narrow-window PNG overflow, keyboard navigation and focus restoration, the Windows shortcut column, and F11 entry and exit.
 
 A9 awaits native Windows x64 verification of menu placement, keyboard navigation, saved custom intervals, chart rendering and restart at native display scaling.
+
+Nifty watchlists await native Windows x64 verification, including staged membership hashes, offline initialization and update failure recovery. In a disposable profile verify the native file picker, local CSV validation, continuous scrolling through 500 and 1,000 rows, keyboard focus, Scanner batches, Grid, restart, replacement and rollback. Run the native commands above. Use licensed data separately for actual membership verification.

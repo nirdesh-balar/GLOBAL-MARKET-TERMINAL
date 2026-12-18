@@ -44,6 +44,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.terminal-shell .professional-watchlist > header .watchlist-total {
+  flex: none;
+  margin: 0 6px 0 2px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.terminal-shell .professional-watchlist .watch-rows { overflow-anchor: none; }
 .terminal-shell .watchlist-title svg { flex-shrink: 0; }
 .terminal-shell .professional-watchlist .watch-rows[data-volume="true"] { --watch-table-minimum: 365px; }
 .terminal-shell .professional-watchlist .watch-columns,
@@ -152,7 +160,7 @@
   display: flex;
   gap: 5px;
   width: 100%;
-  min-height: 25px;
+  height: 26px;
   justify-content: flex-start;
   padding: 0 7px;
   color: var(--muted);

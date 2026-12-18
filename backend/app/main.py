@@ -21,9 +21,10 @@ from .alerts import AlertEngine,routes as alert_routes
 from .flags import routes as flag_routes
 from .watchlists import Watchlists,routes as watchlist_routes,persist as persist_workspace,load as load_workspace,normalize_for_write,validate_workspace_deletions
 from .database import Database
+from . import nifty, nifty_delivery
 from .instruments import bootstrap, refresh, refresh_startup, install_files
 from .chart_intervals import ChartInterval, LEGACY, validate_interval
-from .models import Workspace, WorkspaceSave, CacheConfig, GridPreferences, IndicatorRequest
+from .models import Workspace, WorkspaceSave, Watchlist, CacheConfig, GridPreferences, IndicatorRequest
 from .registry import InstrumentRegistry
 from .markets import MARKETS,entry
 from .discovery import DiscoveryService
@@ -46,9 +47,52 @@ def workspace_fib_levels(levels):
 def restore_workspace(db,registry=None,*,hydrate_grid=False):
     return normalize_workspace(db, registry, db.get('workspace'), hydrate_grid=hydrate_grid)
 
+def restore_rows(db, resolve, all_rows):
+    for row in all_rows:
+        security=(resolve(row.get('canonical_id')) or resolve(row.get('token')) or resolve(row.get('instrument_id')) or resolve(row.get('symbol'))) if resolve else db.resolve(row['symbol']) or db.instrument(row['token'])
+        if security:
+            if not resolve:security=InstrumentRegistry.equity(None,security)
+            original=row['symbol']
+            original_mapping=row.get('native_mapping')
+            row.update(entry(security))
+            if original_mapping and security.get('provider')=='hyperliquid':row['native_mapping']=original_mapping
+            row['symbol']=security['symbol'] if security['id'].startswith('equity:') and not db.resolve(original.removesuffix('.NS')) else original # Preserve saved symbols unless the official directory records a rename.
+        else:row['token']='0'
+        if 'timeframe' in row:
+            try:
+                validate_interval(row['timeframe'])
+            except (ValueError, TypeError):
+                row['recovered_interval'] = str(row['timeframe'])[:48]
+                row['timeframe'] = '1d'
+
+
+def quote_membership(db, registry, watchlist):
+    saved = db.get('workspace')
+    initialized = isinstance(saved, dict) and saved.get('watchlist_defaults_initialized')
+    if not isinstance(saved, dict) or not saved:
+        lists = nifty.defaults()
+    elif not initialized:
+        # Legacy defaults depend on the original profile and current directories.
+        lists = normalize_workspace(db, registry, saved)['watchlists']
+    else:
+        lists = saved.get('watchlists') or []
+    matches = [w for w in lists if w['id'] == watchlist]
+    if not matches:
+        raise HTTPException(404, 'Watchlist no longer exists.')
+    if len(matches) > 1:
+        raise HTTPException(422, 'Ambiguous Watchlist identity.')
+    selected = matches[0]
+    # Index membership is an atomic snapshot, including unavailable rows.
+    if initialized and watchlist not in nifty.NAMES:
+        with registry.workspace_reader() as (directory, resolve):
+            restore_rows(directory, resolve, selected['items'])
+    return Watchlist.model_validate(selected).model_dump()['items']
+
+
 def normalize_workspace(db, registry, saved, *, hydrate_grid=False):
     if not isinstance(saved, dict) or not saved:
-        saved = default_workspace(db)
+        saved = dict(default_workspace(db), watchlist=[], watchlists=nifty.defaults(),
+                     active_watchlist='nifty-50', watchlist_defaults_initialized=True)
     defaults = default_workspace(db)
     if saved.get('layout') not in (1, 2, 4, 6, 8):
         saved['layout'] = 2
@@ -88,28 +132,14 @@ def normalize_workspace(db, registry, saved, *, hydrate_grid=False):
             if any(w['id']==key or w.get('market')==key for w in saved['watchlists']):continue
             if len(saved['watchlists'])>=40:break
             from .market_router import selectable
-            rows=[r for r in registry.globals() if r['category']==key and selectable(r)][:100] # Watchlist capacity; discovery still exposes the full catalogue.
+            rows=[r for r in registry.globals() if r['category']==key and selectable(r)][:100] # Keep the original legacy seed size. Discovery exposes the full catalogue.
             saved['watchlists'].append(dict(id=key,name=name,market=key,items=[entry(r) for r in rows]))
         for w in saved['watchlists']:
             if w['id'] in dict(MARKETS):w.setdefault('market',w['id'] if w['id']!='favourites' else None)
     saved['watchlist_defaults_initialized'] = True
-    all_rows=saved['panes']+saved.get('watchlist',[])+[r for w in saved['watchlists'] for r in w['items']]
-    for row in all_rows:
-        security=(registry.resolve(row.get('canonical_id')) or registry.resolve(row.get('token')) or registry.resolve(row.get('instrument_id')) or registry.resolve(row.get('symbol'))) if registry else db.resolve(row['symbol']) or db.instrument(row['token'])
-        if security:
-            if not registry:security=InstrumentRegistry.equity(None,security)
-            original=row['symbol']
-            original_mapping=row.get('native_mapping')
-            row.update(entry(security))
-            if original_mapping and security.get('provider')=='hyperliquid':row['native_mapping']=original_mapping
-            row['symbol']=security['symbol'] if security['id'].startswith('equity:') and not db.resolve(original.removesuffix('.NS')) else original # Preserve saved symbols unless the official directory records a rename.
-        else:row['token']='0'
-        if 'timeframe' in row:
-            try:
-                validate_interval(row['timeframe'])
-            except (ValueError, TypeError):
-                row['recovered_interval'] = str(row['timeframe'])[:48]
-                row['timeframe'] = '1d'
+    # An index is an atomic, validated snapshot. Never rebind individual rows on GET.
+    all_rows=saved['panes']+saved.get('watchlist',[])+[r for w in saved['watchlists'] if w['id'] not in nifty.NAMES for r in w['items']]
+    restore_rows(db, registry.resolve if registry else None, all_rows)
     # Isolate incompatible preference IDs from a newer saved schema. Reading a
     # workspace never rewrites its on-disk record or drops unrelated panes.
     unavailable = list(saved.get('unavailable_interval_preferences', []))
@@ -196,7 +226,8 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     discovery=DiscoveryService(registry,service)
     screener=Screener(db,registry,service)
     alerts=AlertEngine(db,registry,service)
-    quotes=WatchlistRefresh(db,registry,service,lambda:restore_workspace(db,registry))
+    quotes=WatchlistRefresh(db,registry,service,lambda:restore_workspace(db,registry),
+                            membership=lambda key: quote_membership(db, registry, key))
     directory_lock=asyncio.Lock()
     @asynccontextmanager
     async def lifespan(app):
@@ -220,7 +251,12 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     def restore_saved(saved):
         return normalize_workspace(db, registry, saved)
 
-    app.include_router(watchlist_routes(Watchlists(db,registry,restore_saved)))
+    lists = Watchlists(db,registry,restore_saved)
+    app.include_router(watchlist_routes(lists))
+    grant = nifty_delivery.APPROVED if provider is None else None
+    lists.delivery = nifty_delivery.Delivery(lists, resources, grant)
+    app.state.nifty = lists.delivery
+    app.include_router(nifty.routes(lists))
     app.include_router(refresh_routes(quotes));app.state.quotes=quotes
     migration=MigrationService(db,registry,service);app.include_router(migration_routes(migration));app.state.migration=migration
     app.state.db=db;app.state.history=service;app.state.registry=registry;app.state.discovery=discovery
@@ -240,7 +276,7 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
             headers={'Retry-After':str(error.retry_after)} if error.kind=='rate' else None)
     @app.get('/health')
     def health():
-        return dict(status='ok',mode='DIRECT',database='preferences only',instruments=db.count(),
+        return dict(status='ok',mode='DIRECT',nifty_delivery=lists.delivery.enabled(),database='preferences only',instruments=db.count(),
             catalogue=db.get('catalogue',dict(source='Official NSE directory pending',updated=0,count=0,mainboard=0,sme=0)),
             catalogue_error=db.get('catalogue_error'),directory_loading=db.get('directory_loading',False),
             timezone='Asia/Kolkata',market_status='HISTORICAL',version='1.1.0-rc.12',api_version='1.0.0',provider=service.status())
@@ -310,19 +346,20 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
     def workspace(): return restore_workspace(db,registry,hydrate_grid=True)
     @app.put('/workspace')
     def save_workspace(value:WorkspaceSave):
-        for row in [p.model_dump() for p in value.panes]+[r.model_dump() for r in value.watchlist]+[r.model_dump() for w in value.watchlists for r in w.items]:
-            security=registry.resolve(row.get('canonical_id')) or registry.resolve(row.get('token')) or registry.resolve(row.get('instrument_id')) or registry.resolve(row.get('symbol'))
-            if row['token']=='0': continue # Preserve unavailable old selections, visibly unavailable in chart.
-            if security:
-                from .market_router import MarketDataRouter
-                MarketDataRouter.validate(row,allow_legacy=True)
-                if row.get('provider')!=security['provider'] or row.get('canonical_id') and row['canonical_id']!=security['canonical_id']:raise HTTPException(422,'Canonical provider identity cannot be changed by a preference save.')
-            base_sym = security.get('base_symbol') if security else None
-            allowed_symbols = {security['symbol'], security.get('yahoo_symbol'), security.get('base_symbol')} if security else set()
-            allowed_symbols.discard(None)
-            row_sym = row['symbol']
-            symbol_valid = security and (row_sym in allowed_symbols or (base_sym and row_sym.split('-')[0] == base_sym))
-            if not security or not symbol_valid or security['token']!=row['token'] or security['kind']!=row['kind']: raise HTTPException(422,'Instrument metadata changed. Search and select the instrument again.')
+        with registry.workspace_reader() as (_, resolve):
+            for row in [p.model_dump() for p in value.panes]+[r.model_dump() for r in value.watchlist]+[r.model_dump() for w in value.watchlists if w.id not in nifty.NAMES for r in w.items]:
+                security=resolve(row.get('canonical_id')) or resolve(row.get('token')) or resolve(row.get('instrument_id')) or resolve(row.get('symbol'))
+                if row['token']=='0': continue # Preserve unavailable old selections, visibly unavailable in chart.
+                if security:
+                    from .market_router import MarketDataRouter
+                    MarketDataRouter.validate(row,allow_legacy=True)
+                    if row.get('provider')!=security['provider'] or row.get('canonical_id') and row['canonical_id']!=security['canonical_id']:raise HTTPException(422,'Canonical provider identity cannot be changed by a preference save.')
+                base_sym = security.get('base_symbol') if security else None
+                allowed_symbols = {security['symbol'], security.get('yahoo_symbol'), security.get('base_symbol')} if security else set()
+                allowed_symbols.discard(None)
+                row_sym = row['symbol']
+                symbol_valid = security and (row_sym in allowed_symbols or (base_sym and row_sym.split('-')[0] == base_sym))
+                if not security or not symbol_valid or security['token']!=row['token'] or security['kind']!=row['kind']: raise HTTPException(422,'Instrument metadata changed. Search and select the instrument again.')
         with db.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             raw=load_workspace(c)

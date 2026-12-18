@@ -615,7 +615,7 @@ class Watchlist(BaseModel):
     market:str|None=None
     id:str=Field(min_length=1,max_length=80)
     name:str=Field(min_length=1,max_length=64)
-    items:list[SymbolEntry]=Field(default_factory=list,max_length=100)
+    items:list[SymbolEntry]=Field(default_factory=list,max_length=1000)
     @model_validator(mode='after')
     def unique_items(self):
         self.name=self.name.strip()
@@ -778,7 +778,7 @@ class Workspace(BaseModel):
     drawing_tools:DrawingToolbarPreferences=Field(default_factory=DrawingToolbarPreferences)
     layout:Literal[1,2,4,6,8]=2
     panes:list[Pane]=Field(min_length=8,max_length=8)
-    watchlist:list[SymbolEntry]=Field(default_factory=list,max_length=100)
+    watchlist:list[SymbolEntry]=Field(default_factory=list,max_length=1000)
     watchlists:list[Watchlist]=Field(default_factory=list,max_length=40)
     active_watchlist:str='stocks'
     presets:list[IndicatorPreset]=Field(default_factory=list,max_length=30)

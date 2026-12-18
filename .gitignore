@@ -57,6 +57,7 @@ scripts/*-audit-results.json
 !.env.example
 
 # Third-party market data snapshots and private audit inventories
+backend/resources/nifty-membership.v1.json
 backend/resources/EQUITY_L.csv
 backend/resources/SME_EQUITY_L.csv
 backend/resources/credential-helper

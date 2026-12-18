@@ -63,6 +63,7 @@ const native = [
   ['b4-indicators-ui.mjs', 2, 4],
   ['advanced-scanner-ui.mjs', 1, 2],
   ['pine-advanced-ui.mjs', 2, 2],
+  ['nifty-watchlists-ui.mjs', 2, 2],
 ];
 
 export const calculations = [
@@ -105,6 +106,7 @@ export const calculations = [
   'object-inspection-math.mjs',
   'advanced-scanner-math.mjs',
   'pine-advanced-math.mjs',
+  'nifty-schedule-unit.mjs',
 ];
 export const interactions = native.map(([name]) => name);
 export const expectedLaunches = Object.fromEntries(native.map(([name, , count]) => [name, count]));

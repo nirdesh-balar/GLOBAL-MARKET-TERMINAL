@@ -150,6 +150,8 @@ def test_multiple_instances_api_and_no_download(client,app):
  configs[1]['id']='EMA';assert client.post('/api/indicators/calculate',json={'candles':rows,'indicators':configs}).status_code==422
 
 def test_watchlists_scale_presets_persistence_independence(client,app):
+ from fixtures import legacy_watchlists
+ legacy_watchlists(app)
  w=client.get('/workspace').json();assert [x['name'] for x in w['watchlists']]==['Indian Indices','Indian Stocks','My Favourites','US Stocks','Global Stocks','Global Indices','Crypto','Forex','Commodities','ETFs & Funds']
  assert [i['symbol'] for i in w['watchlists'][0]['items']]==['^NSEI','^NSEBANK','^CRSLDX','^BSESN']
  w['watchlists'].append(dict(id='custom',name='Research',market=None,items=list(reversed(w['watchlists'][0]['items']))));w['active_watchlist']='custom';w['theme']='light'

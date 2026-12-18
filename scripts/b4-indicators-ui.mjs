@@ -23,6 +23,24 @@ const errors=[], evidence={}, ids=new Map();
 const button=name=>page.getByRole('button',{name,exact:true});
 const canvas=()=>page.getByTestId('pane-0').locator('.chart-canvas');
 const shot=name=>page.screenshot({path:join(output,name+'.png')});
+// On macOS a DevTools screenshot can deliver a late mouse event at the OS
+// cursor, displacing the next Playwright hover. Copy the window surface
+// directly for consecutive candle inspections. Keep real pointer events live.
+async function inspectShot(name,time){
+  const win=await app.browserWindow(page);
+  try{
+    const png=await win.evaluate(async window=>{
+      const image=await window.webContents.capturePage();
+      if(image.isEmpty())throw Error('Empty B4 inspection screenshot');
+      return image.toPNG().toString('base64');
+    });
+    await writeFile(join(output,name+'.png'),Buffer.from(png,'base64'));
+  } finally {
+    await win.dispose();
+  }
+  assert.equal(await canvas().getAttribute('data-crosshair-time'),String(time),name+' crosshair after capture');
+  assert.equal(await page.getByTestId('chart-data-window').getAttribute('data-candle-time'),String(time),name+' Data Window after capture');
+}
 const request=path=>page.evaluate(p=>window.terminal.request(p),path);
 const dialog=()=>page.getByRole('dialog',{name:'Indicator settings',exact:true});
 const field=name=>dialog().getByLabel(name,{exact:true});
@@ -124,7 +142,7 @@ try{
         assert.ok(Number.isFinite(y.coordinate)&&y.coordinate>=0&&y.coordinate<y.height,'out-of-band point visible '+label);
         bbpObserver.mark('values-pass',crosshairContext);
         bbpObserver.mark('shot-start',crosshairContext);
-        await shot('BBP-'+label);
+        await inspectShot('BBP-'+label,time);
         bbpObserver.mark('shot-end',crosshairContext);
         crosshairContext=undefined;
       }
@@ -259,7 +277,7 @@ try{
       const value=new Map(initial[study.kind]).get(time);
       if(value==null)await expect(row).toHaveText('Unavailable');else await expect(row).toHaveAttribute('data-value',String(value));
     }
-    await shot(label);
+    await inspectShot(label,time);
   };
   await inspect(1,'unavailable');await inspect(2,'genuine-zero');
   await inspect(source.length-4,'historical');

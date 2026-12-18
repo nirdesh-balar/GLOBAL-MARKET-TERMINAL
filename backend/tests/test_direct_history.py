@@ -379,6 +379,8 @@ def test_nse_zip_unpacked_limit(security,monkeypatch):
     with pytest.raises(ProviderError):NSEHistoricalProvider().parse_files(security,[('official.zip',buf.getvalue())])
 
 def test_current_symbol_rename_uses_stable_directory_identifier(app,client):
+    from fixtures import legacy_watchlists
+    legacy_watchlists(app)  # The singular watchlist belongs to pre-index profiles.
     db=app.state.db;w=client.get('/workspace').json();db.put('workspace',w)
     old=db.resolve('RELIANCE');renamed=dict(old,symbol='RELIANCENEW-EQ',base_symbol='RELIANCENEW',yahoo_symbol='RELIANCENEW.NS')
     rows=db.search('',10000);rows=[renamed if r['token']==old['token'] else r for r in rows]

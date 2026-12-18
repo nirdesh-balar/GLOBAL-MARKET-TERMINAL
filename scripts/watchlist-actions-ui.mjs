@@ -366,11 +366,12 @@ try {
   console.log('PASS watchlist next reorder: refreshed revision committed once; active chart, indicators and drawing preserved.');
   await query.fill('');
   await chooseWatchlist(page,'scroll-check');
-  await expect(rows).toHaveCount(longItems.length);
+  await expect(page.getByTestId('watchlist-total')).toHaveText(String(longItems.length));
+  await expect.poll(()=>storedOrder('scroll-check')).toEqual(longItems.map(item=>item.canonical_id));
   const scrollArea=page.getByTestId('watchlist-rows');
   await scrollArea.evaluate(el=>{el.scrollTop=360;});
-  const beforeScrollOrder=await order();
-  const middle=rows.nth(17);
+  const beforeScrollOrder=await storedOrder('scroll-check');
+  const middle=sidebar.locator('.watch-row[data-row-index="17"]');
   await middle.hover();
   const middleId=await middle.getAttribute('data-identity');
   const scrollTop=await scrollArea.evaluate(el=>el.scrollTop);

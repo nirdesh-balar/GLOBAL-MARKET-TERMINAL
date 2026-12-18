@@ -13,6 +13,11 @@ from fixtures import FixtureProvider
 from app.markets import instrument
 from test_direct_history import app,client
 
+@pytest.fixture(autouse=True)
+def existing_profile(app):
+ from fixtures import legacy_watchlists
+ legacy_watchlists(app)
+
 def workspace(client):return client.get('/workspace').json()
 def op(client,action,**kwargs):return client.post('/api/watchlists/mutate',json={'action':action,'revision':workspace(client)['watchlist_revision'],**kwargs})
 def preview(client,content,**kwargs):return client.post('/api/watchlists/import/preview',json={'content':content,**kwargs})
@@ -157,8 +162,9 @@ def test_list_limit_error_no_partial_creation(client):
 
 def test_item_limit_atomic_import(client,app):
  id=op(client,'create',name='Limit').json()['active_watchlist']
- quotes=[{'symbol':f'FAKE{i}','exchange':'NMS','quoteType':'EQUITY'} for i in range(101)];app.state.registry.discover(quotes)
- before=workspace(client);content='symbol,exchange\n'+''.join(f'FAKE{i},NASDAQ\n' for i in range(101));assert commit(client,content,target=id).status_code==422;assert workspace(client)==before
+ quotes=[{'symbol':f'FAKE{i}','exchange':'NMS','quoteType':'EQUITY'} for i in range(1001)];app.state.registry.discover(quotes)
+ assert commit(client,'symbol,exchange\nFAKE1000,NASDAQ\n',target=id).status_code==200
+ before=workspace(client);content='symbol,exchange\n'+''.join(f'FAKE{i},NASDAQ\n' for i in range(1000));assert commit(client,content,target=id).status_code==422;assert workspace(client)==before
 
 def test_auth_and_schema_boundary(app):
  from fastapi.testclient import TestClient

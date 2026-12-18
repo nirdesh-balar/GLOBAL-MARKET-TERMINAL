@@ -29,6 +29,7 @@ import { ChartPane } from './charts/ChartPane';
 import { Search } from './components/Search';
 import { Settings } from './components/Settings';
 import { WorkspaceRail } from './components/WorkspaceRail';
+import {indexList,useMembershipSchedule,type IndexAction,type IndexResult} from './watchlists/NiftyMembership';
 import { WatchlistSidebar } from './components/WatchlistSidebar';
 import { OrderFlowPanel } from './orderFlow/OrderFlowPanel';
 import { IndicatorManager } from './components/IndicatorManager';
@@ -135,8 +136,17 @@ export default function App(){
   const activePane=workspace?.panes.find(p=>p.id===active)||workspace?.panes[0];
   const activeTimeframe=activePane && frames.includes(activePane.timeframe) ? activePane.timeframe : '1d';
   const activeSymbol=activePane?.canonical_id||activePane?.instrument_id||activePane?.symbol;
-  const historicalQuotes=useWatchlistQuotes(selectedWatchlist?.id||'',selectedWatchlist?.items.map(r=>r.canonical_id||r.instrument_id||r.symbol).join('|')||'',!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused,refreshPreferences.value,activeTimeframe,activeSymbol);
-  const liveSnapshot=useLiveWatchlist(selectedWatchlist?.id||'',selectedWatchlist?.items||[],!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused,historicalQuotes.snapshot,activeTimeframe);
+  const [watchViewport,setWatchViewport]=useState<{list:string;ids:string[]}>();
+  const watchRows=selectedWatchlist?.items??[];
+  const scoped=watchRows.length>32;
+  const viewport=scoped && watchViewport?.list===selectedWatchlist?.id ? watchViewport?.ids : undefined;
+  const quoteEnabled=!!selectedWatchlist&&!!workspace?.sidebar.visible&&chartsOpen&&!focus&&!refreshPaused&&
+    (!scoped||!!viewport?.length);
+  const historicalQuotes=useWatchlistQuotes(selectedWatchlist?.id||'',watchRows.map(r=>r.canonical_id||r.instrument_id||r.symbol).join('|'),
+    quoteEnabled,refreshPreferences.value,activeTimeframe,activeSymbol,viewport);
+  const inView=new Set(viewport);
+  const streamRows=scoped?watchRows.filter(r=>inView.has(r.canonical_id||r.instrument_id||r.symbol)):watchRows;
+  const liveSnapshot=useLiveWatchlist(selectedWatchlist?.id||'',streamRows,quoteEnabled,historicalQuotes.snapshot,activeTimeframe);
   const watchlistQuotes={...historicalQuotes,snapshot:liveSnapshot};
   useEffect(()=>{const off=window.terminal.onWindowState(setNativeState);void window.terminal.windowControl('status').then(setNativeState).catch(e=>setError(e.message));return off;},[]);
   const nativeFullscreen=()=>void window.terminal.windowControl(nativeState.fullscreen?'exit':'enter').then(setNativeState).catch(e=>setError(e.message));
@@ -187,6 +197,39 @@ export default function App(){
   };
   const mutateWatchlist=(op:WatchlistMutation)=>changeWatchlists('/api/watchlists/mutate',op);
   const importWatchlist=(op:ImportCommit)=>changeWatchlists('/api/watchlists/import/commit',op);
+  const [scheduleVersion,reschedule]=useState(0);
+  const membership=async(op:IndexAction)=>{
+    // Download outside the workspace save queue. Only the atomic application of
+    // a validated publication is serialized with local edits.
+    if(health?.nifty_delivery&&(op.action==='background'||op.action==='sync')){
+      const check=await api<{failed:boolean}>('/api/watchlists/nifty','POST',{
+        action:'check',revision:0,manual:op.action==='sync'
+      });
+      if(check.failed)throw new Error('Constituent check failed. Keeping the last saved lists.');
+    }
+    if(op.action==='sync')op={action:'background'};
+    if(op.action!=='preview'&&savePending.current)flushWorkspace();
+    return enqueue(async()=>{
+      const revision=watchlistState.current?.watchlist_revision??0;
+      const result=await api<IndexResult>('/api/watchlists/nifty','POST',{...op,revision});
+      if(op.action==='import'||op.action==='auto'||op.action==='restore')reschedule(v=>v+1);
+      if(op.action==='preview'||result.watchlist_revision===revision)return result;
+      const lists={watchlists:result.watchlists,watchlist_revision:result.watchlist_revision};
+      watchlistState.current=lists;
+      setWorkspace(w=>{
+        if(!w||w.watchlist_revision>result.watchlist_revision)return w;
+        const replace=result.replaced||op.action==='migrate'||op.action==='rollback';
+        const active=replace||(!w.active_watchlist.startsWith('color:')&&!lists.watchlists.some(v=>v.id===w.active_watchlist))
+          ? result.active_watchlist : w.active_watchlist;
+        return {...w,...lists,active_watchlist:active,
+          watchlist:replace?result.watchlist:w.watchlist,
+          sidebar:replace?{...w.sidebar,groups:result.groups}:w.sidebar,
+          hidden_symbols:replace?result.hidden_symbols:w.hidden_symbols};
+      });
+      return result;
+    });
+  };
+  const indexWarning=useMembershipSchedule(!!workspace&&(!!health?.nifty_delivery||workspace.watchlists.some(x=>indexList(x.id))),membership,scheduleVersion);
   const savePending=useRef<Workspace|null>(null),saveRunning=useRef(false),saveTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
   // Each immutable workspace object identifies one edit generation. Only a committed
   // generation whose write completed (or which came from the backend) can own a read.
@@ -267,7 +310,9 @@ export default function App(){
               lists.watchlists.some(list=>list.id===next.active_watchlist)?next.active_watchlist:lists.watchlists[0]?.id||'';
             const grid=next.chart_grid||DEFAULT_GRID;
             const chart_grid={...grid,cards:grid.cards.map(({instrument,...card})=>card)};
-            const result=await api<{watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
+            const result=await api<{saved:boolean;watchlist_revision:number}>('/workspace','PUT',{...next,...lists,active_watchlist:activeWatchlist,chart_grid});
+            if(result?.saved!==true||!Number.isSafeInteger(result.watchlist_revision)||
+               result.watchlist_revision<lists.watchlist_revision)throw new Error('Workspace save was not acknowledged.');
             if(watchlistState.current)watchlistState.current.watchlist_revision=result.watchlist_revision;
             durable.current=next;
             if(!savePending.current)setSaveReceipt({snapshot:next,status:'Saved locally'});
@@ -287,12 +332,25 @@ export default function App(){
     if(delay===0)flushWorkspace();
     else saveTimeout.current=setTimeout(flushWorkspace,delay);
   };
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!workspace)return;
     if(received.current.has(workspace))return;
     requestWorkspaceSave(workspace,250);
     return()=>{if(saveTimeout.current)clearTimeout(saveTimeout.current);};
   },[workspace]);
+  useLayoutEffect(()=>window.terminal.onWorkspaceFlush(async()=>{
+    // The shared operation queue serializes watchlist mutations and saves. Join
+    // the running write and any newer committed edit without retrying failures.
+    for(;;){
+      if(saveTimeout.current!==null)clearTimeout(saveTimeout.current);
+      saveTimeout.current=null;
+      flushWorkspace();
+      const tail=operations.current;
+      await tail.catch(()=>{});
+      if(tail===operations.current&&!savePending.current&&!saveRunning.current)
+        return durable.current===committed.current;
+    }
+  }),[]);
   useEffect(()=>{const handle=(e:KeyboardEvent)=>{if(!chartsOpen||alertSeed)return;const input=isEditingText(e.target);const modal=!!document.querySelector('[role="dialog"],[role="alertdialog"],[role="menu"]');if(e.key==='Escape'){if(workspaceMenuOpen){setWorkspaceMenuOpen(false);workspaceButtonRef.current?.focus();return;}if(modal){closeSearch();setSettings(false);setIndicatorPane(null);return;}if(layoutMenu){setLayoutMenu(false);return;}if(tool!=='cursor'){setTool('cursor');return;}if(focus){setFocus(false);return;}if(expanded){setExpanded(null);return;}if(nativeState.fullscreen)exitNativeFullscreen();return;}if(input||hasChartPopup())return;if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();openChartSearch(active);}if(!e.metaKey&&!e.ctrlKey&&!e.altKey){if(e.key==='f'){setExpanded(v=>v===active?null:active);}if(e.key==='i'){setIndicatorPane(active);}}};window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle);},[active,chartsOpen,alertSeed,expanded,focus,nativeState.fullscreen,layoutMenu,tool,closeSearch,openChartSearch,exitNativeFullscreen]);
   const updatePane=(id:string,value:Partial<Pane>)=>setWorkspace(w=>w?{...w,panes:w.panes.map(p=>p.id===id?{...p,...(value.timeframe ? {recovered_interval:null} : {}),...value,...(value.local_studies?localStudyPatch(p,value.local_studies):{})}:p)}:w);
   const entry=(row:Instrument|SymbolEntry):SymbolEntry=>({symbol:row.symbol,token:row.token,instrument_id:(row as Instrument).id||(row as SymbolEntry).instrument_id,kind:row.kind,name:row.name,exchange:row.exchange,canonical_id:row.canonical_id,provider:row.provider,category:row.category,country:row.country,currency:row.currency,timezone:row.timezone,calendar:row.calendar,precision:row.precision,contract:row.contract,market_type:row.market_type,native_id:row.native_id,base_asset:row.base_asset,quote_asset:row.quote_asset,identity_version:row.identity_version,legacy_unresolved:row.legacy_unresolved,native_mapping:row.native_mapping,size_decimals:row.size_decimals,trading_availability:row.trading_availability,verified_at:row.verified_at});
@@ -323,7 +381,7 @@ export default function App(){
     else updatePane(intent.paneId,entry(row));
     closeSearch(intent);
   };
-  const watch=(row:Instrument)=>{const targetId=workspace?.active_watchlist.startsWith('color:')?'favourites':workspace?.active_watchlist;const list=watchlistState.current?.watchlists.find(l=>l.id===targetId);if(!list)return;const id=row.canonical_id||row.id;void mutateWatchlist({action:list.items.some(r=>r.canonical_id===id)?'remove':'add',id:list.id,instrument:id}).catch(e=>setError(e.message));};
+  const watch=(row:Instrument)=>{const targetId=workspace?.active_watchlist.startsWith('color:')?'favourites':workspace?.active_watchlist;const list=watchlistState.current?.watchlists.find(l=>l.id===targetId);if(!list||indexList(list.id)){setError('Create or select a custom watchlist to edit its symbols.');return;}const id=row.canonical_id||row.id;void mutateWatchlist({action:list.items.some(r=>r.canonical_id===id)?'remove':'add',id:list.id,instrument:id}).catch(e=>setError(e.message));};
   const open=(row:SymbolEntry,id:string)=>{const old=workspace?.panes.find(p=>p.id===id);if(old&&legacyCrypto(old)&&row.provider==='hyperliquid'){migration(old,true,row.canonical_id||undefined);return;}setActive(id);setExpanded(null);setWorkspace(w=>w?{...w,layout:([1,2,4,6,8] as const).find(n=>n>=Math.max(w.layout,Number(id)+1))||8,panes:w.panes.map(p=>p.id===id?{...p,...entry(row)}:p)}:w);};
   const changeGrid=useCallback((change:(current:GridPreferences)=>GridPreferences)=>{
     setWorkspace(current=>current?{...current,chart_grid:change(current.chart_grid||DEFAULT_GRID)}:current);
@@ -407,7 +465,7 @@ export default function App(){
     </main>
     {editorVisible&&editor&&<PineEditor key={JSON.stringify(editor)} target={editor} scripts={workspace.pine_scripts??[]} legacy={workspace.local_studies??[]}
       onClose={()=>setEditor(null)} onSave={saveScript} onApply={scriptId=>applyScript(editor.paneId,scriptId)}/>}
-    {showWatchlist&&<WatchlistSidebar onClose={toggleWatchlist} onGrid={openGridRows} activeTimeframe={activeTimeframe} onMigration={row=>migration(row,true)} snapshots={watchlistQuotes.snapshot} quoteError={watchlistQuotes.error||refreshPreferences.error} onQuoteRefresh={watchlistQuotes.refresh} refreshPreferences={refreshPreferences.value} onRefreshPreferences={refreshPreferences.change} refreshPaused={refreshPaused} onMutate={mutateWatchlist} onImport={importWatchlist} onAlert={row=>createAlert({instrument:entry(row),interval:selected.timeframe,price:quotes[row.canonical_id||row.instrument_id||row.symbol]?.candle.close})} workspace={workspace} indices={indices} active={active} onChange={next=>setWorkspace(prev=>prev?(typeof next==='function'?(next as any)(prev):{...prev,...next,watchlists:prev.watchlists}):prev)} onOpen={open} onSearch={()=>{if(selectedWatchlist)setSearch({kind:'watchlist',listId:selectedWatchlist.id,name:selectedWatchlist.name});}}/>}
+    {showWatchlist&&<WatchlistSidebar onViewport={setWatchViewport} onClose={toggleWatchlist} onGrid={openGridRows} activeTimeframe={activeTimeframe} onMigration={row=>migration(row,true)} snapshots={watchlistQuotes.snapshot} quoteError={watchlistQuotes.error||refreshPreferences.error} onQuoteRefresh={watchlistQuotes.refresh} refreshPreferences={refreshPreferences.value} onRefreshPreferences={refreshPreferences.change} refreshPaused={refreshPaused} onMutate={mutateWatchlist} membership={membership} indexWarning={indexWarning} onImport={importWatchlist} onAlert={row=>createAlert({instrument:entry(row),interval:selected.timeframe,price:quotes[row.canonical_id||row.instrument_id||row.symbol]?.candle.close})} workspace={workspace} indices={indices} active={active} onChange={next=>setWorkspace(prev=>prev?(typeof next==='function'?(next as any)(prev):{...prev,...next,watchlists:prev.watchlists}):prev)} onOpen={open} onSearch={()=>{if(selectedWatchlist)setSearch({kind:'watchlist',listId:selectedWatchlist.id,name:selectedWatchlist.name});}}/>}
     {inspectionVisible&&<div className="inspection-dock" ref={setDockHost}/>}
     {flowOpen&&<OrderFlowPanel covered={inspectionVisible} key={JSON.stringify([selected.canonical_id||selected.instrument_id,selected.native_mapping])} instrument={selected} onClose={closeOrderFlow}/>}
     {chartsOpen&&<WorkspaceRail inspectionOpen={inspectionVisible} inspectionButton={inspectionButton} onInspect={()=>setInspectionOpen(open=>!open)}
