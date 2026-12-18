@@ -900,7 +900,7 @@ export function WatchlistSidebar({ onViewport, membership,indexWarning,onMigrati
    {(error||notice)&&!exporting&&!busy&&<button aria-label="Dismiss watchlist notification" className="watchlist-status-dismiss" onClick={dismissStatus}><X size={11}/></button>}
   </div>
  )}
- {managed&&<button className="watch-membership" onClick={()=>setMembershipOpen(true)}>{current.items.length?current.items.length+' stocks · Index memberships':'Import authorized index CSV…'}</button>}
+ {managed&&<button className="watch-membership" onClick={()=>setMembershipOpen(true)}>{current.items.length?current.items.length+' stocks · Index memberships':'Index membership details'}</button>}
  <div ref={rows} data-testid="watchlist-rows" className="watch-rows" data-editable={editable} data-volume={workspace.sidebar.volume} tabIndex={0} onKeyDown={e=>handleKeyDown(e)} onScroll={measure}>
  <div className="watch-columns" data-volume={workspace.sidebar.volume}>
   <span className="watch-col-flag" aria-hidden="true"/>

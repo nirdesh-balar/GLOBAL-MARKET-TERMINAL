@@ -21,7 +21,7 @@ from .alerts import AlertEngine,routes as alert_routes
 from .flags import routes as flag_routes
 from .watchlists import Watchlists,routes as watchlist_routes,persist as persist_workspace,load as load_workspace,normalize_for_write,validate_workspace_deletions
 from .database import Database
-from . import nifty, nifty_delivery
+from . import nifty, nifty_delivery, nifty_private
 from .instruments import bootstrap, refresh, refresh_startup, install_files
 from .chart_intervals import ChartInterval, LEGACY, validate_interval
 from .models import Workspace, WorkspaceSave, Watchlist, CacheConfig, GridPreferences, IndicatorRequest
@@ -276,7 +276,8 @@ def create_app(data_dir=None,token=None,provider=None,hyperliquid_client=None,st
             headers={'Retry-After':str(error.retry_after)} if error.kind=='rate' else None)
     @app.get('/health')
     def health():
-        return dict(status='ok',mode='DIRECT',nifty_delivery=lists.delivery.enabled(),database='preferences only',instruments=db.count(),
+        return dict(status='ok',mode='DIRECT',nifty_delivery=lists.delivery.enabled(),
+                    nifty_private_revision=nifty_private.generation(db),database='preferences only',instruments=db.count(),
             catalogue=db.get('catalogue',dict(source='Official NSE directory pending',updated=0,count=0,mainboard=0,sme=0)),
             catalogue_error=db.get('catalogue_error'),directory_loading=db.get('directory_loading',False),
             timezone='Asia/Kolkata',market_status='HISTORICAL',version='1.1.0-rc.12',api_version='1.0.0',provider=service.status())

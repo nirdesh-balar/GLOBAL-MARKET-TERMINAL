@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {holdPendingDebounce} from './workspace-race-barriers.mjs';
-import {mkdtemp, mkdir, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, rename, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {_electron as electron, expect, sourceElectron} from './isolated-electron.mjs';
 import {chooseWatchlist, filterWatchlist, openWatchlistOptions} from './watchlist-controls.mjs';
 
 const profile = await mkdtemp(join(tmpdir(), 'gmt-nifty-'));
-const file = join(profile, 'fictional.csv');
 const symbols = Array.from({length:500}, (_,i)=>'LAB'+String(i).padStart(4,'0'));
-await writeFile(file, 'Symbol,Series,ISIN Code\n'+symbols.map((name,i)=>
-  name+',EQ,INLAB'+String(i).padStart(7,'0')).join('\n'));
 await mkdir('test-results',{recursive:true});
 let app, page;
 const errors = [];
@@ -87,7 +84,7 @@ async function verifyScroll(count){
 async function launch(){
   app = await electron.launch({executablePath:sourceElectron,args:['.'],timeout:60000,env:{
     ...process.env,IMT_OFFLINE:'1',IMT_UI_FIXTURE:'1',IMT_FAST_SCREENER_UI:'1',
-    GMT_NIFTY_UI:'1',IMT_TEST_DATA_DIR:profile
+    GMT_NIFTY_UI:'1',GMT_REVIEWED_FIXTURE:'1',IMT_TEST_DATA_DIR:profile
   }});
   page = await app.firstWindow();
   page.on('pageerror', e=>errors.push(e.name));
@@ -99,9 +96,11 @@ try{
   const fresh = await workspace();
   assert.equal(fresh.watchlists.length,15);
   assert.equal(fresh.active_watchlist,'nifty-50');
-  assert(fresh.watchlists.every(w=>!w.items.length));
-  await verifyScroll(0);
-  await expect(page.getByText('Constituent data pending',{exact:true})).toBeVisible();
+  const counts=[50,500,10,10,10,10,10,10,10,50,10,50,10,10,80];
+  assert.deepEqual(fresh.watchlists.map(w=>w.items.length),counts);
+  for(const w of fresh.watchlists)
+    assert.deepEqual(w.items.map(r=>r.symbol),symbols.slice(0,w.items.length).map(s=>s+'-EQ'));
+  await verifyScroll(50);
   await page.getByTestId('watchlist-dropdown').click();
   const choices=page.locator('[data-testid^="watchlist-choice-"]:not([data-testid^="watchlist-choice-color:"]) > span');
   assert.deepEqual(await choices.allTextContents(),[
@@ -109,41 +108,77 @@ try{
     'Nifty FMCG','Nifty Pharma','Nifty Next 50','Nifty Private Bank','Nifty Midcap 50','Nifty Realty',
     'Nifty Healthcare','Nifty Media'
   ]);
-  await expect(page.locator('[data-testid^="watchlist-choice-nifty-"] small')).toHaveText(Array(15).fill('Pending'));
-  await page.screenshot({path:'test-results/nifty-dropdown.png'});
+  await expect(page.locator('[data-testid^="watchlist-choice-nifty-"] small')).toHaveText(counts.map(String));
+  await page.screenshot({path:'test-results/nifty-reviewed-dropdown.png'});
   await page.keyboard.press('Escape');
-  await button('Import authorized index CSV…').click();
-  await expect(page.getByText(/0\/15 cached · Automatic downloads disabled/)).toBeVisible();
+  await button('50 stocks · Index memberships').click();
+  await expect(page.getByText(/15\/15 verified lists/)).toBeVisible();
   await expect(button('Refresh Constituents')).toHaveCount(0);
+  await expect(page.locator('.nifty-membership input[type=file],.nifty-membership fieldset')).toHaveCount(0);
+  await expect(page.locator('.nifty-membership')).not.toContainText(/CSV|API key/i);
   await label('Reference index').selectOption('nifty-500');
-  await label('Source').fill('Fictional fixture');
-  await label('Effective date (IST)').fill('2025-01-01');
-  await expect(label('Published count')).toHaveValue('500');
-  await app.evaluate(({dialog},path)=>{
-    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});
-  },file);
-  await button('Choose authorized CSV…').click();
-  await expect(button('fictional.csv')).toBeVisible();
-  await expect(button('Validate and import')).toBeDisabled();
-  await page.getByRole('checkbox',{name:/I have permission/}).check();
-  await button('Validate and import').click();
-  await expect(page.getByText('Complete file validated and stored locally.')).toBeVisible();
-  await expect(label('Auto-sync local data')).toBeChecked();
-  await label('Auto-sync local data').click();
-  await expect(label('Auto-sync local data')).not.toBeChecked();
+  await expect(page.getByText('Review overdue · showing last verified constituents')).toBeVisible();
+  await expect(page.getByText('https://fixture.invalid/nifty-500',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Verified 2025-01-02 · effective 2025-01-01 IST/)).toBeVisible();
+  await expect(label('Apply membership updates automatically')).toBeChecked();
+  await label('Apply membership updates automatically').click();
+  await expect(label('Apply membership updates automatically')).not.toBeChecked();
   await button('Refresh Now').click();
   await expect(page.getByText('Checked the local reference cache.')).toBeVisible();
-  await page.screenshot({path:'test-results/nifty-local.png'});
+  await page.screenshot({path:'test-results/nifty-reviewed-local.png'});
   await button('Close watchlist dialog').click();
+  // Only the isolated renderer goes offline. Advance the fixture's IST date,
+  // then verify that the existing scheduler updates in place on reconnect.
+  await chooseWatchlist(page,'nifty-media');
+  await expect(total()).toHaveText('80');
+  await expect(page.locator('.terminal-shell')).toHaveAttribute('data-workspace-save-state','Saved locally');
+  const before=await workspace();
+  const duringChange=await filterWatchlist(page);
+  await duringChange.fill('LAB');
+  const top=await panel().evaluate(el=>{el.scrollTop=600;return el.scrollTop;});
+  assert(top>0);
+  const canvas=await page.locator('canvas').first().elementHandle();
+  const navigation=await page.evaluate(()=>performance.timeOrigin);
+  await page.context().setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await writeFile(join(profile,'next-review-day'),'next');
+  await expect(total()).toHaveText('80');
+  await page.context().setOffline(false);
+  await expect(total()).toHaveText('81');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  assert.equal(await page.evaluate(()=>performance.timeOrigin),navigation);
+  assert(await canvas.evaluate(el=>el.isConnected));
+  assert.equal(await panel().evaluate(el=>el.scrollTop),top);
+  const after=await workspace();
+  assert.equal(after.watchlist_revision,before.watchlist_revision+1);
+  assert.equal(after.active_watchlist,'nifty-media');
+  assert.equal(after.sidebar.sort,before.sidebar.sort);
+  assert.deepEqual(after.panes,before.panes);
+  assert.deepEqual(after.watchlists.at(-1).items.slice(-2).map(x=>x.symbol),['LAB0080-EQ','LAB0081-EQ']);
+  // New local review while Electron is running. Only the fixture calendar advances.
+  await writeFile(join(profile,'private-review-day'),'next');
+  await rename(join(profile,'private-membership','fixture.next'),join(profile,'private-membership','update.v1'));
+  await expect(total()).toHaveText('82');
+  await expect(duringChange).toHaveValue('LAB');
+  const local=await workspace();
+  assert.equal(local.watchlist_revision,after.watchlist_revision+1);
+  assert.equal(local.active_watchlist,after.active_watchlist);
+  assert.deepEqual(local.panes,after.panes);
+  assert.deepEqual(local.sidebar,after.sidebar);
+  assert.equal(await panel().evaluate(el=>el.scrollTop),top);
+  assert.equal(await page.evaluate(()=>performance.timeOrigin),navigation);
+  assert(await canvas.evaluate(el=>el.isConnected));
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await duringChange.press('Escape');
   await chooseWatchlist(page,'nifty-500');
   await verifyScroll(500);
   const middle=await panel().evaluate(el=>{el.scrollTop=7500;return el.scrollTop;});
   await expect(panel().locator('[data-row-index="250"]')).toHaveAttribute('data-quote-state','ready',{timeout:30000});
   assert.equal(await panel().evaluate(el=>el.scrollTop),middle);
-  await page.screenshot({path:'test-results/nifty-middle.png'});
+  await page.screenshot({path:'test-results/nifty-reviewed-middle.png'});
   await panel().evaluate(el=>el.scrollTop=0);
   await expect(rows().first()).toHaveAttribute('data-testid','watchlist-symbol-LAB0000-EQ');
-  await page.screenshot({path:'test-results/nifty-500.png'});
+  await page.screenshot({path:'test-results/nifty-reviewed-500.png'});
   const filter=await filterWatchlist(page);
   await filter.fill('LAB0499');
   await expect(rows()).toHaveCount(1);
@@ -166,9 +201,30 @@ try{
   assert.equal(restored.sidebar.sort,'symbol_desc');
   assert.equal(restored.active_watchlist,'nifty-500');
   assert.equal(restored.watchlists.length,15);
+  assert.deepEqual(restored.watchlists.at(-1).items,local.watchlists.at(-1).items);
+  assert.equal(restored.watchlists.at(-1).items.length,82);
+  // Concurrent local refreshes must preserve the offline snapshot and preferences.
+  const checks=await page.evaluate(async revision=>{
+    const send=body=>window.terminal.request('/api/watchlists/nifty','POST',{revision,...body});
+    const results=await Promise.all([send({action:'refresh',id:'nifty-500'}),send({action:'background'})]);
+    return results.map(r=>[r.watchlist_revision,r.indices[1].auto,r.indices[1].applied.count,r.delivery.last]);
+  },restored.watchlist_revision);
+  assert.deepEqual(checks,Array(2).fill([restored.watchlist_revision,false,500,null]));
+  const invalid=await page.evaluate(async revision=>{
+    try{
+      const result=await window.terminal.request('/api/watchlists/nifty','POST',{
+        action:'import',id:'nifty-500',revision,count:500,confirm:true,source:'Fictional fixture',
+        effective:'2025-01-02',content:'Symbol,Series,ISIN Code\nLAB0000,EQ,INLAB0000000\n'
+      },undefined,true);
+      return result?.__terminal_error?.message;
+    }catch(e){return e.message;}
+  },restored.watchlist_revision);
+  assert.match(invalid,/Incomplete membership/);
+  assert.deepEqual((await workspace()).watchlists,restored.watchlists);
   assert.deepEqual(restored.watchlists[1].items.map(r=>r.symbol),symbols.map(s=>s+'-EQ'));
   await button('500 stocks · Index memberships').click();
-  await expect(label('Auto-sync local data')).not.toBeChecked();
+  await expect(page.getByText('Review overdue · showing last verified constituents')).toBeVisible();
+  await expect(label('Apply membership updates automatically')).not.toBeChecked();
   await button('Close watchlist dialog').click();
   await label('Screener workspace').click();
   await label('Screener selection mode').selectOption('watchlist');
@@ -251,8 +307,8 @@ try{
   assert.equal(latest.sidebar.sort,'symbol');
 
   assert.deepEqual(errors,[]);
-  console.log('PASS fictional local import, 500 rows, restart, two scanner batches and bounded Grid');
+  console.log('PASS fictional 15-list startup, offline reconnect, silent reconstitution, 500 rows, restart, two scanner batches and bounded Grid');
 }catch(error){
-  if(page&&!page.isClosed())await page.screenshot({path:'test-results/nifty-failure.png'}).catch(()=>{});
+  if(page&&!page.isClosed())await page.screenshot({path:'test-results/nifty-reviewed-failure.png'}).catch(()=>{});
   throw error;
 }finally{await app?.close();}

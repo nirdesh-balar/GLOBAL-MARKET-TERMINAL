@@ -787,3 +787,293 @@ def test_status_rechecks_generation_after_membership_read(lab, monkeypatch):
         finally:
             release.set()
         assert request.result().json() == {'accepted': False}
+
+
+def test_concurrent_membership_checks_share_publication_and_one_commit(lab, monkeypatch):
+    from threading import Barrier
+    from app import nifty_delivery as delivery
+    doc = publication()
+    service = lab.app.state.nifty
+    service.grant = policy(doc)
+    monkeypatch.delenv('IMT_OFFLINE', raising=False)
+    calls = []
+
+    async def fetch(grant):
+        calls.append(grant)
+        return delivery.decode(publication_bytes(doc), grant)
+
+    monkeypatch.setattr(delivery, 'download', fetch)
+    start = Barrier(2, timeout=5)
+
+    def request(action):
+        start.wait()
+        return lab.client.post(PATH, json=dict(action=action, revision=0, manual=True))
+
+    with ThreadPoolExecutor(2) as pool:
+        checks = list(pool.map(request, ['check']*2))
+        assert all(r.status_code == 200 and r.json()['outcome'] == 'pending' for r in checks)
+        assert calls == [service.grant]
+        assert lab.db.get(delivery.SYNC) is None
+        results = list(pool.map(request, ['background']*2))
+    assert sorted(r.status_code for r in results) == [200, 409]
+    assert service.pending is None
+    assert lab.send('check', manual=True)['outcome'] == 'cooldown'
+    assert lab.send('check')['outcome'] == 'current'
+    assert lab.get()['watchlist_revision'] == 1
+    for row in lab.get()['watchlists']:
+        expected = doc['indices'][row['id']]
+        assert [x['symbol'] for x in row['items']] == [
+            f'LAB{i:04}-EQ' for i in range(expected['count'])]
+        assert lab.db.get(CACHE)[row['id']]['applied']['hash'] == expected['sha256']
+
+
+def test_paused_applied_membership_and_offline_due_time(lab, monkeypatch):
+    from app import nifty_delivery as delivery
+    doc = publication()
+    service = lab.app.state.nifty
+    service.grant = policy(doc)
+    service.install(delivery.decode(publication_bytes(doc), service.grant, bundled=True))
+    first = lab.send('auto', id='nifty-50', enabled=False)
+    before = first['indices'][0]
+    newer = publication(1, '2025-02-01')
+    service.install(delivery.decode(publication_bytes(newer), service.grant))
+    after = lab.send('preview')['indices'][0]
+    assert after['current']['hash'] != before['current']['hash']
+    assert after['applied'] == before['applied'] and after['updated'] == before['updated']
+    assert lab.get()['watchlists'][0] == first['watchlists'][0]
+    synced = lab.send('refresh', id='nifty-50')
+    assert synced['indices'][0]['applied']['hash'] == after['current']['hash']
+    assert synced['watchlists'][0]['items'][0]['symbol'] == 'LAB0001-EQ'
+    state = lab.db.get(delivery.SYNC)
+    state['checked'] = datetime.now(IST).timestamp() - 23*3600
+    lab.db.put(delivery.SYNC, state)
+    monkeypatch.setenv('IMT_OFFLINE', '1')
+    status = lab.send('check', manual=True)
+    assert status['outcome'] == 'offline' and 0 < status['next_check_ms'] <= 3600000
+    assert status['last'] is None and lab.db.get(delivery.SYNC) == state
+    assert lab.send('background')['watchlists'] == synced['watchlists']
+
+
+def test_pending_delivery_loses_authorization_before_commit(lab):
+    from app import nifty_delivery as delivery
+    doc = publication()
+    service = lab.app.state.nifty
+    service.grant = policy(doc)
+    lab.supply()
+    previous = [lab.db.get(k) for k in ('workspace', CACHE, delivery.SYNC)]
+    service.pending = delivery.decode(publication_bytes(doc), service.grant)
+    service.grant = None
+    lab.send('background', status=422)
+    assert service.pending is None
+    assert lab.send('check', manual=True)['outcome'] == 'disabled'
+    assert previous == [lab.db.get(k) for k in ('workspace', CACHE, delivery.SYNC)]
+
+
+def test_reviewed_first_launch_all_indices_and_silent_reconstitution(lab, monkeypatch):
+    from app import nifty, nifty_delivery as delivery
+    from nifty_fixture import reviewed_fixture
+    raw, grant = reviewed_fixture()
+    batches = delivery.decode(raw, grant, bundled=True)
+    plan = delivery.planned_changes(batches['nifty-media'])
+    assert set(plan['added'].values()) == {'LAB0080','LAB0081'}
+    assert set(plan['removed'].values()) == {'LAB0079'}
+    assert not plan['renamed']
+    before = lab.app.state.nifty.install(batches)
+    assert before['active_watchlist'] == 'nifty-50'
+    assert [r['id'] for r in before['watchlists']] == list(NAMES)
+    for row, index in zip(before['watchlists'], before['indices']):
+        source = json.loads(raw)['indices'][row['id']]
+        assert [r['symbol'] for r in row['items']] == [m['symbol']+'-EQ' for m in source['members']]
+        assert index['applied']['verified'] == source['verified']
+        assert index['applied']['reference'] == source['source']
+        assert index['applied']['effective'] == source['effective']
+    assert lab.app.state.nifty.install(batches) is None
+    lab.mutate('duplicate', id='nifty-media', name='Personal copy')
+    previous = lab.get()
+    assert lab.send('background')['watchlists'] == previous['watchlists']
+    tomorrow = datetime.now(IST)+timedelta(days=1)
+    monkeypatch.setattr(nifty, 'datetime', SimpleNamespace(now=lambda tz:tomorrow))
+    changed = lab.send('background')
+    assert changed['indices'][-1]['changes'] == dict(
+        added=['LAB0080-EQ','LAB0081-EQ'], removed=['LAB0079-EQ'], renamed=[])
+    assert changed['watchlist_revision'] == previous['watchlist_revision']+1
+    assert lab.send('background')['watchlist_revision'] == changed['watchlist_revision']
+    after = lab.get()
+    assert next(w for w in after['watchlists'] if w['name']=='Personal copy')['items'] == before['watchlists'][-1]['items']
+    for k in previous.keys()-{'watchlist_revision','watchlists'}:
+        assert previous[k] == after[k], k
+
+
+def test_reviewed_rename_requires_effective_date_and_directory(lab, monkeypatch):
+    from fastapi import HTTPException
+    from app import nifty, nifty_delivery as delivery
+    from nifty_fixture import reviewed_fixture
+    import dataclasses, hashlib
+    raw, grant = reviewed_fixture()
+    doc = json.loads(raw)
+    notice = doc['indices']['nifty-media']['next']
+    # The same ISIN is already in the index under its old symbol.
+    for snapshot in (doc['indices']['nifty-media'], notice):
+        snapshot['members'][78].update(symbol='LAB0998', isin='INLAB0000998')
+    notice['members'][78]['symbol'] = 'RENAMED'
+    raw = publication_bytes(doc)
+    grant = dataclasses.replace(grant, bundle_sha256=hashlib.sha256(raw).hexdigest())
+    with pytest.raises(HTTPException):
+        delivery.decode(raw, grant)
+    batch = delivery.decode(raw, grant, bundled=True)
+    assert delivery.planned_changes(batch['nifty-media'])['renamed'] == {'INLAB0000998':['LAB0998','RENAMED']}
+    lab.app.state.nifty.install(batch)
+    saved = [lab.db.get(k) for k in ('workspace', CACHE, delivery.SYNC)]
+    tomorrow = datetime.now(IST)+timedelta(days=1)
+    monkeypatch.setattr(nifty,'datetime',SimpleNamespace(now=lambda tz:tomorrow))
+    lab.send('background',status=422)
+    assert saved == [lab.db.get(k) for k in ('workspace', CACHE, delivery.SYNC)]
+    with lab.db.connect() as c:
+        c.execute("UPDATE securities SET symbol='RENAMED-EQ',base_symbol='RENAMED',yahoo_symbol='RENAMED.NS' WHERE base_symbol='LAB0998'")
+    result = lab.send('background')
+    assert result['watchlists'][-1]['items'][78]['canonical_id']=='yahoo:RENAMED.NS:NSE:equity'
+    rename, = result['indices'][-1]['changes']['renamed']
+    assert (rename['before'], rename['after']) == ('LAB0998-EQ','RENAMED-EQ')
+
+
+def test_reviewed_integrity_and_identity_rejection(lab):
+    import dataclasses, hashlib
+    from fastapi import HTTPException
+    from app import nifty_delivery as delivery
+    from nifty_fixture import reviewed_fixture
+    raw, grant = reviewed_fixture()
+    lab.app.state.nifty.install(delivery.decode(raw, grant, bundled=True))
+    saved = [lab.db.get(k) for k in ('workspace', CACHE, delivery.SYNC)]
+    with pytest.raises(HTTPException):
+        delivery.decode(raw+b' ', grant, bundled=True)
+    for field, invalid in [('source','https://unknown.invalid/'), ('verified','2999-01-01'),
+                           ('count',49), ('members',[dict(symbol='A',isin='INLAB0000000',
+                                                         company='A',series='EQ')]*50)]:
+        doc = json.loads(raw)
+        doc['indices']['nifty-50'][field] = invalid
+        data = publication_bytes(doc)
+        pin = dataclasses.replace(grant, bundle_sha256=hashlib.sha256(data).hexdigest())
+        with pytest.raises(HTTPException):
+            delivery.decode(data, pin, bundled=True)
+    assert saved == [lab.db.get(k) for k in ('workspace', CACHE, delivery.SYNC)]
+
+
+def test_reviewed_existing_profile_waits_for_background_activation(lab, tmp_path):
+    from app import nifty_delivery as delivery
+    from nifty_fixture import reviewed_fixture
+    lab.supply()
+    saved = lab.get()
+    raw, grant = reviewed_fixture()
+    (tmp_path/delivery.RESOURCE).write_bytes(raw)
+    service = lab.app.state.nifty.service
+    service.delivery = delivery.Delivery(service, tmp_path, grant)
+    assert lab.get() == saved
+    assert service.delivery.pending_bundle is not None
+    lab.send('preview')
+    assert lab.get() == saved
+    lab.send('background', revision=0, status=409)
+    assert service.delivery.pending_bundle is not None
+    result = lab.send('background')
+    assert result['indices'][0]['applied']['verified'] == '2025-01-02'
+    assert service.delivery.pending_bundle is None
+    assert result['delivery']['last'] is None
+    service.delivery = delivery.Delivery(service, tmp_path, grant)
+    assert service.delivery.pending_bundle is None
+    assert lab.send('background')['watchlist_revision'] == result['watchlist_revision']
+
+
+def test_private_inbox_authenticated_partial_release_and_journal(lab, tmp_path):
+    from app.nifty_private import RECEIPT
+    from nifty_fixture import private_fixture, reviewed_fixture
+    indices = json.loads(reviewed_fixture()[0])['indices']
+    indices['nifty-media'].pop('next')
+    first = {'nifty-50':indices['nifty-50']}
+    path = private_fixture(tmp_path, first)
+    result = lab.send('background')
+    assert [len(w['items']) for w in result['watchlists']] == [50]+[0]*14
+    assert lab.send('background')['watchlist_revision'] == result['watchlist_revision']
+    lab.mutate('duplicate', id='nifty-50', name='Private copy')
+    from test_alerts import definition
+    from test_drawing_stage1 import drawing
+    store = lab.app.state.alerts.store
+    alert = store.save(definition(enabled=False))
+    workspace = lab.get()
+    pane = workspace['panes'][0]
+    pane['drawing_sets'][pane['canonical_id']+'/1d'] = [drawing('triangle')]
+    workspace['sidebar']['sort'] = 'symbol_desc'
+    assert lab.client.put('/workspace', json=workspace).status_code == 200
+    before = lab.get()
+    original = path.read_bytes()
+    path.write_bytes(original + b' ')
+    lab.send('background', status=422)
+    assert lab.get() == before
+    private_fixture(tmp_path, indices, 2)
+    lab.send('background')
+    after = lab.get()
+    assert [len(r['items']) for r in after['watchlists'][:15]] == [r['count'] for r in indices.values()]
+    assert after['watchlists'][-1] == before['watchlists'][-1]
+    assert before['panes'][0]['drawing_sets'] and before['sidebar']['sort'] == 'symbol_desc'
+    for key in before.keys() - {'watchlists', 'watchlist_revision'}:
+        assert after[key] == before[key], key
+    assert store.get(alert['id']) == alert
+    path.write_bytes(original)
+    lab.send('background', status=422)
+    assert lab.get() == after and lab.db.get(RECEIPT)['sequence'] == 2
+    with lab.db.connect() as c:
+        assert c.execute('SELECT count(*) FROM nifty_membership_journal').fetchone()[0] == 15
+
+
+def test_private_inbox_identity_failure_atomic_and_paused(lab, tmp_path):
+    from app.nifty_private import RECEIPT
+    from nifty_fixture import private_fixture, reviewed_fixture
+    doc = json.loads(reviewed_fixture()[0])['indices']
+    rows = {k:doc[k] for k in ('nifty-50','nifty-next-50')}
+    before = lab.get()
+    rows['nifty-next-50']['members'][0]['symbol'] = 'UNKNOWN'
+    private_fixture(tmp_path, rows)
+    lab.send('background', status=422)
+    assert lab.get() == before and not lab.db.get(RECEIPT)
+    rows['nifty-next-50']['members'][0]['symbol'] = 'LAB0000'
+    rows['nifty-50']['members'].pop()
+    rows['nifty-50']['count'] -= 1
+    private_fixture(tmp_path, rows)
+    lab.send('background', status=422)
+    assert not lab.db.get(RECEIPT)
+    path = private_fixture(tmp_path, {'nifty-next-50':rows['nifty-next-50']})
+    path.chmod(0o644)
+    lab.send('background', status=422)
+    path.chmod(0o600)
+    lab.send('auto', id='nifty-next-50', enabled=False)
+    assert not lab.send('background')['watchlists'][9]['items']
+    lab.send('auto', id='nifty-next-50', enabled=True)
+    assert len(lab.send('background')['watchlists'][9]['items']) == 50
+
+
+def test_private_inbox_effective_date_rename_and_offline_history(lab, tmp_path, monkeypatch):
+    from app import nifty
+    from nifty_fixture import private_fixture, reviewed_fixture
+    snapshot = json.loads(reviewed_fixture()[0])['indices']['nifty-media']
+    future = snapshot.pop('next')
+    private_fixture(tmp_path, {'nifty-media':snapshot})
+    original = lab.send('background')
+    future['members'][0]['symbol'] = 'NEWLAB'
+    path = private_fixture(tmp_path, {'nifty-media':future}, 2)
+    staged = lab.send('background')
+    assert staged['watchlists'] == original['watchlists']
+    tomorrow = datetime.now(IST)+timedelta(days=1)
+    monkeypatch.setattr(nifty, 'datetime', SimpleNamespace(now=lambda tz:tomorrow))
+    lab.send('background', status=422)
+    assert lab.db.get(CACHE)['nifty-media']['pending']['count'] == 81
+    with lab.db.connect() as c:
+        c.execute("UPDATE securities SET symbol='NEWLAB-EQ',base_symbol='NEWLAB',yahoo_symbol='NEWLAB.NS' WHERE base_symbol='LAB0000'")
+    result = lab.send('background')
+    assert result['watchlists'][-1]['items'][0]['symbol'] == 'NEWLAB-EQ'
+    path.rename(path.with_name('archived'))
+    assert lab.send('background')['watchlist_revision'] == result['watchlist_revision']
+    with lab.db.connect() as c:
+        rows = c.execute('SELECT changes FROM nifty_membership_journal ORDER BY id').fetchall()
+        assert len(rows) == 2
+        change = json.loads(rows[-1][0])
+        assert change['added'] == ['LAB0080-EQ','LAB0081-EQ']
+        assert change['removed'] == ['LAB0079-EQ']
+        assert [(r['before'], r['after']) for r in change['renamed']] == [('LAB0000-EQ','NEWLAB-EQ')]

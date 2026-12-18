@@ -201,18 +201,25 @@ export default function App(){
   const membership=async(op:IndexAction)=>{
     // Download outside the workspace save queue. Only the atomic application of
     // a validated publication is serialized with local edits.
-    if(health?.nifty_delivery&&(op.action==='background'||op.action==='sync')){
-      const check=await api<{failed:boolean}>('/api/watchlists/nifty','POST',{
-        action:'check',revision:0,manual:op.action==='sync'
-      });
-      if(check.failed)throw new Error('Constituent check failed. Keeping the last saved lists.');
+    const manual=op.action==='sync';
+    let outcome:string|undefined;
+    if(op.action==='background'&&!navigator.onLine){
+      op={action:'preview'};
+      outcome='offline';
     }
-    if(op.action==='sync')op={action:'background'};
+    if(health?.nifty_delivery&&(op.action==='background'||manual)){
+      outcome=navigator.onLine ? (await api<{outcome:string}>('/api/watchlists/nifty','POST',{
+        action:'check',revision:0,manual
+      })).outcome : 'offline';
+    }
+    // Even an unavailable feed must not block a locally scheduled effective date.
+    if(manual)op={action:'background'};
     if(op.action!=='preview'&&savePending.current)flushWorkspace();
     return enqueue(async()=>{
       const revision=watchlistState.current?.watchlist_revision??0;
       const result=await api<IndexResult>('/api/watchlists/nifty','POST',{...op,revision});
-      if(op.action==='import'||op.action==='auto'||op.action==='restore')reschedule(v=>v+1);
+      result.delivery.outcome=outcome;
+      if(manual||op.action==='auto'||op.action==='restore')reschedule(v=>v+1);
       if(op.action==='preview'||result.watchlist_revision===revision)return result;
       const lists={watchlists:result.watchlists,watchlist_revision:result.watchlist_revision};
       watchlistState.current=lists;
@@ -229,7 +236,8 @@ export default function App(){
       return result;
     });
   };
-  const indexWarning=useMembershipSchedule(!!workspace&&(!!health?.nifty_delivery||workspace.watchlists.some(x=>indexList(x.id))),membership,scheduleVersion);
+  const indexWarning=useMembershipSchedule(!!workspace&&(!!health?.nifty_delivery||workspace.watchlists.some(x=>indexList(x.id))),
+    membership,scheduleVersion,!!health?.nifty_delivery,health?.nifty_private_revision);
   const savePending=useRef<Workspace|null>(null),saveRunning=useRef(false),saveTimeout=useRef<ReturnType<typeof setTimeout>|null>(null);
   // Each immutable workspace object identifies one edit generation. Only a committed
   // generation whose write completed (or which came from the backend) can own a read.
