@@ -1,5 +1,4 @@
 .watchlist-dialog .nifty-membership {display:grid; gap:10px; overflow:auto; max-height:72vh; overflow-wrap:anywhere;}
-.watchlist-dialog .nifty-membership fieldset {display:grid; gap:8px; min-width:0; border:1px solid var(--border); border-radius:6px;}
 .nifty-membership :is(label,.nifty-actions) {display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
 .nifty-membership label:has(input:not([type=checkbox]),select) {justify-content:space-between;}
 .nifty-membership input[type=checkbox] {width:auto; margin:0;}
@@ -10,9 +9,7 @@
 .nifty-membership [role=alert] {color:var(--negative,#d44);}
 .watch-membership {display:flex; justify-content:space-between; align-items:center; gap:5px; font-size:12px; padding:4px 8px;}
 
-.watchlist-dialog .nifty-membership fieldset {padding:10px 12px;}
 .watchlist-dialog .nifty-membership button:not(:disabled):hover {background:var(--hover,#354660);}
 .watchlist-dialog .nifty-membership button {border:1px solid var(--border,#34435c);border-radius:5px;}
 .watchlist-dialog .nifty-membership input[type=checkbox] {flex:0 0 auto;}
-.watchlist-dialog .nifty-membership .primary-button:enabled {font-weight:600;background:var(--selected,#334865);}
 .watchlist-dialog .nifty-membership details p {max-height:100px;overflow:auto;}

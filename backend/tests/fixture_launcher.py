@@ -104,6 +104,10 @@ if __name__=='__main__':
  if os.environ.get('GMT_NIFTY_UI') == '1':
   from nifty_fixture import install
   if not app.state.db.resolve('LAB0000'):install(app.state.db)
+  if os.environ.get('GMT_REVIEWED_FIXTURE') == '1':
+   assert all(os.environ.get(k)=='1' for k in ('IMT_OFFLINE','IMT_AUTOMATED_TEST','GMT_SYNTHETIC_DIRECTORY'))
+   from nifty_fixture import install_reviewed_fixture
+   install_reviewed_fixture(app, Path(os.environ['IMT_TEST_DATA_DIR']))
  elif app.state.db.get('workspace') is None:
   from app.main import normalize_workspace,default_workspace
   from app.markets import samples,entry

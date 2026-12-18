@@ -171,7 +171,8 @@ def apply_one(row, meta, lookup, registry, today, stamp):
     if not current:
         return
     require(current['effective'] <= today, 'Membership is not effective yet.')
-    mapped = resolve(current, lookup, registry)
+    # Do not apply a directory rename ahead of a reviewed effective date.
+    mapped = resolve(current, lookup, registry, importing='verified' in current)
     previous = {r['instrument_id']: r for r in row['items']}
     incoming = {r['instrument_id']: r for r in mapped.values()}
     added = [r['symbol'] for k,r in incoming.items() if k not in previous]
@@ -181,12 +182,22 @@ def apply_one(row, meta, lookup, registry, today, stamp):
                (previous[k]['symbol'],previous[k]['name']) != (r['symbol'],r['name'])]
     if added or removed or renamed or 'changes' not in meta:
         meta['changes'] = dict(added=added, removed=removed, renamed=renamed)
-    meta['updated'] = stamp
+    # A refresh can remap symbols without receiving newer constituent data.
+    # Keep the applied snapshot distinct from a newer cache on a paused list.
+    applied = {key: current[key] for key in (
+        'source', 'effective', 'effective_known', 'published', 'hash', 'count', 'verified') if key in current}
+    if 'verified' in current:
+        applied['reference'] = current['url']
+    if meta.get('applied') != applied or added or removed or renamed:
+        meta['updated'] = stamp
+    meta['applied'] = applied
     row['items'] = list(mapped.values())
+    return bool(added or removed or renamed)
 
 
 def describe(cache):
     return [dict(id=k, name=name, fixed=FIXED.get(k), auto=cache.get(k,{}).get('auto',True),
+                 applied=cache.get(k,{}).get('applied'),
                  updated=cache.get(k,{}).get('updated'), changes=cache.get(k,{}).get('changes'),
                  **{state:{a:b for a,b in cache.get(k,{}).get(state,{}).items() if a not in ('symbols','non_eq','details','url')}
                     for state in ('current','pending')}) for k,name in NAMES.items()]
@@ -224,7 +235,9 @@ def replace_lists(w, replacements, removing):
 
 def stage_publication(cache, publication, lookup, registry, today):
     require(set(publication) == set(NAMES), 'Incomplete publication.')
-    for k, batch in publication.items():
+    for k, incoming in publication.items():
+        batch = dict(incoming)
+        scheduled = batch.pop('scheduled', None)
         resolve(batch, lookup, registry, importing=True)
         meta = cache.setdefault(k, {})
         previous = meta.get('current')
@@ -237,6 +250,17 @@ def stage_publication(cache, publication, lookup, registry, today):
         if pending and pending['effective'] <= batch['effective']:
             require(pending['effective'] < batch['effective'] or pending['symbols'] == batch['symbols'],
                     'Conflicting scheduled membership.')
+            del meta['pending']
+        if scheduled:
+            # A later reviewed announcement can replace an earlier future plan.
+            # A separately staged local change must be reconciled explicitly.
+            existing = meta.get('pending')
+            require(not existing or existing == scheduled or
+                    ('verified' in existing and batch['published'] > existing['published']),
+                    'Conflicting pending change.')
+            meta['pending'] = scheduled
+        elif 'verified' in batch and 'verified' in meta.get('pending', {}):
+            require(batch['published'] > meta['pending']['published'], 'Conflicting announcement.')
             del meta['pending']
         meta['current'] = batch
 
@@ -295,6 +319,7 @@ def stage_default_metadata(c, raw, w, removing, *, automatic=False):
 
 
 def operate(service, op, *, publication=None, offline=False):
+    from . import nifty_private
     from .nifty_delivery import SYNC
     now = datetime.now(IST)
     today, stamp = now.date().isoformat(), now.isoformat(timespec='seconds')
@@ -302,6 +327,7 @@ def operate(service, op, *, publication=None, offline=False):
     if action in ('import','auto','refresh'):
         require(target in NAMES, 'Select an index.')
     batch = parse(op) if action=='import' else None
+    local = nifty_private.receive(service.db, today) if action == 'background' and publication is None else None
     with service.db.connect() as c:
         c.execute('BEGIN IMMEDIATE')
         raw = load(c)
@@ -320,6 +346,8 @@ def operate(service, op, *, publication=None, offline=False):
         ids = set(by_id) & NAMES.keys()
         lookup = None
         automatic = False
+        if local and ids and backup.get('state') != 'restored':
+            nifty_private.stage(c, cache, local, service.registry, today)
         if publication is not None:
             if backup.get('state') == 'restored':
                 return dict(indices=describe(cache), migration=preview, backup='restored',
@@ -330,16 +358,20 @@ def operate(service, op, *, publication=None, offline=False):
             # A pinned offline bundle must never replace a later online snapshot.
             if offline and batch['published'] == state.get('date') and state.get('last'):
                 return None
+            # A duplicate resource may now contain a due reconstitution. Only
+            # skip it if the effective snapshots have already been committed.
+            if offline and state.get('checksum') == batch['publication'] and all(
+                    cache.get(k, {}).get('current', {}).get('effective') == b['effective']
+                    for k, b in publication.items()) and all(
+                    by_id[k]['items'] or not cache[k].get('auto', True) for k in ids):
+                return None
             lookup = directory(c)
             stage_publication(cache, publication, lookup, service.registry, today)
-            if preview['replace']:
+            if preview['replace'] and 'verified' not in batch:
                 action = 'migrate'
                 automatic = True
             elif not ids and not raw:
                 raise HTTPException(422, 'No default watchlists available.')
-            if offline and state.get('checksum') == batch['publication'] and all(
-                    by_id[k]['items'] or not cache[k].get('auto',True) for k in ids):
-                return None
             write(c, SYNC, dict(version=1, date=batch['published'], checksum=batch['publication'],
                                 last=state.get('last') if offline else stamp,
                                 checked=state.get('checked',0) if offline else now.timestamp()))
@@ -367,7 +399,7 @@ def operate(service, op, *, publication=None, offline=False):
             require(target in ids and op.enabled is not None,'Select an existing default list.')
             cache.setdefault(target,{})['auto']=op.enabled
         elif action=='refresh':
-            require(target in ids and any(cache.get(target,{}).get(x) for x in ('current','pending')), 'Import an authorized full CSV first.')
+            require(target in ids and any(cache.get(target,{}).get(x) for x in ('current','pending')), 'No verified membership is available yet.')
         elif action in ('restore','migrate'):
             require(automatic or op.confirm and preview['fingerprint']==op.fingerprint,'Review the current lists before confirming.',409)
             if action=='migrate':
@@ -430,7 +462,8 @@ def operate(service, op, *, publication=None, offline=False):
             elif action not in ('import','refresh') or k!=target:continue
             if lookup is None and ('current' in meta or 'pending' in meta):
                 lookup = directory(c)
-            apply_one(row,meta,lookup,service.registry,today,stamp)
+            if apply_one(row,meta,lookup,service.registry,today,stamp):
+                nifty_private.journal(c, k, meta, stamp)
             if action=='migrate':
                 require(row['items'],'All replacement lists need complete, effective data.')
         new = Workspace.model_validate(w).model_dump()
@@ -459,21 +492,39 @@ def routes(service):
     @router.post('/api/watchlists/nifty')
     async def update(op: Operation):
         import asyncio
-        if op.action == 'check':
-            return await service.delivery.fetch(op.manual)
+        # Serialize both halves of delivery, including publication consumption.
+        # A second check shares the pending result. Ordinary workspace edits
+        # remain independent and are protected by the SQLite revision guard.
+        if op.action in ('check', 'background'):
+            async with service.delivery.sync_lock:
+                if op.action == 'check':
+                    return await service.delivery.fetch(op.manual)
+                return await asyncio.to_thread(commit, op)
         return await asyncio.to_thread(commit, op)
 
     def commit(op):
         delivery = service.delivery
+        bundle = delivery.pending_bundle if op.action == 'background' else None
         pending = delivery.pending if op.action == 'background' else None
         try:
-            result = operate(service, op, publication=pending)
+            if bundle is not None:
+                grant = delivery.grant
+                require(grant and grant.valid() and grant.bundle_sha256 == bundle['nifty-50']['publication'],
+                        'Maintained membership approval unavailable.')
+            elif pending is not None:
+                require(delivery.enabled(), 'Constituent authorization unavailable.')
+            result = operate(service, op, publication=bundle or pending, offline=bundle is not None)
         except HTTPException as exc:
+            if bundle is not None and exc.status_code != 409:
+                delivery.bundle_error = True
             if pending is not None and pending is delivery.pending and exc.status_code != 409:
                 delivery.failed = True
                 delivery.pending = None
             raise
-        if pending is not None and pending is delivery.pending:
+        if bundle is not None:
+            delivery.pending_bundle = None
+            delivery.bundle_error = False
+        elif pending is not None and pending is delivery.pending:
             delivery.pending = None
         replaced = result.pop('_replaced', False)
         return dict(result, delivery=delivery.status(), replaced=replaced)

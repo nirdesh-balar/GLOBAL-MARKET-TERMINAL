@@ -1,5 +1,9 @@
 # Codex development log
 
+## Nifty membership synchronization on a97ce83
+
+The [membership guide](NIFTY_WATCHLISTS.md) documents maintainer review, source authorization, effective dates and silent application of pre-delivered updates. Index watchlists no longer require user CSV imports. The development branch has no approved constituent resource or active delivery channel. Focused macOS checks use only isolated fixtures. A profile-local authenticated inbox and SQLite membership journal support reviewed updates independently of release resources. The cumulative ten new backend tests raise the expected deterministic count to 3,044 passes, one optional skip and two deselections. The 105 scripts and 151 launches remain registered. Live coverage, full acceptance, release and Windows native verification remain pending.
+
 ## PR 43 workspace saves and normal shutdown
 
 Quote reads resolve the selected watchlist off the event loop. An initialized

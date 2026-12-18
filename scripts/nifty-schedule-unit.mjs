@@ -37,6 +37,7 @@ for(const delay of [1,2,4,8,16,32,60,60]){
   assert.equal(timer.delay,delay*60000);
   await tick();
 }
+assert.equal(timer.delay,86400000,'exhausted retries return to scheduled cadence');
 fail=false;
 await tick();
 assert.equal(warning,'');
@@ -49,6 +50,29 @@ await Promise.resolve();
 assert.equal(timer.delay,12*3600000);
 custom();
 assert.equal(timer,undefined);
+let outcome='offline',checks=0;
+const reconnect=scheduleMembership(async()=>{
+  checks++;
+  return {indices:[],delivery:{hours:24,outcome,next_check_ms:3600000,failed:outcome==='failed'}};
+},message=>{warning=message;},clock,()=>now);
+await Promise.resolve();
+assert.equal(timer.delay,3600000,'use remaining check interval after restart');
+outcome='failed';
+listeners.get('online')();
+listeners.get('online')();
+await Promise.resolve();
+assert.equal(checks,2);
+assert.match(warning,/retained/);
+assert.equal(timer.delay,60000);
+outcome='current';
+await tick();
+assert.equal(warning,'');
+assert.equal(timer.delay,3600000);
+listeners.get('offline')();
+listeners.get('online')();
+await Promise.resolve();
+assert.equal(checks,4,'reconcile saved membership on a real reconnect');
+reconnect();
 const stop=scheduleMembership(async()=>({indices:[]}),()=>assert.fail('late update'),clock,()=>now);
 stop();
 await Promise.resolve();
