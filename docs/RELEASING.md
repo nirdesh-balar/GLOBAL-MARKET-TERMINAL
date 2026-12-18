@@ -52,3 +52,19 @@ Verify the app and frozen backend are ARM64, extract the embedded version and so
 Preview installation by listing the exact candidate, its checksum and version, the target `/Applications/GLOBAL MARKET TERMINAL.app`, the current bundle identity and the backup location. Protect the production, development and legacy profiles. After explicit approval, quit the exact running app, take a consistent profile backup and a verified bundle backup if applicable, and stage the verified bundle at the target volume. Preserve the existing bundle until the approved swap. Verify the installed copy, isolated launch, and profile continuity. Restore the last working bundle if verification fails. Record the installed version and source SHA with the rollback location.
 
 Preview regenerable build cleanup with `node scripts/project-cleanup.mjs`. For app copies and archives, separately inventory paths, exact sizes, versions, hashes, source SHAs, backups and open-file status. Keep one verified current set and last-known-good rollback where available. Review the exact plan before any removal or quarantine. Keep Git history, profiles, exports and diagnostic evidence available.
+
+### Private macOS candidate without a redistribution grant
+
+For owner-only validation use a clean, locked Apple Silicon checkout with
+the official origin, Node 22.19.0, Electron installed and the Python 3.11
+venv active. Run `npm run test:package:config`, set `GMT_MAC_OUTPUT` to a new
+absolute directory outside the checkout, then run `npm run package:private:mac`.
+The command verifies fresh mainboard and SME reference files, stages only
+instrument resources, and builds an ad-hoc ARM64 app, DMG and ZIP with no
+publisher or enabled updater. The stable bundle identity preserves profile
+compatibility. Launch only an isolated test copy with the packaged test guard.
+Verify the migrated profile separately using a disposable SQLite backup.
+Never stage the private inbox, signing material or a roster. New profiles
+without local membership show pending lists. Public packaging still requires
+its licensed, pinned offline snapshot. Private artifacts are ineligible for
+publication. Installation and rollback require separate approval.
